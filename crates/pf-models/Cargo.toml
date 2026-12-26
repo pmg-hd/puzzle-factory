@@ -1,0 +1,28 @@
+[package]
+name = "pf-models"
+description = "Procedural 3D models and animation for every machine part"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+earcutr = "0.5"
+glam.workspace = true
+pf-core.workspace = true
+pf-scene.workspace = true
+
+[dev-dependencies]
+anyhow.workspace = true
+image.workspace = true
+pf-render.workspace = true
+# Used by the `part_sheet` example only; the final binary picks its linkage in
+# pf-game.
+sdl3 = { workspace = true, features = ["build-from-source-static"] }

@@ -1,0 +1,107 @@
+// Shared declarations.
+//
+// Resource binding follows the rules of the SDL GPU API:
+//   vertex stage:   textures and samplers in space0, uniform buffers in space1
+//   fragment stage: textures and samplers in space2, uniform buffers in space3
+// Vulkan wants combined image samplers, Direct3D 12 separate ones; the macros
+// below declare a texture and its sampler for both.
+//
+// Uniform blocks contain only 16-byte members so that the std140, DXIL and
+// Rust `repr(C)` layouts are identical (see `uniforms.rs`).
+
+#ifndef PF_COMMON_HLSLI
+#define PF_COMMON_HLSLI
+
+#ifdef __spirv__
+#define PF_COMBINED [[vk::combinedImageSampler]]
+#define PF_LOCATION(n) [[vk::location(n)]]
+#else
+#define PF_COMBINED
+#define PF_LOCATION(n)
+#endif
+
+#define PF_TEXTURE(type, name, slot)                                                               \
+    PF_COMBINED type name : register(t##slot, space2);                                             \
+    PF_COMBINED SamplerState name##_sampler : register(s##slot, space2)
+
+#define PF_TEXTURE_COMPARE(type, name, slot)                                                       \
+    PF_COMBINED type name : register(t##slot, space2);                                             \
+    PF_COMBINED SamplerComparisonState name##_sampler : register(s##slot, space2)
+
+#define PF_UNIFORMS_VERTEX(slot) register(b##slot, space1)
+#define PF_UNIFORMS_FRAGMENT(slot) register(b##slot, space3)
+
+static const float PI = 3.14159265358979;
+
+float square(float x) { return x * x; }
+
+float max3(float3 v) { return max(v.x, max(v.y, v.z)); }
+
+float luminance(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
+
+// Interleaved gradient noise: cheap, and its error is spread so evenly that
+// small blurs or the eye average it out.
+float gradient_noise(float2 pixel)
+{
+    return frac(52.9829189 * frac(dot(pixel, float2(0.06711056, 0.00583715))));
+}
+
+// Point `i` of `count` on a unit disc, evenly spread along a golden spiral.
+float2 vogel_disc(int i, int count, float rotation)
+{
+    float r = sqrt((float(i) + 0.5) / float(count));
+    float theta = float(i) * 2.39996323 + rotation;
+    float s, c;
+    sincos(theta, s, c);
+    return float2(c, s) * r;
+}
+
+float hash21(float2 p)
+{
+    float3 q = frac(float3(p.xyx) * 0.1031);
+    q += dot(q, q.yzx + 33.33);
+    return frac((q.x + q.y) * q.z);
+}
+
+float value_noise(float2 p)
+{
+    float2 i = floor(p);
+    float2 f = frac(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = hash21(i);
+    float b = hash21(i + float2(1, 0));
+    float c = hash21(i + float2(0, 1));
+    float d = hash21(i + float2(1, 1));
+    return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
+}
+
+float fbm(float2 p)
+{
+    float sum = 0.0;
+    float weight = 0.5;
+    for (int i = 0; i < 4; ++i)
+    {
+        sum += value_noise(p) * weight;
+        p = float2(p.x * 1.6 - p.y * 1.2, p.x * 1.2 + p.y * 1.6) + 17.3;
+        weight *= 0.5;
+    }
+    return sum / 0.9375;
+}
+
+float3 srgb_encode(float3 c)
+{
+    c = saturate(c);
+    return lerp(1.055 * pow(max(c, 1e-6), 1.0 / 2.4) - 0.055, 12.92 * c, step(c, 0.0031308));
+}
+
+// Depth in [0, 1) as two 8-bit channels.
+float2 pack_depth(float d)
+{
+    float v = saturate(d) * 255.0;
+    float hi = floor(v);
+    return float2(hi / 255.0, v - hi);
+}
+
+float unpack_depth(float2 v) { return v.x + v.y / 255.0; }
+
+#endif

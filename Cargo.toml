@@ -1,0 +1,60 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/pf-core",
+    "crates/pf-scene",
+    "crates/pf-models",
+    "crates/pf-render",
+    "crates/pf-audio",
+    "crates/pf-ui",
+    "crates/pf-game",
+    "xtask",
+]
+default-members = ["crates/pf-game"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT"
+authors = ["Pablo Medina"]
+repository = "https://github.com/pmg-hd/puzzle-factory"
+
+[workspace.dependencies]
+pf-core = { path = "crates/pf-core" }
+pf-scene = { path = "crates/pf-scene" }
+pf-models = { path = "crates/pf-models" }
+pf-render = { path = "crates/pf-render" }
+pf-audio = { path = "crates/pf-audio" }
+pf-ui = { path = "crates/pf-ui" }
+
+anyhow = "1"
+bytemuck = { version = "1", features = ["derive"] }
+# Must match the glam version used by rapier2d (through glamx).
+glam = { version = "0.33", features = ["bytemuck"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+log = "0.4"
+rapier2d = { version = "0.36", features = ["enhanced-determinism"] }
+sdl3 = "0.24"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Third-party audio engine (https://github.com/marmikshah/tono, MIT) used for
+# the dynamic soundtrack. Pinned because minor releases may change its API.
+tono-core = { version = "=1.13.0", default-features = false }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+
+[workspace.lints.clippy]
+too_many_arguments = "allow"
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true

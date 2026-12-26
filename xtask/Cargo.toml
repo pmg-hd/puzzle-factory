@@ -1,0 +1,23 @@
+[package]
+name = "xtask"
+description = "Developer automation: shader compilation, asset processing and packaging"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+flate2 = "1"
+glam.workspace = true
+half = "2"
+image = { workspace = true, features = ["exr", "hdr"] }
+pf-scene.workspace = true
+rayon = "1"
+serde_json.workspace = true
+tar = { version = "0.4", default-features = false }
+zip = { version = "8", default-features = false, features = ["deflate-flate2"] }

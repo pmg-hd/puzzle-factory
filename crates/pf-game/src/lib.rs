@@ -1,0 +1,1 @@
+//! Puzzle Factory application crate.

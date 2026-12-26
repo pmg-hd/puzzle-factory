@@ -1,0 +1,27 @@
+[package]
+name = "pf-render"
+description = "Physically based renderer built on the SDL3 GPU API"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bytemuck.workspace = true
+glam.workspace = true
+image.workspace = true
+log.workspace = true
+pf-scene.workspace = true
+sdl3.workspace = true
+
+[dev-dependencies]
+# Tests and examples link their own copy; the final binary picks its linkage in
+# pf-game.
+sdl3 = { workspace = true, features = ["build-from-source-static"] }

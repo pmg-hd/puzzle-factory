@@ -1,0 +1,44 @@
+[package]
+name = "pf-game"
+description = "Puzzle Factory: a physics contraption puzzle game with a level editor"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+# On Android the game is loaded as `libmain.so` by SDL's Java activity.
+name = "main"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "puzzle-factory"
+path = "src/bin/puzzle-factory.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+glam.workspace = true
+log.workspace = true
+pf-audio.workspace = true
+pf-core.workspace = true
+pf-models.workspace = true
+pf-render.workspace = true
+pf-scene.workspace = true
+pf-ui.workspace = true
+sdl3.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+# Desktop builds link SDL3 statically; Android ships it as a shared library
+# because SDL's Java activity needs its JNI entry points.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+sdl3 = { workspace = true, features = ["build-from-source-static"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+sdl3 = { workspace = true, features = ["build-from-source"] }

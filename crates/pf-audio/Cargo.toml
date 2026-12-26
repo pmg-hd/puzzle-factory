@@ -1,0 +1,21 @@
+[package]
+name = "pf-audio"
+description = "Sound effects mixer and tono-powered dynamic soundtrack"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+# Pure Rust Ogg Vorbis decoder (MIT/Apache-2.0).
+lewton = { version = "0.10", default-features = false, features = ["ogg"] }
+log.workspace = true
+pf-scene.workspace = true
+tono-core.workspace = true
