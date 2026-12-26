@@ -3,7 +3,7 @@ name: Build
 # Every push to main builds, tests and refreshes the nightly release. Pushing a tag like v0.1.0 also publishes a release with the APK and the EXE.
 on:
   push:
-    branches: [main]
+    branches: [main, "claude/**"]
     tags: ["v*"]
   pull_request:
   workflow_dispatch:

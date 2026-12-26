@@ -2,12 +2,12 @@
   "format": 1,
   "title": "Direct Hit",
   "author": "Pablo Medina",
-  "objective": "Launch the basketball into the marked area.",
+  "objective": "Launch the tennis ball into the marked area.",
   "hint": "A candle can light the fuse of the cannon. Its ball flies in a high arc to the crate on the tower.",
   "translations": {
     "es": {
       "title": "Blanco perfecto",
-      "objective": "Lanza el balón hasta la zona marcada.",
+      "objective": "Lanza la pelota de tenis hasta la zona marcada.",
       "hint": "Una vela puede encender la mecha del cañón. Su bala describe un arco hasta la caja de la torre."
     }
   },
