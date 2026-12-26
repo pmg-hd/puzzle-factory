@@ -1,0 +1,209 @@
+name: Build
+
+# Every push to main builds, tests and refreshes the nightly release. Pushing a tag like v0.1.0 also publishes a release with the APK and the EXE.
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup component add clippy rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - name: Install SDL3 build dependencies and software Vulkan
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mesa-vulkan-drivers libasound2-dev libpulse-dev libudev-dev libdbus-1-dev libxkbcommon-dev \
+            libwayland-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxfixes-dev libxtst-dev \
+            libdrm-dev libgbm-dev libibus-1.0-dev
+      - run: cargo fmt --all --check
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --locked --workspace
+      - name: Render one frame offscreen
+        run: cargo run --locked -- --shot title.png --frames 30
+      - uses: actions/upload-artifact@v7
+        with:
+          name: screenshot
+          path: title.png
+
+  windows:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target-win"
+      - run: sudo apt-get update && sudo apt-get install -y mingw-w64
+      - run: tools/build_windows.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: puzzle-factory-windows
+          path: dist/puzzle-factory.exe
+          if-no-files-found: error
+
+  # The real Windows, though with a GPU in software.
+  windows-run:
+    needs: windows
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: puzzle-factory-windows
+      - run: tools/test_windows.ps1 -Exe "$PWD/puzzle-factory.exe"
+        shell: pwsh
+
+  android:
+    runs-on: ubuntu-24.04
+    env:
+      KEYSTORE_BASE64: ${{ secrets.PUZZLE_KEYSTORE_BASE64 }}
+      PUZZLE_KEYSTORE_PASSWORD: ${{ secrets.PUZZLE_KEYSTORE_PASSWORD || 'android' }}
+      PUZZLE_KEY_ALIAS: ${{ secrets.PUZZLE_KEY_ALIAS || 'puzzle-test' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target-android"
+          prefix-key: v2-16k-pages
+      - name: Install the Android platform and NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358" >/dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+      # Android only installs a new version over the previous one when both have the same signature, so test builds share one debug key.
+      # The first run creates it. Store builds need their own key, kept in the secrets: a cache can be evicted.
+      - name: Restore the test key
+        id: test-key
+        if: env.KEYSTORE_BASE64 == ''
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/puzzle-test.keystore
+          key: android-test-key-2
+      - name: Create the test key
+        if: env.KEYSTORE_BASE64 == '' && steps.test-key.outputs.cache-hit != 'true'
+        run: >
+          keytool -genkeypair -keystore ~/puzzle-test.keystore -storepass "$PUZZLE_KEYSTORE_PASSWORD" -alias "$PUZZLE_KEY_ALIAS"
+          -keyalg RSA -keysize 2048 -validity 10950 -dname "CN=Puzzle Factory test builds"
+      # Right away, so that a build that fails or is cancelled later still leaves its key to the next one.
+      - name: Keep the test key
+        if: env.KEYSTORE_BASE64 == '' && steps.test-key.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/puzzle-test.keystore
+          key: android-test-key-2
+      - name: Choose the signing key
+        run: |
+          key=~/puzzle-test.keystore
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            key="$RUNNER_TEMP/release.keystore"
+            echo "$KEYSTORE_BASE64" | base64 -d > "$key"
+          fi
+          echo "PUZZLE_KEYSTORE=$key" >> "$GITHUB_ENV"
+      - run: tools/build_android.sh arm64-v8a
+      - run: tools/check_apk.sh dist/puzzle-factory.apk arm64-v8a
+      - name: Check the signature
+        run: |
+          key=$(keytool -exportcert -keystore "$PUZZLE_KEYSTORE" -storepass "$PUZZLE_KEYSTORE_PASSWORD" -alias "$PUZZLE_KEY_ALIAS" | sha256sum | cut -d ' ' -f 1)
+          $(ls "$ANDROID_HOME"/build-tools/*/apksigner | tail -1) verify --print-certs dist/puzzle-factory.apk | tee signature.txt
+          grep -q "$key" signature.txt || { echo "::error::the APK is not signed with the kept key, phones would refuse it as an update"; exit 1; }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: puzzle-factory-android
+          path: dist/puzzle-factory.apk
+          if-no-files-found: error
+
+  # Installs and plays the real APK on an emulated phone.
+  android-emulator:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target-android"
+          prefix-key: v2-16k-pages
+      - name: Allow hardware virtualisation
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install the Android platform and NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358" >/dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+      - run: tools/build_android.sh x86_64
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect
+          script: |
+            tools/test_android.sh dist/puzzle-factory.apk android.png
+            tools/test_android_lifecycle.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screenshot-android
+          path: |
+            android.png
+            logcat.txt
+            lifecycle.txt
+            recreated.png
+            first.png
+            second.png
+
+  # A fixed address with the latest build: releases/tag/nightly
+  nightly:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: [test, windows, android, android-emulator]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          merge-multiple: true
+      - run: |
+          notes="Latest automatic build, from commit $GITHUB_SHA. On Android, allow installing apps from the browser."
+          gh release view nightly >/dev/null 2>&1 || gh release create nightly --prerelease --title "Nightly build" --notes "$notes"
+          gh release edit nightly --notes "$notes"
+          gh release upload nightly --clobber puzzle-factory.apk puzzle-factory.exe title.png android.png logcat.txt
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, windows, android, android-emulator]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: puzzle-factory-*
+          merge-multiple: true
+      - run: gh release create "$GITHUB_REF_NAME" puzzle-factory.apk puzzle-factory.exe --repo "$GITHUB_REPOSITORY" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
