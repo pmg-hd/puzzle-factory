@@ -281,14 +281,32 @@ def store(x, path):
         input=x.astype("<f4").tobytes(), check=True)
 
 
+def print_sources(recipes):
+    """Markdown table of the recordings in every file."""
+    files = {name + ("_*" if len(t) > 1 else "_1"): t for name, t in recipes.items()}
+    files |= {f"loop_{name}": [items] for name, (_, items) in LOOPS.items()}
+    print("| Files | Recordings | Licence |\n| --- | --- | --- |")
+    for name, value in files.items():
+        used = {(i["src"], i["name"]) for take in value for i in take}
+        # Numbered takes used as a complete set are listed once.
+        groups = {}
+        for src, item in sorted(used):
+            stem, _, number = item.rpartition("_")
+            groups.setdefault((src, stem), []).append(number)
+        text = []
+        for (src, stem), numbers in groups.items():
+            label = {K: "Kenney Impact Sounds", U: "Kenney Interface Sounds", O: "Oculus Audio Pack 01"}[src]
+            text.append(f"{label}: `{stem}_{{{','.join(numbers)}}}`" if len(numbers) > 1 else f"{label}: `{stem}_{numbers[0]}`")
+        licences = sorted({"CC BY 4.0" if src == O else "CC0 1.0" for src, _ in used})
+        print(f"| `{name}.ogg` | {'<br>'.join(text)} | {', '.join(licences)} |")
+
+
 def main():
     if len(sys.argv) != 5:
         sys.exit(__doc__)
     recipes = {name: [t] if isinstance(t[0], dict) else t for name, t in ONE_SHOTS.items()}
     if sys.argv[4] == "--list":
-        for name, value in [*recipes.items(), *((n, [items]) for n, (_, items) in LOOPS.items())]:
-            sources = sorted({f"{i['src']}/{i['name']}" for take in value for i in take})
-            print(f"| `{name}` | {len(value)} | {', '.join(sources)} |")
+        print_sources(recipes)
         return
     roots = dict(zip((K, U, O), sys.argv[1:4]))
     out = Path(sys.argv[4])

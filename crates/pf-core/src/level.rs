@@ -5,7 +5,7 @@ use crate::math::{rotate, unit_deg};
 use crate::part::{PartId, PartKind};
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 /// Current value of [`Level::format`].
@@ -15,6 +15,7 @@ pub const FORMAT_VERSION: u32 = 1;
 pub const MAX_PARTS: usize = 400;
 pub const MAX_LINKS: usize = 400;
 pub const MAX_GOALS: usize = 20;
+pub const MAX_TRANSLATIONS: usize = 20;
 pub const MIN_ROOM: Vec2 = Vec2::new(6.0, 4.0);
 pub const MAX_ROOM: Vec2 = Vec2::new(80.0, 45.0);
 pub const MAX_GRAVITY: f32 = 30.0;
@@ -360,6 +361,15 @@ impl Default for Room {
     }
 }
 
+/// The words of a level in one language.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LevelText {
+    pub title: String,
+    pub objective: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub hint: String,
+}
+
 /// A complete puzzle.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Level {
@@ -371,6 +381,9 @@ pub struct Level {
     pub objective: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub hint: String,
+    /// The same texts in other languages, by language code such as `es`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub translations: BTreeMap<String, LevelText>,
     #[serde(default)]
     pub room: Room,
     /// Fixed parts and links that the player cannot change.
@@ -393,12 +406,26 @@ impl Level {
             author: author.into(),
             objective: String::new(),
             hint: String::new(),
+            translations: BTreeMap::new(),
             room: Room::default(),
             machine: Machine::default(),
             stock: Vec::new(),
             goals: Vec::new(),
             solution: None,
         }
+    }
+
+    /// Title, objective and hint in a language, or as the author wrote them
+    /// when there is no translation.
+    pub fn text(&self, language: &str) -> LevelText {
+        self.translations
+            .get(language)
+            .cloned()
+            .unwrap_or_else(|| LevelText {
+                title: self.title.clone(),
+                objective: self.objective.clone(),
+                hint: self.hint.clone(),
+            })
     }
 
     pub fn to_json(&self) -> String {
@@ -452,6 +479,18 @@ impl Level {
         ] {
             if text.chars().count() > max {
                 problems.push(format!("The {what} is longer than {max} characters"));
+            }
+        }
+
+        if self.translations.len() > MAX_TRANSLATIONS {
+            problems.push(format!(
+                "There are more than {MAX_TRANSLATIONS} translations"
+            ));
+        }
+        for (language, text) in self.translations.iter().take(MAX_TRANSLATIONS) {
+            let lengths = [(&text.title, 80), (&text.objective, 500), (&text.hint, 500)];
+            if lengths.iter().any(|(t, max)| t.chars().count() > *max) {
+                problems.push(format!("The translation {language:?} is too long"));
             }
         }
 

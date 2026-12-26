@@ -38,3 +38,27 @@ Both font families are licensed under the SIL Open Font License 1.1.
 | --- | --- | --- |
 | `ui_regular.ttf`, `ui_bold.ttf` | [Barlow](https://github.com/jpt/barlow) Medium and Bold, modified: digits are mapped to the tabular glyphs | Copyright 2017 The Barlow Project Authors, [OFL](licenses/fonts/Barlow-OFL.txt) |
 | `display.ttf` | [Alfa Slab One](https://fonts.google.com/specimen/Alfa+Slab+One), unmodified | Copyright 2016 The Alfa Slab One Project Authors, [OFL](licenses/fonts/AlfaSlabOne-OFL.txt) |
+
+## Audio
+
+The files in `assets/sfx` are derived from these recordings. They were trimmed,
+layered, filtered, changed in pitch and levelled. [AUDIO.md](AUDIO.md#sound-effects)
+lists the recordings in every file.
+
+| Collection | Author | Licence |
+| --- | --- | --- |
+| Impact Sounds 1.0 | [Kenney](https://www.kenney.nl) | [CC0 1.0](licenses/audio/Kenney-impact-sounds.txt) |
+| Interface Sounds 1.0 | [Kenney](https://www.kenney.nl) | [CC0 1.0](licenses/audio/Kenney-interface-sounds.txt) |
+| Oculus Audio Pack 01 | Oculus VR, LLC | [CC BY 4.0](licenses/audio/CC-BY-4.0.txt), [attribution](licenses/audio/Oculus-Audio-Pack-ATTRIBUTION.md) |
+
+The last one requires this credit wherever the game is distributed:
+
+> "Oculus Audio Pack 01" by Oculus VR, LLC
+> (https://developers.meta.com/vr/downloads/package/oculus-audio-pack-1/),
+> licensed under CC BY 4.0. Files renamed to the UCS naming convention; OGG
+> previews transcoded from the original WAVs. Modified for Puzzle Factory.
+
+The music is original. It is composed in this project's code and performed at
+run time by [tono](https://github.com/marmikshah/tono), copyright 2026 Marmik
+Shah, [MIT](licenses/audio/tono-MIT.txt). Vorbis files are decoded by
+[lewton](https://github.com/RustAudio/lewton), MIT or Apache-2.0.

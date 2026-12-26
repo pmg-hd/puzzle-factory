@@ -37,3 +37,10 @@ GPU or a sound card.
 * Shaders are written in HLSL and compiled ahead of time to SPIR-V and DXIL
   with `cargo xtask shaders`; the results are checked in under
   `assets/shaders`, so building the game needs no shader compiler.
+
+## Languages
+
+Code only holds text keys. The words live in `assets/i18n/en.json` and
+`assets/i18n/es.json`, and a test checks that every language has the same keys
+and placeholders. Levels carry their own words: the author's text plus optional
+`translations` by language code.

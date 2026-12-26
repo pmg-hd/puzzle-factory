@@ -7,7 +7,7 @@ use crate::music::{MusicPhase, MusicState, MusicTheme};
 use crate::sfx::bank::{Bank, Files};
 use std::sync::{Arc, Condvar, Mutex};
 
-/// Rendered themes kept in memory, at 40 to 60 MB each.
+/// Rendered themes kept in memory, at 45 to 57 MB each.
 const CACHED_THEMES: usize = 2;
 
 #[derive(Default)]
