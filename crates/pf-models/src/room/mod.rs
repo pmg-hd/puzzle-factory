@@ -16,11 +16,12 @@ use crate::kit::{at, rot_z};
 use crate::model::{Emit, Library, Mesh};
 use decor::{Decor, Item, Placed};
 use glam::{Mat4, Vec2, Vec3};
-use layout::Space;
+use layout::{Hung, Space};
 use pf_core::level::{Room, Theme};
 use pf_scene::{AssetSource, Environment, Scene, WALL_Z};
 use std::array::from_fn;
 use std::f32::consts::{FRAC_PI_2, PI};
+use std::sync::Mutex;
 
 /// Side of the square wall tiles and length of the floor tiles, in metres. A
 /// whole number of texture repeats fits into both.
@@ -130,12 +131,32 @@ struct ThemeModel {
 pub struct RoomModels {
     themes: [ThemeModel; 4],
     decor: Decor,
+    /// The last arrangement: finding one takes too long for every frame.
+    arranged: Mutex<Option<Arrangement>>,
+}
+
+#[derive(Clone)]
+struct Arrangement {
+    size: Vec2,
+    theme: Theme,
+    occupied: Vec<(Vec2, Vec2)>,
+    hanging: Vec<Hung>,
+    standing: Vec<Placed>,
+}
+
+/// First and one after the last column of wall tiles.
+fn columns(size: Vec2) -> [i32; 2] {
+    [
+        (-MARGIN.x / TILE).floor() as i32,
+        ((size.x + MARGIN.x) / TILE).ceil() as i32,
+    ]
 }
 
 impl RoomModels {
     pub fn build(library: &mut Library, assets: Option<&dyn AssetSource>) -> Self {
         Self {
             decor: Decor::load(library, assets),
+            arranged: Mutex::new(None),
             themes: Theme::ALL.map(|theme| ThemeModel {
                 walls: from_fn(|i| library.mesh(|b| structure::wall(b, theme, i))),
                 dados: from_fn(|i| library.mesh(|b| structure::dado(b, theme, i))),
@@ -148,6 +169,38 @@ impl RoomModels {
                 props: props::build(library, theme),
             }),
         }
+    }
+
+    fn arrange(&self, size: Vec2, theme: Theme, occupied: &[(Vec2, Vec2)]) -> Arrangement {
+        let mut arranged = self.arranged.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(last) = arranged.as_ref()
+            && (last.size, last.theme) == (size, theme)
+            && last.occupied == occupied
+        {
+            return last.clone();
+        }
+        let space = Space::new(size, occupied);
+        let hanging = if size.y >= CROWN_ROOM {
+            let band = [size.y - structure::CROWN + 0.14, size.y - PIPES];
+            let [first, last] = columns(size);
+            layout::hang(
+                &space,
+                &self.themes[theme as usize].props,
+                first,
+                last,
+                band,
+            )
+        } else {
+            Vec::new()
+        };
+        let new = Arrangement {
+            size,
+            theme,
+            occupied: occupied.to_vec(),
+            hanging,
+            standing: layout::stand(&space, theme),
+        };
+        arranged.insert(new).clone()
     }
 
     /// `occupied` are opposite corners of what decoration should not hide
@@ -163,15 +216,15 @@ impl RoomModels {
 
         // Wall tiles start in the lower left corner of the play area. The
         // front of the floor hides what is below it.
-        let first = (-MARGIN.x / TILE).floor() as i32;
-        let last = ((size + MARGIN) / TILE).ceil().as_ivec2();
+        let [first, last] = columns(size);
+        let rows = ((size.y + MARGIN.y) / TILE).ceil() as i32;
         let crowned = size.y >= CROWN_ROOM;
-        for column in first..last.x {
+        for column in first..last {
             let x = column as f32 * TILE;
             let pick = |salt: i32, count: usize| {
                 (column * 5 + salt * 7 + column * salt).rem_euclid(count as i32) as usize
             };
-            for row in 0..last.y {
+            for row in 0..rows {
                 let wall = &model.walls[pick(row, WALLS)];
                 out.push(wall.id, at(x, row as f32 * TILE, WALL_Z));
             }
@@ -203,29 +256,23 @@ impl RoomModels {
             }
         }
 
-        let space = Space::new(size, occupied);
-        if crowned {
-            let lowest = size.y - structure::CROWN + 0.14;
-            let band = [lowest, size.y - PIPES];
-            for hung in layout::hang(&space, &model.props, first, last.x, band) {
-                let prop = &model.props[usize::from(!hung.window)][hung.index];
-                let origin = hung.at.extend(WALL_Z + structure::LINING);
-                let instance = out.push(prop.mesh.id, Mat4::from_translation(origin));
-                instance.glow = 1.0;
-                instance.tint = Vec3::splat(prop.tone);
-                for item in prop.items {
-                    self.decor.emit(item, origin, out);
-                }
+        let arrangement = self.arrange(size, room.theme, occupied);
+        for hung in &arrangement.hanging {
+            let prop = &model.props[usize::from(!hung.window)][hung.index];
+            let origin = hung.at.extend(WALL_Z + structure::LINING);
+            let instance = out.push(prop.mesh.id, Mat4::from_translation(origin));
+            instance.glow = 1.0;
+            instance.tint = Vec3::splat(prop.tone);
+            for item in prop.items {
+                self.decor.emit(item, origin, out);
             }
         }
-
-        let standing = layout::stand(&space, room.theme);
-        for placed in &standing {
+        for placed in &arrangement.standing {
             self.decor.emit(placed, Vec3::ZERO, out);
         }
         // Nobody can build beyond the posts. Only wide screens show it.
         for right in [false, true] {
-            for mut placed in beyond(room.theme, right, &standing) {
+            for mut placed in beyond(room.theme, right, &arrangement.standing) {
                 if right {
                     placed.turn = -placed.turn;
                 } else {

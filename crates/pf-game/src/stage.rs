@@ -6,7 +6,7 @@ use crate::runner::Runner;
 use crate::sound::Sound;
 use glam::Vec2;
 use pf_core::level::Room;
-use pf_core::{Goal, Machine, PartView, SimEvent};
+use pf_core::{Goal, LinkKind, Machine, PartView, SimEvent};
 use pf_models::{Emit, Models, apply_theme_lighting};
 use pf_scene::{Beam, Camera, Scene};
 
@@ -118,9 +118,26 @@ impl Stage {
     }
 }
 
-/// Boxes around the parts of a machine.
+/// Boxes around the parts of a machine and along its ropes and belts.
 pub fn places(machine: &Machine) -> Vec<(Vec2, Vec2)> {
-    machine.parts.iter().map(pf_core::edit::bounds).collect()
+    const STEP: f32 = 0.5;
+    let mut boxes: Vec<_> = machine.parts.iter().map(pf_core::edit::bounds).collect();
+    // Wires are thin and hang lower than the line between their ends.
+    for link in machine.links.iter().filter(|l| l.kind != LinkKind::Wire) {
+        let ends = [link.a].into_iter().chain(link.via.iter().copied());
+        let points: Vec<Vec2> = ends
+            .chain([link.b])
+            .filter_map(|end| machine.part(end.part)?.socket_pos(end.socket))
+            .collect();
+        for (a, b) in points.iter().zip(points.iter().skip(1)) {
+            let count = (a.distance(*b) / STEP).ceil().clamp(1.0, 100.0);
+            boxes.extend((0..count as u32).map(|i| {
+                let [from, to] = [i, i + 1].map(|i| a.lerp(*b, i as f32 / count));
+                (from.min(to), from.max(to))
+            }));
+        }
+    }
+    boxes
 }
 
 fn beam(light: &pf_core::LightBeam) -> Beam {
@@ -141,5 +158,39 @@ fn beam(light: &pf_core::LightBeam) -> Beam {
         from_radius,
         to_radius,
         color,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::vec2;
+    use pf_core::{Link, PartKind, Placed, SocketRef};
+
+    #[test]
+    fn places_follow_belts_but_not_wires() {
+        let mut machine = Machine {
+            parts: vec![
+                Placed::new(1, PartKind::SmallGear, 2.0, 2.0),
+                Placed::new(2, PartKind::SmallGear, 8.0, 6.0),
+            ],
+            links: vec![Link {
+                kind: LinkKind::Belt,
+                a: SocketRef::new(1, 0),
+                b: SocketRef::new(2, 0),
+                via: Vec::new(),
+            }],
+        };
+        let boxes = places(&machine);
+        assert!(boxes.len() > 10);
+        assert!(boxes.iter().all(|(a, b)| a.cmple(*b).all()));
+        let has = |p: Vec2| {
+            boxes
+                .iter()
+                .any(|(a, b)| p.cmpge(*a - 0.05).all() && p.cmple(*b + 0.05).all())
+        };
+        assert!(has(vec2(5.0, 4.0)) && !has(vec2(3.0, 5.0)));
+        machine.links[0].kind = LinkKind::Wire;
+        assert_eq!(places(&machine).len(), 2);
     }
 }

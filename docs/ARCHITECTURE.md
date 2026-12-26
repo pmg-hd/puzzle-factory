@@ -8,7 +8,7 @@ GPU or a sound card.
 | --- | --- | --- |
 | `pf-core` | Part catalogue, level format, placement rules, deterministic simulation | rapier2d |
 | `pf-scene` | Plain-data contract: meshes, materials, scene, UI quads, asset access | glam |
-| `pf-models` | Procedural 3D models and animation of every part, the room, ropes and belts; a few decorations from files | `pf-core`, `pf-scene` |
+| `pf-models` | Procedural 3D models and animation of every part, the room, ropes and belts; the decorations, the boxing glove and the hamster from files | `pf-core`, `pf-scene` |
 | `pf-render` | Physically based renderer on the SDL3 GPU API (Vulkan and Direct3D 12) | `pf-scene`, sdl3 |
 | `pf-audio` | Sample mixer and dynamic soundtrack built on [tono](https://github.com/marmikshah/tono), see [AUDIO.md](AUDIO.md) | `pf-scene`, tono-core |
 | `pf-ui` | Immediate-mode, mouse- and touch-friendly widgets, text and icons | `pf-scene`, swash |

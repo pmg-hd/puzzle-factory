@@ -11,8 +11,9 @@ use pf_scene::WALL_Z;
 const AIR: f32 = 0.12;
 /// Distance of floor-standing things from a side post.
 const CORNER: f32 = 0.36;
-/// Things that are covered more than this are left out.
-const HIDDEN: f32 = 0.35;
+/// Windows and other things that are covered more than this are left out.
+const HIDDEN_WINDOW: f32 = 0.40;
+const HIDDEN_THING: f32 = 0.22;
 
 /// Where the parts of a machine are, seen from the front.
 pub struct Space {
@@ -132,9 +133,13 @@ pub fn hang(
         })
         .collect();
 
-    // The bays next to the right post are the narrowest and choose first, those
-    // that machines never cover last.
-    bays.sort_by_key(|(number, bay)| (!bay.inside, -number));
+    // The bay next to the right post is the narrowest and chooses first. Those
+    // beyond the posts come last, near ones before far ones.
+    let columns = (space.room.x / TILE).ceil() as i32;
+    bays.sort_by_key(|(number, bay)| match bay.inside {
+        true => (false, -number),
+        false => (true, (-number).max(number - columns)),
+    });
 
     // Windows take turns with other things. Which ones begin depends on what
     // fits better.
@@ -146,18 +151,20 @@ pub fn hang(
             let turn = (number + parity).rem_euclid(2) == 0;
             let window = turn
                 .then(|| {
-                    let start = (number.div_euclid(2) + parity) as usize;
+                    let start = (number.div_euclid(2) + parity)
+                        .rem_euclid(windows.len().max(1) as i32)
+                        as usize;
                     best(space, windows, bay, band, |i| {
                         0.05 * ((start + i) % windows.len()) as f32
                     })
                 })
                 .flatten()
-                .filter(|found| found.1 < HIDDEN + 0.05);
+                .filter(|found| found.1 < HIDDEN_WINDOW);
             let found = window.map(|w| (true, w)).or_else(|| {
                 let thing = best(space, things, bay, band, |i| {
                     0.4 * used[i] as f32 + 0.15 * space.chance((number * 31 + i as i32) as u32)
                 })?;
-                Some((false, thing)).filter(|(_, found)| found.1 < HIDDEN)
+                Some((false, thing)).filter(|(_, found)| found.1 < HIDDEN_THING)
             });
             let Some((window, (index, covered, at))) = found else {
                 trouble += if bay.inside { 0.8 } else { 0.0 };
@@ -301,7 +308,7 @@ mod tests {
             assert_eq!(hung, arranged(&space, props), "not always the same");
             for h in &hung {
                 let covered = space.covered(h.at, props[usize::from(!h.window)][h.index].size);
-                assert!(covered <= HIDDEN + 0.05, "{}: {covered}", level.title);
+                assert!(covered <= HIDDEN_WINDOW, "{}: {covered}", level.title);
                 hidden += covered;
                 hanging += usize::from(h.at.x > 0.0 && h.at.x < level.room.width);
             }
