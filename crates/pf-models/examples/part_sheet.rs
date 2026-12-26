@@ -12,6 +12,7 @@
 //! --length METRES    length of resizable parts              (catalogue length)
 //! --pose N --power N --spin N --burning 1  animation state  (at rest, 0.3 spin)
 //! --theme NAME       draws a test machine in that room (or `all`) instead of parts
+//! --parade NAME      lines up every part in that room, at the scale of the game
 //! --size WxH         image size for `--theme`               (1280x720)
 //! --view X,Y,HEIGHT  camera for `--theme`                   (whole room)
 //! --time SECONDS     animation clock
@@ -83,7 +84,8 @@ fn main() -> Result<()> {
     let assets = DirAssets::new(ASSETS);
     let mut renderer = Renderer::headless(&video, &assets, models.meshes(), settings)?;
 
-    if let Some(name) = options.text("theme") {
+    let parade = options.text("parade");
+    if let Some(name) = options.text("theme").or(parade) {
         let (w, h) = options
             .text("size")
             .unwrap_or("1280x720")
@@ -95,7 +97,7 @@ fn main() -> Result<()> {
             if name != "all" && name != id {
                 continue;
             }
-            let scene = machine(&models, theme, size, &options)?;
+            let scene = machine(&models, theme, size, &options, parade.is_some())?;
             println!("{id}: {} instances", scene.instances.len());
             let path = out.join(format!("{id}.png"));
             renderer
@@ -116,7 +118,7 @@ fn main() -> Result<()> {
             only.is_empty()
                 || only
                     .iter()
-                    .any(|&id| id == def.id || id == def.category.name())
+                    .any(|&id| id == def.id || id == def.category.id())
         })
         .collect();
     if kinds.is_empty() {
@@ -193,8 +195,50 @@ fn part(kind: PartKind, x: f32, y: f32) -> PartView {
     }
 }
 
+/// Every part once, in rows.
+fn parade(options: &Options) -> Result<Vec<PartView>> {
+    let (power, turn) = (options.number("power", 0.0)?, options.number("spin", 0.3)?);
+    let gap = 0.35;
+    let mut kinds: Vec<PartKind> = PartKind::all().collect();
+    kinds.sort_by(|a, b| b.def().size.y.total_cmp(&a.def().size.y));
+    let mut parts = Vec::new();
+    let mut top = Room::default().height - 0.2;
+    while !kinds.is_empty() {
+        // First-fit rows, tallest parts first.
+        let (mut x, mut row) = (0.3, Vec::new());
+        kinds.retain(|&kind| {
+            let width = kind.def().size.x;
+            let fits = x + width < Room::default().width - 0.2;
+            if fits {
+                row.push((kind, x + width * 0.5));
+                x += width + gap;
+            }
+            !fits
+        });
+        let Some(&(first, _)) = row.first() else {
+            bail!("a part is wider than the room");
+        };
+        let height = first.def().size.y;
+        for (kind, x) in row {
+            let mut view = part(kind, x, top - height + kind.def().size.y * 0.5);
+            (view.power, view.spin) = (power, turn);
+            view.burning = options.text("burning") == Some("1");
+            view.pose = options.number("pose", 0.0)?;
+            parts.push(view);
+        }
+        top -= height + 0.3;
+    }
+    Ok(parts)
+}
+
 /// A made-up machine that shows links and most structure parts in a room.
-fn machine(models: &Models, theme: Theme, size: (u32, u32), options: &Options) -> Result<Scene> {
+fn machine(
+    models: &Models,
+    theme: Theme,
+    size: (u32, u32),
+    options: &Options,
+    all: bool,
+) -> Result<Scene> {
     use PartKind::*;
     let room = Room {
         theme,
@@ -240,7 +284,10 @@ fn machine(models: &Models, theme: Theme, size: (u32, u32), options: &Options) -
         part(Pulley, 2.0, 10.0),
         part(Bucket, 1.65, 8.4),
     ];
-    for view in &mut parts {
+    if all {
+        parts = parade(options)?;
+    }
+    for view in parts.iter_mut().filter(|_| !all) {
         match view.kind {
             LargeGear => view.spin = -turn,
             SmallGear => view.spin = 2.0 * turn,
@@ -317,7 +364,7 @@ fn machine(models: &Models, theme: Theme, size: (u32, u32), options: &Options) -
     let mut out = Emit::new(&mut scene, time);
     models.emit_room(&room, &mut out);
     models.emit_parts(&parts, &mut out);
-    for link in &links {
+    for link in links.iter().filter(|_| !all) {
         models.emit_link(link, &mut out);
     }
     Ok(scene)

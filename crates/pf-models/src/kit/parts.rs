@@ -20,7 +20,7 @@ pub struct Drive {
 impl MeshBuilder {
     /// Round-headed rivet standing on `z = 0`.
     pub fn rivet(&mut self, radius: f32) {
-        self.dome(radius, radius * 0.62, 3, 10);
+        self.dome(radius, radius * 0.62, 2, 10);
     }
 
     /// Hexagon bolt head with a washer, standing on `z = 0`.
@@ -32,12 +32,13 @@ impl MeshBuilder {
                 (washer, radius * 0.18, radius * 0.08),
                 (radius * 0.6, radius * 0.18, 0.0),
             ]),
-            16,
+            14,
         );
-        let head = Curve::polygon(&std::array::from_fn::<_, 6, _>(|i| {
+        let corners: [(f32, f32, f32); 6] = std::array::from_fn(|i| {
             let (s, c) = (TAU * (i as f32 + 0.5) / 6.0).sin_cos();
             (c * radius, s * radius, radius * 0.12)
-        }));
+        });
+        let head = Curve::with_quality(&corners, true, 1);
         let depth = radius * 0.8;
         self.place(at(0.0, 0.0, radius * 0.18 + depth * 0.5), |b| {
             b.extrude(
@@ -86,20 +87,20 @@ impl MeshBuilder {
         let lip = width * 0.16;
         let web = radius * 0.8;
         let bevel = lip * 0.3;
-        // Rim with the belt groove.
+        // Rim with the belt groove. The back is never seen.
         self.lathe(
             &Curve::with_quality(
                 &[
-                    (web, -half, bevel),
-                    (flange, -half, bevel),
+                    (flange, -half, 0.0),
                     (flange, -half + lip, bevel),
                     (radius, -half + lip * 1.8, 0.0),
                     (radius, half - lip * 1.8, 0.0),
                     (flange, half - lip, bevel),
                     (flange, half, bevel),
                     (web, half, bevel),
+                    (web, 0.0, 0.0),
                 ],
-                true,
+                false,
                 1,
             ),
             36,
@@ -122,7 +123,35 @@ impl MeshBuilder {
                 .front_only(),
         );
         self.light(1.0);
-        self.ring(hub, shaft * 0.9, width * 1.1, width * 0.08, 20);
+        self.lathe(
+            &Curve::with_quality(
+                &[
+                    (hub, 0.0, 0.0),
+                    (hub, width * 0.55, width * 0.08),
+                    (shaft * 0.9, width * 0.55, 0.0),
+                ],
+                false,
+                2,
+            ),
+            20,
+        );
+    }
+
+    /// Hoop around `z`, centred, that sits on something thicker than `inner`,
+    /// so that its bore is left out.
+    pub fn band(&mut self, outer: f32, inner: f32, width: f32, bevel: f32, segments: usize) {
+        let z = width * 0.5;
+        let profile = Curve::with_quality(
+            &[
+                (inner, -z, 0.0),
+                (outer, -z, bevel),
+                (outer, z, bevel),
+                (inner, z, 0.0),
+            ],
+            false,
+            2,
+        );
+        self.lathe(&profile, segments);
     }
 
     /// Repeats a piece `count` times around `z`, starting on `+x`.

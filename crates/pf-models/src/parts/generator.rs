@@ -94,7 +94,7 @@ fn body(b: &mut MeshBuilder) {
     for x in [-0.515f32, 0.065] {
         b.material(paint);
         b.place(at(x, 0.0, 0.0) * along_x(), |b| {
-            b.cylinder(0.385, 0.085, 0.022, 48);
+            b.cylinder(0.385, 0.085, 0.022, 44);
         });
         let foot = Curve::polygon(&[
             (-0.32, -0.45, 0.02),
@@ -114,7 +114,7 @@ fn body(b: &mut MeshBuilder) {
                 false,
                 3,
             ),
-            32,
+            26,
         );
     });
     // Tie rods.
@@ -152,7 +152,7 @@ fn body(b: &mut MeshBuilder) {
     b.material(materials::matte(0xC9B88F));
     for x in [-0.36f32, -0.09] {
         b.place(at(x, 0.0, 0.0) * along_x(), |b| {
-            b.ring(0.327, 0.29, 0.03, 0.008, 40)
+            b.band(0.327, 0.29, 0.03, 0.008, 40)
         });
     }
     gearbox(b, GREEN, 0.43);
@@ -169,7 +169,7 @@ fn body(b: &mut MeshBuilder) {
                     (0.120, 0.05, 0.0),
                 ],
                 false,
-                3,
+                2,
             ),
             40,
         );

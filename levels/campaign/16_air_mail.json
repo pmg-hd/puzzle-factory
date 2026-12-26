@@ -1,0 +1,48 @@
+{
+  "format": 1,
+  "title": "Air Mail",
+  "author": "Pablo Medina",
+  "objective": "Ring the bell on the other side of the wall.",
+  "hint": "A balloon can carry a bucket, even with a tennis ball in it. Let the fan deliver it.",
+  "translations": {
+    "es": {
+      "title": "Correo aéreo",
+      "objective": "Haz sonar la campana al otro lado del muro.",
+      "hint": "Un globo puede llevar un cubo, incluso con una pelota de tenis dentro. Deja que el ventilador lo entregue."
+    }
+  },
+  "room": { "width": 20, "height": 11.25, "theme": "loft" },
+  "machine": {
+    "parts": [
+      { "id": 1, "kind": "bucket", "pos": [5, 1.05] },
+      { "id": 2, "kind": "tennis_ball", "pos": [5, 0.77] },
+      { "id": 3, "kind": "brick_wall", "pos": [5, 0.25], "length": 2 },
+      { "id": 4, "kind": "steel_beam", "pos": [6.5, 10.15], "length": 6 },
+      { "id": 5, "kind": "wood_plank", "pos": [3, 7.875], "length": 3 },
+      { "id": 6, "kind": "outlet", "pos": [1.5, 5.9] },
+      { "id": 7, "kind": "brick_wall", "pos": [6.5, 2.5], "angle": 90, "length": 5 },
+      { "id": 8, "kind": "brick_wall", "pos": [9.25, 9], "angle": 90, "length": 2 },
+      { "id": 9, "kind": "tacks", "pos": [8.85, 9], "angle": 90 },
+      { "id": 10, "kind": "bell", "pos": [11.5, 0.5] }
+    ]
+  },
+  "stock": [
+    { "item": { "part": "balloon" }, "count": 1 },
+    { "item": { "part": "fan" }, "count": 1 },
+    { "item": { "link": "rope" }, "count": 1 },
+    { "item": { "link": "wire" }, "count": 1 }
+  ],
+  "goals": [
+    { "type": "activate", "part": 10 }
+  ],
+  "solution": {
+    "parts": [
+      { "id": 101, "kind": "balloon", "pos": [5, 3.29] },
+      { "id": 102, "kind": "fan", "pos": [3.75, 8.75] }
+    ],
+    "links": [
+      { "kind": "rope", "a": { "part": 101 }, "b": { "part": 1 } },
+      { "kind": "wire", "a": { "part": 6 }, "b": { "part": 102 } }
+    ]
+  }
+}

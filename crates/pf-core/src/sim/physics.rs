@@ -14,6 +14,9 @@ use std::sync::Mutex;
 pub(super) const SUBSTEPS: usize = 4;
 pub(super) const SUB_DT: f32 = super::DT / SUBSTEPS as f32;
 
+/// Collision group of cannons, which their balls start inside of.
+const CANNONS: Group = Group::GROUP_2;
+
 /// Index used for the room's walls in place of a part index.
 pub(super) const ROOM: usize = u32::MAX as usize;
 
@@ -178,6 +181,16 @@ pub(super) struct Touch {
     pub speed: f32,
 }
 
+/// Where a body leans on something fixed.
+pub(super) struct Support {
+    pub point: Vec2,
+    /// Away from the fixed surface.
+    pub normal: Vec2,
+    pub gap: f32,
+    /// How strongly it pushed in the last step.
+    pub impulse: f32,
+}
+
 #[derive(Default)]
 struct TouchCollector(Mutex<Vec<Touch>>);
 
@@ -258,6 +271,9 @@ impl Physics {
         params.dt = SUB_DT;
         params.num_solver_iterations = 1;
         params.min_ccd_dt = SUB_DT / 50.0;
+        // Twice as springy as usual. Overlaps of stacked things go away before
+        // they build up, which would make them tremble.
+        params.contact_softness.damping_ratio = 5.0;
         let mut physics = Self {
             world,
             touches: TouchCollector::default(),
@@ -383,7 +399,17 @@ impl Physics {
         ) {
             hooks = ActiveHooks::MODIFY_SOLVER_CONTACTS;
         }
+        let membership = if kind == PartKind::Cannon {
+            CANNONS
+        } else {
+            Group::ALL
+        };
         collider
+            .collision_groups(InteractionGroups::new(
+                membership,
+                Group::ALL,
+                InteractionTestMode::And,
+            ))
             .density(density)
             .friction(material.friction)
             .restitution(material.restitution)
@@ -443,6 +469,43 @@ impl Physics {
             .motor_max_force(0.6);
         self.world.insert_impulse_joint(base, plank, joint);
         plank
+    }
+
+    /// Extends the flat top of a conveyor to its end on the given side.
+    pub fn add_conveyor_plate(
+        &mut self,
+        body: RigidBodyHandle,
+        index: usize,
+        half_length: f32,
+        side: f32,
+    ) {
+        const THICKNESS: f32 = 0.05;
+        let r = shape::CONVEYOR_RADIUS;
+        let plate = ColliderBuilder::cuboid(0.5 * r, 0.5 * THICKNESS).translation(Vec2::new(
+            side * (half_length - 0.5 * r),
+            r - 0.5 * THICKNESS,
+        ));
+        let tag = Tag {
+            part: index,
+            role: Role::Solid,
+        };
+        self.world
+            .insert_collider(self.finish(plate, PartKind::Conveyor, tag, 1.0), Some(body));
+    }
+
+    /// Whether a body passes through cannons.
+    pub fn set_ghost(&mut self, body: RigidBodyHandle, ghost: bool) {
+        let groups = if ghost {
+            InteractionGroups::new(Group::ALL, !CANNONS, InteractionTestMode::And)
+        } else {
+            InteractionGroups::all()
+        };
+        let colliders = self.world.bodies.get(body).map(|b| b.colliders().to_vec());
+        for handle in colliders.unwrap_or_default() {
+            if let Some(collider) = self.world.colliders.get_mut(handle) {
+                collider.set_collision_groups(groups);
+            }
+        }
     }
 
     /// Replaces the open blades of scissors by closed ones.
@@ -519,6 +582,47 @@ impl Physics {
             }
         }
         total
+    }
+
+    /// Contacts of a body with things that cannot move.
+    pub fn supports(&self, handle: RigidBodyHandle) -> Vec<Support> {
+        let mut supports = Vec::new();
+        let world = &self.world;
+        let Some(body) = world.bodies.get(handle) else {
+            return supports;
+        };
+        for &collider in body.colliders() {
+            for pair in world.narrow_phase.contact_pairs_with(collider) {
+                let first = pair.collider1 == collider;
+                let other = if first {
+                    pair.collider2
+                } else {
+                    pair.collider1
+                };
+                let other = world.colliders.get(other).and_then(|c| c.parent());
+                if other
+                    .and_then(|h| world.bodies.get(h))
+                    .is_none_or(|b| b.is_dynamic())
+                {
+                    continue;
+                }
+                for manifold in pair.manifolds() {
+                    let data = &manifold.data;
+                    let normal = if first { -data.normal } else { data.normal };
+                    for contact in &data.solver_contacts {
+                        let (p1, p2) = data.solver_contact_world_points(contact, &world.bodies);
+                        let index = (contact.contact_id[0] & !NEW_CONTACT_BIT) as usize;
+                        supports.push(Support {
+                            point: p1.midpoint(p2),
+                            normal,
+                            gap: (p2 - p1).dot(data.normal),
+                            impulse: manifold.points.get(index).map_or(0.0, |p| p.data.impulse),
+                        });
+                    }
+                }
+            }
+        }
+        supports
     }
 
     /// First thing a ray hits within `reach`, ignoring the listed parts.

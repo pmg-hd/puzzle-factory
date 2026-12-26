@@ -16,7 +16,8 @@ pub mod ui;
 pub use assets::AssetSource;
 pub use mesh::{Material, MeshData, MeshId, Section, Shading, TextureId, Vertex};
 pub use scene::{
-    Beam, Camera, Environment, Instance, Overlay, Particle, ParticleKind, PointLight, Scene, SunLight,
+    Beam, Camera, Environment, Instance, Overlay, Particle, ParticleKind, PointLight, Scene,
+    SunLight,
 };
 pub use ui::{ClipRect, Color, UiFrame, UiQuad, UiTexture};
 

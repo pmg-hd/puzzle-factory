@@ -4,7 +4,7 @@ use crate::font::{Align, Fonts, TextLayout, TextStyle, VAlign};
 use crate::geom::{Axis, Rect};
 use crate::icons::Icon;
 use glam::{Vec2, vec2};
-use pf_scene::ui::{UiBatch, icon_uv};
+use pf_scene::ui::{UiBatch, icon_uv, picture_uv};
 use pf_scene::{ClipRect, Color, UiFrame, UiQuad, UiTexture};
 
 /// Quads of one layer.
@@ -352,6 +352,19 @@ impl Painter {
             color: rgba(tint),
             color2: rgba(tint),
             texture: UiTexture::Icon as u32,
+            ..Default::default()
+        });
+    }
+
+    /// Picture from the picture atlas of the renderer, with rounded corners.
+    pub fn picture(&mut self, r: Rect, radius: f32, index: u32, tint: Color) {
+        self.quad(UiQuad {
+            rect: self.snap(r),
+            uv: picture_uv(index),
+            color: rgba(tint),
+            color2: rgba(tint),
+            radius: radius * self.scale,
+            texture: UiTexture::Picture as u32,
             ..Default::default()
         });
     }

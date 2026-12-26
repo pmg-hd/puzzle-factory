@@ -11,6 +11,8 @@ const FLASHLIGHT_REACH: f32 = 8.0;
 const FOCUSED_REACH: f32 = 4.0;
 /// How close a lamp must be to a magnifier to be focused.
 const LAMP_TO_LENS: f32 = 2.0;
+/// Magnifiers that light passes through at most.
+const MAX_LENSES: usize = 8;
 
 /// A visible beam of light.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -92,7 +94,7 @@ impl Sim {
                     let lens = part.point(shape::MAGNIFIER_LENS);
                     let dir = (lens - bulb).normalize_or_zero();
                     if near(LAMP_TO_LENS, lens) && dir.dot(part.rot).abs() > 0.5 {
-                        rays.push(self.focused(lamp, index, lens, dir));
+                        self.trace_focused(lamp, index, lens, dir, rays);
                     }
                 }
                 _ => {}
@@ -114,35 +116,55 @@ impl Sim {
             }),
             hit: hit.map(|h| h.0),
         });
-        let Some(magnifier) = hit
-            .map(|h| h.0)
-            .filter(|i| self.is_kind(*i, PartKind::Magnifier))
-        else {
-            return;
-        };
-        let part = &self.parts[magnifier];
+        if let Some((part, _)) = hit
+            && let Some(lens) = self.lens_at(part, to, dir)
+        {
+            self.trace_focused(source, part, lens, dir, rays);
+        }
+    }
+
+    /// Centre of the lens that light arriving at `to` passes through, `None`
+    /// when the part is no magnifier or the light misses the lens.
+    fn lens_at(&self, part: usize, to: Vec2, dir: Vec2) -> Option<Vec2> {
+        let part = self.parts.get(part)?;
+        if part.kind() != PartKind::Magnifier {
+            return None;
+        }
         let lens = part.point(shape::MAGNIFIER_LENS);
         let height = (to - lens).dot(crate::math::left(part.rot)).abs();
-        if height <= shape::MAGNIFIER_RADIUS && dir.dot(part.rot).abs() > 0.5 {
-            rays.push(self.focused(source, magnifier, lens, dir));
-        }
+        (height <= shape::MAGNIFIER_RADIUS && dir.dot(part.rot).abs() > 0.5).then_some(lens)
     }
 
-    fn focused(&self, source: usize, magnifier: usize, lens: Vec2, dir: Vec2) -> Ray {
-        let hit = self.cast(lens, dir, FOCUSED_REACH, &[magnifier], Medium::Light);
-        let to = lens + dir * hit.map_or(FOCUSED_REACH, |h| h.1);
-        Ray {
-            source,
-            beam: Some(LightBeam {
-                from: lens,
-                to,
-                focused: true,
-            }),
-            hit: hit.map(|h| h.0),
+    /// Follows light through a magnifier and those behind it.
+    fn trace_focused(
+        &self,
+        source: usize,
+        mut magnifier: usize,
+        mut lens: Vec2,
+        dir: Vec2,
+        rays: &mut Vec<Ray>,
+    ) {
+        // The light only ever moves on along `dir`, so this ends. The limit
+        // is for magnifiers piled up in the same place.
+        for _ in 0..MAX_LENSES {
+            let hit = self.cast(lens, dir, FOCUSED_REACH, &[magnifier], Medium::Light);
+            let to = lens + dir * hit.map_or(FOCUSED_REACH, |h| h.1);
+            rays.push(Ray {
+                source,
+                beam: Some(LightBeam {
+                    from: lens,
+                    to,
+                    focused: true,
+                }),
+                hit: hit.map(|h| h.0),
+            });
+            let next = hit.and_then(|(part, _)| Some((part, self.lens_at(part, to, dir)?)));
+            match next {
+                Some((part, center)) if (center - lens).dot(dir) > 0.0 => {
+                    (magnifier, lens) = (part, center);
+                }
+                _ => break,
+            }
         }
-    }
-
-    fn is_kind(&self, part: usize, kind: PartKind) -> bool {
-        self.parts.get(part).is_some_and(|p| p.kind() == kind)
     }
 }

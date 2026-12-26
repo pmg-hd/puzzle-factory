@@ -13,8 +13,8 @@ pub fn steel_beam(library: &mut Library) -> ByLength {
     const DEPTH: f32 = 0.6;
     ByLength::build(PartKind::SteelBeam, library, |library, length| {
         library.mesh(|b| {
-            b.material(materials::steel());
-            b.tint([0.80, 0.86, 0.94]);
+            // Painted like bridge girders, which also sets it off from the wall.
+            b.material(materials::enamel(0x86A9C0));
             for side in [-1.0f32, 1.0] {
                 b.place(at(0.0, side * (0.15 - FLANGE * 0.5), 0.0), |b| {
                     b.rounded_box(Vec3::new(length, FLANGE, DEPTH), 0.012, 2);

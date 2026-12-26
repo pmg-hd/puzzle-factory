@@ -40,7 +40,12 @@ impl Color {
 
     pub fn mix(self, other: Color, t: f32) -> Self {
         let f = |a: f32, b: f32| a + (b - a) * t;
-        Self::rgba(f(self.r, other.r), f(self.g, other.g), f(self.b, other.b), f(self.a, other.a))
+        Self::rgba(
+            f(self.r, other.r),
+            f(self.g, other.g),
+            f(self.b, other.b),
+            f(self.a, other.a),
+        )
     }
 }
 
@@ -55,6 +60,9 @@ pub enum UiTexture {
     Font = 1,
     /// RGBA image from the icon atlas rendered by the renderer at start-up.
     Icon = 2,
+    /// Opaque image with rounded corners from the picture atlas, which the
+    /// renderer fills on request.
+    Picture = 3,
 }
 
 /// An instanced, optionally rounded and rotated rectangle.
@@ -125,6 +133,30 @@ pub fn icon_uv(index: u32) -> [f32; 4] {
     let x = (index % ICON_ATLAS_COLUMNS) as f32 * step;
     let y = (index / ICON_ATLAS_COLUMNS) as f32 * step;
     [x, y, x + step, y + step]
+}
+
+/// Size of one picture in the picture atlas, in pixels.
+pub const PICTURE_SIZE: (u32, u32) = (384, 216);
+pub const PICTURE_ATLAS_COLUMNS: u32 = 5;
+pub const PICTURE_ATLAS_ROWS: u32 = 8;
+/// Number of pictures that fit into the atlas.
+pub const PICTURE_COUNT: u32 = PICTURE_ATLAS_COLUMNS * PICTURE_ATLAS_ROWS;
+
+/// Normalised atlas rectangle of a picture, in [`UiQuad::uv`] order. Half a
+/// texel is left out at the edges so that neighbours never show.
+pub fn picture_uv(index: u32) -> [f32; 4] {
+    let (w, h) = (
+        (PICTURE_SIZE.0 * PICTURE_ATLAS_COLUMNS) as f32,
+        (PICTURE_SIZE.1 * PICTURE_ATLAS_ROWS) as f32,
+    );
+    let x = (index % PICTURE_ATLAS_COLUMNS * PICTURE_SIZE.0) as f32;
+    let y = (index / PICTURE_ATLAS_COLUMNS % PICTURE_ATLAS_ROWS * PICTURE_SIZE.1) as f32;
+    [
+        (x + 0.5) / w,
+        (y + 0.5) / h,
+        (x + PICTURE_SIZE.0 as f32 - 0.5) / w,
+        (y + PICTURE_SIZE.1 as f32 - 0.5) / h,
+    ]
 }
 
 /// Interface output for one frame, drawn in order over the 3D scene.

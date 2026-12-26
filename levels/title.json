@@ -1,0 +1,305 @@
+{
+ "format": 1,
+ "title": "Title",
+ "author": "Pablo Medina",
+ "objective": "",
+ "hint": "",
+ "room": {
+  "width": 20,
+  "height": 11.25,
+  "theme": "workshop"
+ },
+ "machine": {
+  "parts": [
+   {
+    "id": 1,
+    "kind": "outlet",
+    "pos": [
+     8.5,
+     2.4
+    ]
+   },
+   {
+    "id": 2,
+    "kind": "motor",
+    "pos": [
+     10.6,
+     2.5
+    ]
+   },
+   {
+    "id": 3,
+    "kind": "large_gear",
+    "pos": [
+     13,
+     3
+    ]
+   },
+   {
+    "id": 4,
+    "kind": "small_gear",
+    "pos": [
+     14.5,
+     3
+    ]
+   },
+   {
+    "id": 5,
+    "kind": "conveyor",
+    "pos": [
+     16.75,
+     4.3
+    ],
+    "length": 4
+   },
+   {
+    "id": 6,
+    "kind": "fan",
+    "pos": [
+     8.5,
+     6.75
+    ]
+   },
+   {
+    "id": 7,
+    "kind": "windmill",
+    "pos": [
+     10.75,
+     6.9
+    ]
+   },
+   {
+    "id": 8,
+    "kind": "steel_beam",
+    "pos": [
+     9.4,
+     5.85
+    ],
+    "length": 3.5
+   },
+   {
+    "id": 9,
+    "kind": "lamp",
+    "pos": [
+     18.8,
+     0.6
+    ],
+    "flip": true
+   },
+   {
+    "id": 10,
+    "kind": "bowling_ball",
+    "pos": [
+     9.0,
+     10.4
+    ]
+   },
+   {
+    "id": 11,
+    "kind": "wood_plank",
+    "pos": [
+     10.25,
+     9.2
+    ],
+    "angle": -15,
+    "length": 4.5
+   },
+   {
+    "id": 12,
+    "kind": "steel_beam",
+    "pos": [
+     15,
+     7.4
+    ],
+    "length": 6
+   },
+   {
+    "id": 13,
+    "kind": "domino",
+    "pos": [
+     12.75,
+     8.05
+    ]
+   },
+   {
+    "id": 14,
+    "kind": "domino",
+    "pos": [
+     13.3,
+     8.05
+    ]
+   },
+   {
+    "id": 15,
+    "kind": "domino",
+    "pos": [
+     13.85,
+     8.05
+    ]
+   },
+   {
+    "id": 16,
+    "kind": "domino",
+    "pos": [
+     14.4,
+     8.05
+    ]
+   },
+   {
+    "id": 17,
+    "kind": "domino",
+    "pos": [
+     14.95,
+     8.05
+    ]
+   },
+   {
+    "id": 18,
+    "kind": "domino",
+    "pos": [
+     15.5,
+     8.05
+    ]
+   },
+   {
+    "id": 19,
+    "kind": "domino",
+    "pos": [
+     16.05,
+     8.05
+    ]
+   },
+   {
+    "id": 20,
+    "kind": "domino",
+    "pos": [
+     16.6,
+     8.05
+    ]
+   },
+   {
+    "id": 21,
+    "kind": "tennis_ball",
+    "pos": [
+     17.45,
+     7.75
+    ]
+   },
+   {
+    "id": 22,
+    "kind": "tennis_ball",
+    "pos": [
+     15.4,
+     4.8
+    ]
+   },
+   {
+    "id": 23,
+    "kind": "basket",
+    "pos": [
+     19.1,
+     2.4
+    ]
+   },
+   {
+    "id": 24,
+    "kind": "steel_beam",
+    "pos": [
+     19,
+     1.7
+    ],
+    "length": 1.5
+   },
+   {
+    "id": 25,
+    "kind": "toy_mouse",
+    "pos": [
+     11.2,
+     0.23
+    ]
+   },
+   {
+    "id": 26,
+    "kind": "crate",
+    "pos": [
+     14.25,
+     0.4
+    ]
+   },
+   {
+    "id": 27,
+    "kind": "crate",
+    "pos": [
+     14.5,
+     1.2
+    ]
+   },
+   {
+    "id": 28,
+    "kind": "basketball",
+    "pos": [
+     16,
+     0.4
+    ]
+   },
+   {
+    "id": 29,
+    "kind": "trampoline",
+    "pos": [
+     12.8,
+     0.25
+    ]
+   }
+  ],
+  "links": [
+   {
+    "kind": "wire",
+    "a": {
+     "part": 1
+    },
+    "b": {
+     "part": 2,
+     "socket": 1
+    }
+   },
+   {
+    "kind": "wire",
+    "a": {
+     "part": 1
+    },
+    "b": {
+     "part": 6
+    }
+   },
+   {
+    "kind": "wire",
+    "a": {
+     "part": 1
+    },
+    "b": {
+     "part": 9
+    }
+   },
+   {
+    "kind": "belt",
+    "a": {
+     "part": 2
+    },
+    "b": {
+     "part": 3
+    }
+   },
+   {
+    "kind": "belt",
+    "a": {
+     "part": 4
+    },
+    "b": {
+     "part": 5
+    }
+   }
+  ]
+ },
+ "stock": [],
+ "goals": []
+}

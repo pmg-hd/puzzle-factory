@@ -274,11 +274,11 @@ impl Goal {
         };
         let container = |id: PartId| match find(id)?.kind {
             kind if Self::is_container(kind) => Ok(()),
-            kind => Err(format!("{} cannot hold anything", kind.def().name)),
+            kind => Err(format!("{} cannot hold anything", kind.def().id)),
         };
         let movable = |id: PartId| match find(id)?.kind {
             kind if kind.def().dynamic => Ok(()),
-            kind => Err(format!("{} never moves", kind.def().name)),
+            kind => Err(format!("{} never moves", kind.def().id)),
         };
         match self {
             Goal::Inside { part, container: c } => {
@@ -293,7 +293,7 @@ impl Goal {
                 container: c,
             } => {
                 if !kind.def().dynamic {
-                    return Err(format!("{} never moves", kind.def().name));
+                    return Err(format!("{} never moves", kind.def().id));
                 }
                 if !(1..=100).contains(count) {
                     return Err(format!("asks for {count} parts"));
@@ -302,11 +302,11 @@ impl Goal {
             }
             Goal::Activate { part } => match find(*part)?.kind {
                 kind if Self::can_activate(kind) => Ok(()),
-                kind => Err(format!("{} cannot be activated", kind.def().name)),
+                kind => Err(format!("{} cannot be activated", kind.def().id)),
             },
             Goal::Destroy { part } => match find(*part)?.kind {
                 kind if Self::can_destroy(kind) => Ok(()),
-                kind => Err(format!("{} cannot be destroyed", kind.def().name)),
+                kind => Err(format!("{} cannot be destroyed", kind.def().id)),
             },
             Goal::Reach { part, min, max } => {
                 if !(min.is_finite() && max.is_finite() && min.cmplt(*max).all()) {
@@ -604,7 +604,7 @@ impl Level {
 
 fn stock_name(item: StockKind) -> &'static str {
     match item {
-        StockKind::Part(kind) => kind.def().name,
+        StockKind::Part(kind) => kind.def().id,
         StockKind::Link(LinkKind::Rope) => "Rope",
         StockKind::Link(LinkKind::Belt) => "Drive Belt",
         StockKind::Link(LinkKind::Wire) => "Wire",
@@ -615,7 +615,7 @@ fn check_parts(machine: &Machine, room: &Room, problems: &mut Vec<String>) {
     let mut ids = BTreeSet::new();
     let mut sound = Vec::new();
     for part in &machine.parts {
-        let name = format!("{} (part {})", part.kind.def().name, part.id.0);
+        let name = format!("{} (part {})", part.kind.def().id, part.id.0);
         if !ids.insert(part.id) {
             problems.push(format!("{name}: the id is used more than once"));
         }

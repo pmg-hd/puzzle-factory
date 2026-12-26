@@ -50,7 +50,7 @@ impl Gear {
             b.material(materials::steel());
             let inner = root - 0.055;
             let ring = Shape::new(gear_outline(&spec)).hole(Curve::circle(inner, 64));
-            b.extrude(&ring, Extrude::new(RIM, 0.011));
+            b.extrude(&ring, Extrude::new(RIM, 0.011).front_only());
             b.repaint(0, |p, n, light| {
                 // Grease and shade between the teeth, wear on the tips.
                 let r = p.truncate().length();
@@ -67,7 +67,7 @@ impl Gear {
             let holes = spoke_holes(hub + 0.012, inner - 0.055, spokes, radius * 0.16, 0.045);
             let web = Shape::new(Curve::circle(inner, 64)).holes(holes);
             let mark = b.mark();
-            b.extrude(&web, Extrude::new(0.10, 0.016));
+            b.extrude(&web, Extrude::new(0.10, 0.016).front_only());
             b.repaint(mark, |p, n, light| {
                 // Soft shade where the web meets hub and rim.
                 let r = p.truncate().length();

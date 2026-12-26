@@ -3,18 +3,36 @@
 
 mod balloon;
 mod balls;
+mod basket;
 mod beam;
-mod block;
+mod bell;
 mod bricks;
+mod bucket;
+mod candle;
+mod cannon;
 mod common;
 mod conveyor;
+mod crates;
+mod dynamite;
 mod electrics;
+mod fan;
+mod fire;
+mod flashlight;
 mod gears;
 mod generator;
+mod glove;
 mod hamster;
+mod lamp;
+mod magnifier;
 mod motor;
+mod mouse;
 mod pipes;
+mod rigging;
+mod rocket;
+mod scissors;
 mod seesaw;
+mod solar;
+mod tacks;
 mod timber;
 mod trampoline;
 mod windmill;
@@ -51,7 +69,27 @@ pub fn build(kind: PartKind, library: &mut Library) -> Box<dyn PartModel> {
         Outlet => Box::new(electrics::Outlet::build(library)),
         Switch => Box::new(electrics::Switch::build(library)),
         Button => Box::new(electrics::Button::build(library)),
-        _ => Box::new(block::Block::build(kind, library)),
+        Candle => Box::new(candle::Candle::build(library)),
+        Dynamite => Box::new(dynamite::Dynamite::build(library)),
+        Rocket => Box::new(rocket::Rocket::build(library)),
+        Cannon => Box::new(cannon::Cannon::build(library)),
+        SolarPanel => Box::new(solar::SolarPanel::build(library)),
+        Fan => Box::new(fan::Fan::build(library)),
+        Lamp => Box::new(lamp::Lamp::build(library)),
+        Flashlight => Box::new(flashlight::Flashlight::build(library)),
+        Magnifier => Box::new(magnifier::Magnifier::build(library)),
+        Hook => Box::new(rigging::hook(library)),
+        Pulley => Box::new(rigging::Pulley::build(library)),
+        Bucket => Box::new(bucket::bucket(library)),
+        Weight => Box::new(rigging::weight(library)),
+        Scissors => Box::new(scissors::Scissors::build(library)),
+        BoxingGlove => Box::new(glove::BoxingGlove::build(library)),
+        Tacks => Box::new(tacks::tacks(library)),
+        Domino => Box::new(crates::domino(library)),
+        Crate => Box::new(crates::wooden_crate(library)),
+        ToyMouse => Box::new(mouse::ToyMouse::build(library)),
+        Bell => Box::new(bell::Bell::build(library)),
+        Basket => Box::new(basket::basket(library)),
     }
 }
 

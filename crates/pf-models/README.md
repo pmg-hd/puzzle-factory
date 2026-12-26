@@ -28,6 +28,7 @@ selection, ghosts); `Emit::time` drives idle motion such as flicker.
 | `src/model.rs` | `PartModel` trait, `Stage` (placing and mirroring), `Library` (mesh registry), `Emit` |
 | `src/parts/` | One small module per part and the registry in `mod.rs` |
 | `src/parts/common.rs` | Belt pulley, power socket, indicator lamp, warning sign, maker's plate |
+| `src/parts/fire.rs` | `Fuse` that burns down with sparks, `flame`, `flicker` |
 | `src/links.rs` | Ropes, belts, cables and the phases of meshed gears |
 | `src/room/` | Wall, floor, frame and wall decoration of the four themes |
 
@@ -36,7 +37,7 @@ selection, ghosts); `Emit::time` drives idle motion such as flicker.
 1. Create `src/parts/<part>.rs` with a struct that holds its `Mesh` handles, a
    `build(&mut Library) -> Self` and an implementation of `PartModel`. One mesh
    per piece that moves on its own; everything rigid goes into one mesh.
-2. Register it in `parts::build`, replacing the neutral `Block`.
+2. Register it in `parts::build`, where the compiler asks for it.
 3. Run the tests and look at it:
 
 ```sh
@@ -73,6 +74,8 @@ impl PartModel for Fan {
 
 `cargo run -p pf-models --example cpu_sheet -- out.png` draws shapes without a
 GPU, and `part_sheet --theme all` draws a test machine in every room.
+`part_sheet --parade workshop` lines up all parts at the scale of the game; every
+silhouette has to read there.
 
 ## Conventions
 

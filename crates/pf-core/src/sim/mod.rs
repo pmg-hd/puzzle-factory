@@ -66,6 +66,8 @@ struct Part {
     fuse: Option<f32>,
     /// Rocket: seconds of thrust so far.
     thrust: Option<f32>,
+    /// Cannon ball: seconds until it can touch cannons.
+    muzzle_time: f32,
     /// Has done what an `Activate` goal asks for.
     activated: bool,
     /// Time of the last impact sound and its strength.
@@ -186,6 +188,7 @@ impl Sim {
                 sim.add_part(*placed);
             }
         }
+        sim.bridge_conveyors();
         sim.add_links(machine);
         sim
     }
@@ -216,6 +219,7 @@ impl Sim {
             timer: 0.0,
             fuse: None,
             thrust: None,
+            muzzle_time: 0.0,
             activated: false,
             last_impact: (f32::NEG_INFINITY, 0.0),
             punched: Vec::new(),
@@ -231,11 +235,59 @@ impl Sim {
         index
     }
 
+    /// Closes the notch between the rounded end of a conveyor and whatever
+    /// goes on at the same height, where balls would be trapped otherwise.
+    fn bridge_conveyors(&mut self) {
+        const LEVEL: f32 = 0.03;
+        const GAP: f32 = 0.15;
+        let fixed: Vec<(usize, Placed)> = self
+            .parts
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| !p.is_dynamic())
+            .map(|(i, p)| (i, p.placed))
+            .collect();
+        for (index, conveyor) in &fixed {
+            if conveyor.kind != PartKind::Conveyor {
+                continue;
+            }
+            let half = conveyor.size().x * 0.5;
+            for side in [-1.0f32, 1.0] {
+                let end = conveyor.pos + Vec2::new(side * half, shape::CONVEYOR_RADIUS);
+                let goes_on = fixed.iter().any(|(other, placed)| {
+                    if other == index || placed.pos.distance(end) > placed.size().length() {
+                        false
+                    } else if placed.kind == PartKind::Conveyor {
+                        let start = placed.pos.x - side * placed.size().x * 0.5;
+                        (placed.pos.y - conveyor.pos.y).abs() < LEVEL
+                            && (start - end.x).abs() <= GAP
+                    } else {
+                        let inside = |x: f32, y: f32| {
+                            let point = end + Vec2::new(side * x, y);
+                            crate::edit::outline(placed)
+                                .iter()
+                                .any(|s| s.signed_distance(point) <= 0.0)
+                        };
+                        inside(GAP, -LEVEL) && !inside(GAP, LEVEL) && !inside(0.0, LEVEL)
+                    }
+                });
+                if goes_on {
+                    self.physics.add_conveyor_plate(
+                        self.parts[*index].bodies.main,
+                        *index,
+                        half,
+                        side,
+                    );
+                }
+            }
+        }
+    }
+
     fn add_links(&mut self, machine: &Machine) {
         // Accept links one by one so that an invalid one does not hide a
         // later valid one.
         let mut accepted = Machine {
-            parts: machine.parts.clone(),
+            parts: self.parts.iter().map(|p| p.placed).collect(),
             links: Vec::new(),
         };
         for (index, link) in machine.links.iter().enumerate() {

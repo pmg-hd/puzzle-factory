@@ -23,6 +23,10 @@ struct Train {
     contradictory: bool,
     /// The jam has been reported.
     reported: bool,
+    /// Steps since drives began to oppose each other.
+    opposed: Option<u32>,
+    /// Stuck until nothing drives it any more.
+    stuck: bool,
 }
 
 /// All trains of a machine.
@@ -76,6 +80,8 @@ impl Rotary {
                 speed: 0.0,
                 contradictory: false,
                 reported: false,
+                opposed: None,
+                stuck: false,
             };
             rotary.place[start] = Some((index, 1.0));
             let mut queue = VecDeque::from([(start, 1.0f32)]);
@@ -122,7 +128,8 @@ impl Rotary {
 
     /// Whether the given shaft demands hold the train still.
     pub fn is_jammed(&self, train: usize, drives: &[(usize, f32)]) -> bool {
-        self.trains[train].contradictory || self.target(train, drives).is_none()
+        let state = &self.trains[train];
+        state.contradictory || state.stuck || self.target(train, drives).is_none()
     }
 
     /// Reference speed that satisfies all drives of a train, `None` when they
@@ -158,7 +165,17 @@ impl Rotary {
                 .find(|part| self.train_of(*part) == Some(index));
             let target = self.target(index, drives);
             let train = &mut self.trains[index];
-            let jammed = driver.is_some() && (train.contradictory || target.is_none());
+            if driver.is_none() {
+                (train.opposed, train.stuck) = (None, false);
+            } else if target.is_none() {
+                train.opposed = Some(train.opposed.map_or(0, |n| n.saturating_add(1)));
+            } else if train.opposed.take().is_some_and(|steps| steps < 3) {
+                // The jam cut off the power of the motor that caused it. It
+                // would come back as soon as the train turned again.
+                train.stuck = true;
+            }
+            let jammed =
+                driver.is_some() && (train.contradictory || train.stuck || target.is_none());
             if jammed && !train.reported {
                 train.reported = true;
                 // Report the first gear, where the visible trouble is.

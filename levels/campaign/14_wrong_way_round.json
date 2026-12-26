@@ -1,0 +1,52 @@
+{
+  "format": 1,
+  "title": "Wrong Way Round",
+  "author": "Pablo Medina",
+  "objective": "Light the lamp on the left.",
+  "hint": "The motor turns the wrong way. Two gears that touch turn in opposite directions.",
+  "translations": {
+    "es": {
+      "title": "Al revés",
+      "objective": "Enciende la lámpara de la izquierda.",
+      "hint": "El motor gira al revés. Dos engranajes que se tocan giran en sentidos opuestos."
+    }
+  },
+  "room": { "width": 20, "height": 11.25, "theme": "loft" },
+  "machine": {
+    "parts": [
+      { "id": 1, "kind": "conveyor", "pos": [11, 6.3], "length": 4 },
+      { "id": 2, "kind": "bowling_ball", "pos": [11, 7.02] },
+      { "id": 3, "kind": "outlet", "pos": [17, 2.4] },
+      { "id": 4, "kind": "motor", "pos": [15, 2] },
+      { "id": 5, "kind": "wood_plank", "pos": [15, 1.375] },
+      { "id": 6, "kind": "switch", "pos": [8, 2] },
+      { "id": 7, "kind": "wood_plank", "pos": [7.5, 1.375] },
+      { "id": 8, "kind": "outlet", "pos": [9.5, 2.9] },
+      { "id": 9, "kind": "lamp", "pos": [4, 3.1], "flip": true },
+      { "id": 10, "kind": "wood_plank", "pos": [4, 2.375] }
+    ],
+    "links": [
+      { "kind": "wire", "a": { "part": 3 }, "b": { "part": 4, "socket": 1 } },
+      { "kind": "wire", "a": { "part": 8 }, "b": { "part": 6 } },
+      { "kind": "wire", "a": { "part": 6, "socket": 1 }, "b": { "part": 9 } }
+    ]
+  },
+  "stock": [
+    { "item": { "part": "small_gear" }, "count": 2 },
+    { "item": { "part": "large_gear" }, "count": 1 },
+    { "item": { "link": "belt" }, "count": 2 }
+  ],
+  "goals": [
+    { "type": "activate", "part": 9 }
+  ],
+  "solution": {
+    "parts": [
+      { "id": 101, "kind": "small_gear", "pos": [14, 4.45] },
+      { "id": 102, "kind": "small_gear", "pos": [13.1, 4.45] }
+    ],
+    "links": [
+      { "kind": "belt", "a": { "part": 4 }, "b": { "part": 101 } },
+      { "kind": "belt", "a": { "part": 102 }, "b": { "part": 1 } }
+    ]
+  }
+}

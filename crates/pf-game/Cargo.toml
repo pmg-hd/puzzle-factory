@@ -31,9 +31,13 @@ pf-models.workspace = true
 pf-render.workspace = true
 pf-scene.workspace = true
 pf-ui.workspace = true
-sdl3.workspace = true
+sdl3 = { workspace = true }
 serde.workspace = true
 serde_json.workspace = true
+
+[build-dependencies]
+# The icon and version of the Windows executable.
+embed-resource = "3"
 
 # Desktop builds link SDL3 statically; Android ships it as a shared library
 # because SDL's Java activity needs its JNI entry points.

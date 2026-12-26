@@ -22,7 +22,7 @@ const ROPE_RADIUS: f32 = 0.03;
 /// A third of the rope's lay: shifted by this length a rope looks the same,
 /// so pieces of any multiple of it join up.
 const ROPE_STEP: f32 = 0.055;
-const WIRE_RADIUS: f32 = 0.017;
+const WIRE_RADIUS: f32 = 0.0205;
 const WIRE_STEP: f32 = 0.06;
 /// Steps covered by a piece in the straight runs.
 const LONG: usize = 4;
@@ -275,7 +275,7 @@ impl LinkModels {
             );
             b.tube(&tail, 0.015, 7);
         });
-        let cable = materials::cable(0xC8481C);
+        let cable = materials::cable(0xE0561C);
         let wire = Pieces::build(library, WIRE_STEP, |library, steps| {
             library.mesh(|b| {
                 b.material(cable);

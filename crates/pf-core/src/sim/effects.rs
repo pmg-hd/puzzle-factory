@@ -43,6 +43,8 @@ const BLAST_IMPULSE: f32 = 55.0;
 const DYNAMITE_RADIUS: f32 = 2.5;
 const ROCKET_RADIUS: f32 = 1.2;
 const CANNON_SPEED: f32 = 11.0;
+/// How long a cannon ball is allowed to be inside the barrel.
+const MUZZLE_TIME: f32 = 0.25;
 
 /// Something hot along a line.
 struct Flame {
@@ -532,6 +534,7 @@ impl Sim {
 
     /// Flames, focused light, fuses and what they set off.
     pub(super) fn run_fire(&mut self) {
+        self.release_balls();
         let mut flames: Vec<Flame> = Vec::new();
         for (source, part) in self.parts.iter().enumerate().filter(|(_, p)| p.alive) {
             match part.kind() {
@@ -709,9 +712,25 @@ impl Sim {
             pos: muzzle,
             direction,
         });
-        let size = Vec2::new(self.room.width, self.room.height);
         let radius = PartKind::SteelBall.def().size.x * 0.5;
-        let pos = (muzzle + direction * (radius + 0.02)).clamp(Vec2::splat(radius), size - radius);
+        // Something right in front of the muzzle must stop the ball or be
+        // pushed away by it, so the ball starts on this side of it.
+        let size = Vec2::new(self.room.width, self.room.height);
+        let free_at = |pos: Vec2| {
+            pos == pos.clamp(Vec2::splat(radius), size - radius)
+                && (0..self.parts.len()).all(|other| {
+                    other == index
+                        || !self.parts[other].alive
+                        || self.distance(other, pos) >= radius
+                })
+        };
+        let deepest = shape::CANNON_BARREL_FRONT * 0.5;
+        let pos = (0..)
+            .map(|i| radius + 0.02 - 0.05 * i as f32)
+            .take_while(|ahead| *ahead > -deepest)
+            .map(|ahead| muzzle + direction * ahead)
+            .find(|pos| free_at(*pos))
+            .unwrap_or(muzzle - direction * deepest);
         // Ids may be exhausted in a hostile level; then nothing comes out.
         let free = PartId(self.next_id);
         if self.index.contains_key(&free) || self.parts.len() >= 2 * super::MAX_SIM_PARTS {
@@ -727,6 +746,18 @@ impl Sim {
             length: 0.0,
         });
         self.push(ball, direction * CANNON_SPEED);
+        self.parts[ball].muzzle_time = MUZZLE_TIME;
+        self.physics.set_ghost(self.parts[ball].bodies.main, true);
+    }
+
+    /// Lets cannon balls touch cannons once they have left the barrel.
+    fn release_balls(&mut self) {
+        for part in self.parts.iter_mut().filter(|p| p.muzzle_time > 0.0) {
+            part.muzzle_time -= DT;
+            if part.muzzle_time <= 0.0 {
+                self.physics.set_ghost(part.bodies.main, false);
+            }
+        }
     }
 
     fn explode(&mut self, index: usize) {

@@ -22,7 +22,7 @@ pub use solids::Extrude;
 pub use sweep::{Path, SweepOptions};
 pub use validate::{MeshReport, validate};
 
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Quat, Vec3};
 use std::f32::consts::FRAC_PI_2;
 
 /// Translation, the transform needed most often.
@@ -50,6 +50,12 @@ pub fn rot_y(angle: f32) -> Mat4 {
 
 pub fn rot_z(angle: f32) -> Mat4 {
     Mat4::from_rotation_z(angle)
+}
+
+/// Puts the origin at `from` and points `+z` at `to`.
+pub fn aim(from: Vec3, to: Vec3) -> Mat4 {
+    let turn = Quat::from_rotation_arc(Vec3::Z, (to - from).normalize_or(Vec3::Z));
+    Mat4::from_rotation_translation(turn, from)
 }
 
 /// Cheap deterministic random numbers for wear, jitter and colour variation.

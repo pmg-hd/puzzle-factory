@@ -1,0 +1,340 @@
+//! Everything between the window and the screens: which screen is shown, what
+//! they share, and how one gives way to the next.
+
+use crate::campaign::Campaign;
+use crate::i18n::{self, Lang};
+use crate::input::{Frame, Key};
+use crate::options::{Options, StartScreen};
+use crate::pictures::Pictures;
+use crate::save::{Progress, Settings, Store};
+use crate::screens::{self, credits, editor, levels, my_levels, settings, title, workshop};
+use crate::sound::Sound;
+use glam::Vec2;
+use pf_audio::MusicState;
+use pf_models::Models;
+use pf_scene::{Color, Scene};
+use pf_ui::{Rect, Ui};
+use std::collections::HashMap;
+use std::path::Path;
+
+/// Seconds that a screen takes to fade out and the next one to fade in.
+const FADE: f32 = 0.16;
+
+/// What all screens share.
+pub struct Core {
+    pub settings: Settings,
+    pub store: Store,
+    pub progress: Progress,
+    pub campaign: Campaign,
+    pub sound: Sound,
+    pub pictures: Pictures,
+    /// Named places on the screen, for scripted tests.
+    anchors: HashMap<String, Vec2>,
+    /// Whether the program can be left from the menu.
+    pub can_quit: bool,
+}
+
+impl Core {
+    pub fn language(&self) -> Lang {
+        i18n::current()
+    }
+
+    /// Lets scripts find a control by name.
+    pub fn mark(&mut self, name: impl Into<String>, rect: Rect) {
+        self.anchors.insert(name.into(), rect.center());
+    }
+}
+
+/// What a screen needs to draw itself and react.
+pub struct Context<'a> {
+    pub ui: &'a mut Ui,
+    pub frame: &'a Frame,
+    pub core: &'a mut Core,
+}
+
+impl Context<'_> {
+    pub fn dt(&self) -> f32 {
+        self.frame.ui.dt
+    }
+
+    /// Escape or the back button, unless a text field uses it.
+    pub fn back_pressed(&self) -> bool {
+        self.frame.pressed(Key::Back)
+            || (self.frame.pressed(Key::Escape) && !self.ui.wants_keyboard())
+    }
+}
+
+/// Where to go after a frame.
+pub enum Go {
+    Stay,
+    Back,
+    Open(Box<dyn Screen>),
+    /// Takes the place of the current screen.
+    Replace(Box<dyn Screen>),
+    Quit,
+}
+
+pub trait Screen {
+    /// Draws the interface and handles input.
+    fn show(&mut self, cx: &mut Context) -> Go;
+
+    /// Lets time pass while a screen without a scene of its own is on top.
+    fn behind(&mut self, _dt: f32, _core: &mut Core) {}
+
+    fn has_scene(&self) -> bool {
+        false
+    }
+
+    fn scene(&self, _models: &Models, _aspect: f32) -> Option<Scene> {
+        None
+    }
+
+    fn music(&self) -> Option<MusicState> {
+        None
+    }
+
+    /// Saves what matters. Also called when the app goes to the background.
+    fn save(&mut self, _core: &mut Core) {}
+
+    /// The screen above was closed.
+    fn resume(&mut self, _core: &mut Core) {}
+
+    /// Logical screen position of a point of the machine.
+    fn to_screen(&self, _world: Vec2) -> Option<Vec2> {
+        None
+    }
+}
+
+pub struct Game {
+    pub ui: Ui,
+    pub core: Core,
+    models: Models,
+    stack: Vec<Box<dyn Screen>>,
+    pending: Option<Go>,
+    /// How black the screen is.
+    cover: f32,
+    quit: bool,
+}
+
+impl Game {
+    pub fn new(ui: Ui, models: Models, settings: Settings, store: Store) -> Self {
+        let progress = store.progress();
+        Self {
+            ui,
+            core: Core {
+                settings,
+                store,
+                progress,
+                campaign: Campaign::load(),
+                sound: Sound::default(),
+                pictures: Pictures::default(),
+                anchors: HashMap::new(),
+                can_quit: !crate::window::ANDROID,
+            },
+            models,
+            stack: vec![Box::new(title::Title::new())],
+            pending: None,
+            cover: 1.0,
+            quit: false,
+        }
+    }
+
+    pub fn models(&self) -> &Models {
+        &self.models
+    }
+
+    /// Goes straight to where the command line wants to be.
+    pub fn open(&mut self, options: &Options) -> Result<(), String> {
+        let mut push = |screen: Box<dyn Screen>| self.stack.push(screen);
+        match options.screen.unwrap_or(StartScreen::Title) {
+            StartScreen::Title => return Ok(()),
+            StartScreen::Levels => push(Box::new(levels::Levels::new(&self.core))),
+            StartScreen::MyLevels => push(Box::new(my_levels::MyLevels::new(&self.core))),
+            StartScreen::Settings => push(Box::new(settings::SettingsScreen::new())),
+            StartScreen::Credits => push(Box::new(credits::Credits::new())),
+            screen => {
+                let source = match &options.level {
+                    None => workshop::Source::Campaign(0),
+                    Some(level) => match level.parse::<usize>() {
+                        Ok(number) => workshop::Source::Campaign(number.saturating_sub(1)),
+                        Err(_) => {
+                            let level = screens::read_level(Path::new(level))?;
+                            workshop::Source::Own(String::new(), Box::new(level))
+                        }
+                    },
+                };
+                if screen == StartScreen::Editor {
+                    let level = match (source, &options.level) {
+                        (_, None) => None,
+                        (workshop::Source::Own(_, level), _) => Some(*level),
+                        (workshop::Source::Campaign(n), _) => {
+                            self.core.campaign.entries.get(n).map(|e| e.level.clone())
+                        }
+                    };
+                    let mut editor = editor::Editor::new(&self.core, None, level);
+                    if options.run {
+                        editor.start(&mut self.core);
+                    }
+                    push(Box::new(editor));
+                } else {
+                    let mut play = workshop::Workshop::new(&mut self.core, source)
+                        .ok_or("there is no such level")?;
+                    if options.solution {
+                        play.solve();
+                    }
+                    if options.run {
+                        play.start(&mut self.core);
+                    }
+                    push(Box::new(play));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Position of a named control or of a point of the machine, in logical
+    /// pixels.
+    pub fn locate(&self, name: &str) -> Option<Vec2> {
+        self.core.anchors.get(name).copied()
+    }
+
+    pub fn locate_world(&self, world: Vec2) -> Option<Vec2> {
+        self.stack.last()?.to_screen(world)
+    }
+
+    /// Saves everything; the process may end at any time after this.
+    pub fn save(&mut self) {
+        for screen in &mut self.stack {
+            screen.save(&mut self.core);
+        }
+        self.core.store.save_settings(&self.core.settings);
+    }
+
+    /// One frame of the game. `false` once it is to end.
+    pub fn update(&mut self, frame: &Frame) -> bool {
+        let dt = frame.ui.dt;
+        let leaving = self.pending.is_some();
+        self.core.anchors.clear();
+        // Nothing can be clicked twice while a screen fades out.
+        let quiet;
+        let frame = if leaving {
+            quiet = Frame {
+                ui: pf_ui::Input {
+                    screen: frame.ui.screen,
+                    scale: frame.ui.scale,
+                    safe_area: frame.ui.safe_area,
+                    dt,
+                    is_touch: frame.ui.is_touch,
+                    ..pf_ui::Input::default()
+                },
+                pinch: 1.0,
+                ..Frame::default()
+            };
+            &quiet
+        } else {
+            frame
+        };
+        self.ui.begin(&frame.ui);
+        let top = self.stack.len() - 1;
+        if !self.stack[top].has_scene()
+            && let Some(behind) = self.stack.iter_mut().rev().find(|s| s.has_scene())
+        {
+            behind.behind(dt, &mut self.core);
+        }
+        let mut cx = Context {
+            ui: &mut self.ui,
+            frame,
+            core: &mut self.core,
+        };
+        let go = self.stack[top].show(&mut cx);
+        if !leaving {
+            match go {
+                Go::Stay => {}
+                go if self.changes_scene(&go) => self.pending = Some(go),
+                go => self.go(go),
+            }
+        }
+        let (target, step) = if self.pending.is_some() {
+            (1.0, dt / FADE)
+        } else {
+            (0.0, dt / (1.6 * FADE))
+        };
+        // A long frame, such as the first one, does not swallow the fade.
+        let step = step.min(0.34);
+        self.cover += (target - self.cover).clamp(-step, step);
+        if self.cover > 0.0 {
+            let screen = self.ui.screen();
+            let alpha = self.cover * self.cover * (3.0 - 2.0 * self.cover);
+            self.ui
+                .popup(|ui| ui.paint.rect(screen, 0.0, Color::BLACK.alpha(alpha)));
+        }
+        if self.cover >= 1.0
+            && let Some(go) = self.pending.take()
+        {
+            self.go(go);
+        }
+        let music = self.stack.iter().rev().find_map(|s| s.music());
+        if let Some(state) = music {
+            self.core.sound.music(state);
+        }
+        self.ui.end();
+        let cues: Vec<_> = self.ui.drain_cues().collect();
+        for cue in cues {
+            self.core.sound.cue(cue);
+        }
+        !self.quit
+    }
+
+    fn changes_scene(&self, go: &Go) -> bool {
+        match go {
+            Go::Open(screen) | Go::Replace(screen) => screen.has_scene(),
+            Go::Back => self.stack.last().is_some_and(|s| s.has_scene()),
+            Go::Quit => true,
+            Go::Stay => false,
+        }
+    }
+
+    fn go(&mut self, go: Go) {
+        if let Some(screen) = self.stack.last_mut() {
+            screen.save(&mut self.core);
+        }
+        match go {
+            Go::Stay => {}
+            Go::Open(screen) => self.stack.push(screen),
+            Go::Replace(screen) => {
+                self.stack.pop();
+                self.stack.push(screen);
+            }
+            Go::Back => {
+                if self.stack.len() > 1 {
+                    self.stack.pop();
+                    if let Some(screen) = self.stack.last_mut() {
+                        screen.resume(&mut self.core);
+                    }
+                }
+            }
+            Go::Quit => self.quit = true,
+        }
+        if self.stack.last().is_some_and(|s| s.has_scene()) {
+            self.core.sound.hush();
+        }
+    }
+
+    /// The 3D view of the current screen, or of the nearest one behind it.
+    pub fn scene(&self, aspect: f32) -> Scene {
+        self.stack
+            .iter()
+            .rev()
+            .find_map(|s| s.scene(&self.models, aspect))
+            .unwrap_or_else(|| Scene::new(pf_scene::Camera::facing(Vec2::ZERO, 10.0, 0.5)))
+    }
+
+    /// Renders what the interface is still waiting for.
+    pub fn render_pictures(&mut self, renderer: &mut pf_render::Renderer) -> anyhow::Result<()> {
+        self.core.pictures.render_next(renderer, &self.models)
+    }
+
+    pub fn is_settled(&self) -> bool {
+        !self.core.pictures.is_waiting() && self.cover <= 0.0 && self.pending.is_none()
+    }
+}

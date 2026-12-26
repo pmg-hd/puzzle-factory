@@ -392,6 +392,11 @@ impl Ui {
         &self.output
     }
 
+    /// What the last [`Ui::end`] returned.
+    pub fn output(&self) -> &UiFrame {
+        &self.output
+    }
+
     fn update_gesture(&mut self) {
         self.ended = None;
         self.clicked = None;

@@ -14,9 +14,11 @@
 //!    handles sudden loads.
 //!
 //! An end that arrives at a pulley gets stuck there like a knot, because it
-//! fits neither through nor around the wheel.
+//! fits neither through nor around the wheel. Fixed things that a body leans
+//! on take part in the solve too, because a tight rope could otherwise only
+//! find out from step to step how strongly they push back.
 
-use super::physics::{Physics, SUB_DT, pose_of, to_world};
+use super::physics::{Physics, SUB_DT, Support, pose_of, to_world};
 use crate::math::{cross, spin_velocity};
 use crate::route::{Guide, Route};
 use crate::shape::PULLEY_RADIUS;
@@ -54,6 +56,8 @@ pub(super) struct Rope {
     pub route: Route,
     /// Impulse of the last solve.
     impulse: f32,
+    /// Pull on the ends in newtons.
+    tension: f32,
     /// Seconds spent in a flame.
     pub heat: f32,
     pub alive: bool,
@@ -78,6 +82,7 @@ impl Rope {
             max_length: 0.0,
             route: Route::default(),
             impulse: 0.0,
+            tension: 0.0,
             heat: 0.0,
             alive: true,
             was_slack: false,
@@ -128,17 +133,21 @@ struct State {
     inv_inertia: f32,
     linear: Vec2,
     angular: f32,
+    /// Only turns around its origin.
+    pivot: bool,
 }
 
 /// Velocity change of a body that the ropes and gravity do not explain.
 struct Load {
     handle: RigidBodyHandle,
     recent: [(Vec2, f32); 3],
+    /// The part of it that is expected to go on.
+    steady: (Vec2, f32),
     /// Velocity expected after the current step.
     expected: (Vec2, f32),
 }
 
-/// A rope end at a pulley.
+/// A rope end at a pulley, or a body leaning on something fixed.
 struct Stop {
     pull: Pull,
     /// Slowest allowed speed along `pull.dir`.
@@ -180,13 +189,15 @@ impl RopeSolver {
             state.angular += body.user_torque() * state.inv_inertia * SUB_DT;
             if let Some(load) = self.loads.iter_mut().find(|l| l.handle == state.handle) {
                 load.expected = (state.linear, state.angular);
-                let (linear, angular) = load.steady();
+                let (linear, angular) = load.steady;
                 state.linear += linear;
                 state.angular += angular;
             }
         }
         let pulls = self.pulls(physics);
         let mut stops = self.stops(&pulls);
+        let knots = stops.len();
+        self.add_supports(physics, &mut stops);
         let predicted: Vec<(Vec2, f32)> =
             self.states.iter().map(|s| (s.linear, s.angular)).collect();
         let limits: Vec<f32> = self
@@ -203,6 +214,13 @@ impl RopeSolver {
             .collect();
         let jerks = self.jerks(&pulls);
         self.relax(&pulls, &limits, &mut stops);
+        for rope in &mut self.ropes {
+            rope.tension = rope.impulse / SUB_DT;
+        }
+        // Rapier pushes back at the supports by itself.
+        for support in &stops[knots..] {
+            support.pull.apply(-support.impulse, &mut self.states);
+        }
         for (state, before) in self.states.iter().zip(predicted) {
             let (linear, angular) = (state.linear - before.0, state.angular - before.1);
             if let Some(body) = physics.body_mut(state.handle) {
@@ -228,12 +246,19 @@ impl RopeSolver {
         }
         for state in &self.states {
             if let Some(load) = self.loads.iter_mut().find(|l| l.handle == state.handle) {
-                let change = (
+                let mut change = (
                     state.linear - load.expected.0,
                     state.angular - load.expected.1,
                 );
+                // Supports are part of the solve.
+                for support in state.supports(physics) {
+                    let arm = support.point - state.com;
+                    change.0 -= support.normal * (support.impulse * state.inv_mass);
+                    change.1 -= cross(arm, support.normal) * support.impulse * state.inv_inertia;
+                }
                 load.recent.rotate_right(1);
                 load.recent[0] = change;
+                load.update();
             }
         }
         let pulls = self.pulls(physics);
@@ -244,7 +269,9 @@ impl RopeSolver {
             .map(|rope| (rope.slack() - TIGHT).max(0.0) / SUB_DT)
             .collect();
         let mut stops = self.stops(&pulls);
+        self.add_supports(physics, &mut stops);
         self.relax(&pulls, &limits, &mut stops);
+        self.rub(&pulls);
         for state in &self.states {
             if let Some(body) = physics.body_mut(state.handle) {
                 body.set_linvel(state.linear, true);
@@ -285,7 +312,7 @@ impl RopeSolver {
         for rope in self.ropes.iter_mut().filter(|r| r.alive) {
             rope.update_route(physics);
             for end in rope.ends {
-                let End::Body { handle, .. } = end else {
+                let End::Body { handle, pivot, .. } = end else {
                     continue;
                 };
                 if self.states.iter().any(|s| s.handle == handle) {
@@ -294,12 +321,13 @@ impl RopeSolver {
                 let Some(body) = physics.body(handle) else {
                     continue;
                 };
-                self.states.push(state(handle, body));
+                self.states.push(state(handle, body, pivot));
                 if !self.loads.iter().any(|l| l.handle == handle) {
                     self.loads.push(Load {
                         handle,
                         recent: Default::default(),
                         expected: Default::default(),
+                        steady: Default::default(),
                     });
                 }
             }
@@ -386,6 +414,38 @@ impl RopeSolver {
         stops
     }
 
+    /// Ropes cannot pull bodies into the fixed things that they lean on.
+    fn add_supports(&self, physics: &Physics, stops: &mut Vec<Stop>) {
+        for (index, state) in self.states.iter().enumerate() {
+            for support in state.supports(physics) {
+                stops.push(Stop {
+                    pull: Pull {
+                        state: index,
+                        dir: support.normal,
+                        arm: support.point - state.com,
+                        inv_mass: state.inv_mass,
+                        inv_inertia: state.inv_inertia,
+                    },
+                    speed: -support.gap.max(0.0) / SUB_DT,
+                    impulse: 0.0,
+                });
+            }
+        }
+    }
+
+    /// Knots rub in proportion to the tension. It hardly matters for a load
+    /// that hangs, but calms a light one that a heavy one pulls against an
+    /// obstacle.
+    fn rub(&mut self, pulls: &[[Option<Pull>; 2]]) {
+        const RATE: f32 = 0.03;
+        for (rope, pull) in self.ropes.iter().zip(pulls) {
+            for end in pull.iter().flatten().filter(|end| end.inv_mass > 0.0) {
+                let loss = RATE * rope.tension * end.inv_mass * SUB_DT;
+                self.states[end.state].angular *= 1.0 / (1.0 + loss.min(0.2));
+            }
+        }
+    }
+
     /// Projected Gauss-Seidel: keeps every rope's stretching speed below its
     /// limit with impulses that only ever pull.
     fn relax(&mut self, pulls: &[[Option<Pull>; 2]], limits: &[f32], stops: &mut [Stop]) {
@@ -425,30 +485,32 @@ impl RopeSolver {
 }
 
 impl Load {
-    /// The part of the recent disturbances that was there in every step, so
-    /// that impacts are not mistaken for weight.
-    fn steady(&self) -> (Vec2, f32) {
-        let common = |values: [f32; 3]| {
-            let (low, high) = values
-                .iter()
-                .fold((f32::MAX, f32::MIN), |(l, h), v| (l.min(*v), h.max(*v)));
-            if low > 0.0 {
-                low
-            } else if high < 0.0 {
-                high
-            } else {
-                0.0
-            }
-        };
+    /// Follows what is common to the recent steps, so that impacts are not
+    /// mistaken for weight. Following it gradually keeps a body that is
+    /// wedged between others from being shaken by its own reaction.
+    fn update(&mut self) {
+        const RATE: f32 = 0.25;
+        let median = |[a, b, c]: [f32; 3]| a.max(b).min(a.min(b).max(c));
         let [a, b, c] = self.recent;
-        (
-            Vec2::new(common([a.0.x, b.0.x, c.0.x]), common([a.0.y, b.0.y, c.0.y])),
-            common([a.1, b.1, c.1]),
-        )
+        let linear = Vec2::new(median([a.0.x, b.0.x, c.0.x]), median([a.0.y, b.0.y, c.0.y]));
+        let angular = median([a.1, b.1, c.1]);
+        self.steady.0 += (linear - self.steady.0) * RATE;
+        self.steady.1 += (angular - self.steady.1) * RATE;
     }
 }
 
-fn state(handle: RigidBodyHandle, body: &RigidBody) -> State {
+impl State {
+    /// Contacts with fixed things. Seesaw planks are held by their joint.
+    fn supports(&self, physics: &Physics) -> Vec<Support> {
+        if self.pivot {
+            Vec::new()
+        } else {
+            physics.supports(self.handle)
+        }
+    }
+}
+
+fn state(handle: RigidBodyHandle, body: &RigidBody, pivot: bool) -> State {
     let props = body.mass_properties();
     State {
         handle,
@@ -457,6 +519,7 @@ fn state(handle: RigidBodyHandle, body: &RigidBody) -> State {
         inv_inertia: props.effective_world_inv_inertia,
         linear: body.linvel(),
         angular: body.angvel(),
+        pivot,
     }
 }
 

@@ -59,6 +59,36 @@ impl Path {
         Self { points, closed }
     }
 
+    /// Smooth line through the given points (Catmull-Rom), each span divided
+    /// into `steps` segments.
+    pub fn smooth(through: &[Vec3], closed: bool, steps: usize) -> Self {
+        let n = through.len() as isize;
+        let p = |i: isize| {
+            let i = if closed {
+                i.rem_euclid(n)
+            } else {
+                i.clamp(0, n - 1)
+            };
+            through[i as usize]
+        };
+        let spans = if closed { n } else { n - 1 };
+        let mut points = Vec::with_capacity(spans as usize * steps + 1);
+        for i in 0..spans {
+            let (a, b, c, d) = (p(i - 1), p(i), p(i + 1), p(i + 2));
+            for k in 0..steps {
+                let t = k as f32 / steps as f32;
+                let linear = c - a;
+                let square = 2.0 * a - 5.0 * b + 4.0 * c - d;
+                let cubic = 3.0 * (b - c) + d - a;
+                points.push(b + 0.5 * t * (linear + t * (square + t * cubic)));
+            }
+        }
+        if !closed {
+            points.push(p(n - 1));
+        }
+        Self { points, closed }
+    }
+
     /// Helix around `z`, centred.
     pub fn helix(radius: f32, length: f32, turns: f32, segments_per_turn: usize) -> Self {
         let n = (turns * segments_per_turn as f32).ceil() as usize;
@@ -254,6 +284,19 @@ mod tests {
             "{middle}"
         );
         assert!(path.points.iter().all(|p| p.x <= 2.0001 && p.y >= -0.0001));
+    }
+
+    #[test]
+    fn smooth_lines_pass_through_their_points() {
+        let through = [Vec3::ZERO, Vec3::X, Vec3::new(1.0, 1.0, 0.5), Vec3::Y];
+        let open = Path::smooth(&through, false, 5);
+        assert_eq!(open.points.len(), 16);
+        let closed = Path::smooth(&through, true, 5);
+        assert_eq!(closed.points.len(), 20);
+        for (i, p) in through.iter().enumerate() {
+            assert!(open.points[i * 5].distance(*p) < 1e-5);
+            assert!(closed.points[i * 5].distance(*p) < 1e-5);
+        }
     }
 
     #[test]

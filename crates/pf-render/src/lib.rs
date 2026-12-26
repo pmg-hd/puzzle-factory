@@ -42,5 +42,5 @@ mod uniforms;
 #[cfg(test)]
 mod shader_tests;
 
-pub use renderer::{ICON_CELL, Renderer};
+pub use renderer::{ICON_CELL, Renderer, Splash};
 pub use settings::{Quality, Settings};

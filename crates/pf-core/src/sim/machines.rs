@@ -14,6 +14,8 @@ use glam::Vec2;
 pub(super) const WIND_REACH: f32 = 5.0;
 /// Speed of the air right in front of a fan.
 const WIND_SPEED: f32 = 9.0;
+/// Share of its weight that it takes to get a thing rolling.
+const ROLLING_RESISTANCE: f32 = 0.02;
 /// Slowest shaft speed that makes a generator deliver.
 const GENERATOR_SPEED: f32 = 0.3;
 /// Weight the balloon can lift besides itself, in kg.
@@ -288,6 +290,7 @@ impl Sim {
             }
             let velocity = self.body_velocity(index);
             let mass = self.body_mass(index);
+            let gravity = self.room.gravity;
             let (mut force, mut torque) = (Vec2::ZERO, 0.0);
             for &fan in &fans {
                 if let Some(wind) = self.wind(fan, index, self.parts[index].pos) {
@@ -299,7 +302,10 @@ impl Sim {
                     force += slip * slip.length() * 0.35 * size * size * grip;
                 }
             }
-            let gravity = self.room.gravity;
+            // Nor does a draught get a bowling ball rolling.
+            if force.length() < ROLLING_RESISTANCE * mass * gravity.abs() {
+                force = Vec2::ZERO;
+            }
             let part = &self.parts[index];
             match part.kind() {
                 PartKind::Balloon => {

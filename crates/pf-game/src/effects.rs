@@ -1,0 +1,470 @@
+//! Particles, flashes and camera shake that accompany what the machine does.
+
+use glam::{Vec2, Vec3, Vec4, vec3};
+use pf_core::part::PartKind;
+use pf_core::sim::MaterialClass;
+use pf_core::{Machine, PartView, SimEvent};
+use pf_models::Emit;
+use pf_scene::{Particle, ParticleKind, PointLight};
+use std::f32::consts::TAU;
+
+/// Enough for two explosions at once; the oldest go first.
+const MOST: usize = 900;
+
+#[derive(Clone, Copy, Debug)]
+struct Speck {
+    kind: ParticleKind,
+    pos: Vec3,
+    velocity: Vec3,
+    size: f32,
+    /// Size gained per second.
+    growth: f32,
+    rotation: f32,
+    spin: f32,
+    color: Vec3,
+    alpha: f32,
+    age: f32,
+    life: f32,
+    gravity: f32,
+    drag: f32,
+    seed: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Flash {
+    pos: Vec3,
+    color: Vec3,
+    radius: f32,
+    left: f32,
+    life: f32,
+}
+
+#[derive(Clone, Debug)]
+pub struct Effects {
+    specks: Vec<Speck>,
+    flashes: Vec<Flash>,
+    /// 0 to 1.
+    trauma: f32,
+    clock: f32,
+    random: u32,
+    /// Time since the last puff of rocket smoke.
+    trail: f32,
+}
+
+impl Default for Effects {
+    fn default() -> Self {
+        Self {
+            specks: Vec::new(),
+            flashes: Vec::new(),
+            trauma: 0.0,
+            clock: 0.0,
+            random: 0x2f6e_2b1d,
+            trail: 0.0,
+        }
+    }
+}
+
+const CONFETTI: [Vec3; 6] = [
+    vec3(0.95, 0.12, 0.10),
+    vec3(1.0, 0.62, 0.05),
+    vec3(0.10, 0.62, 0.25),
+    vec3(0.08, 0.35, 0.95),
+    vec3(0.75, 0.15, 0.75),
+    vec3(0.95, 0.90, 0.80),
+];
+
+impl Effects {
+    pub fn clear(&mut self) {
+        self.specks.clear();
+        self.flashes.clear();
+        self.trauma = 0.0;
+    }
+
+    pub fn is_idle(&self) -> bool {
+        self.specks.is_empty() && self.flashes.is_empty()
+    }
+
+    /// Random number from 0 to 1. The effects never influence the machine.
+    fn chance(&mut self) -> f32 {
+        self.random ^= self.random << 13;
+        self.random ^= self.random >> 17;
+        self.random ^= self.random << 5;
+        (self.random >> 8) as f32 / (1u32 << 24) as f32
+    }
+
+    fn between(&mut self, lo: f32, hi: f32) -> f32 {
+        lo + (hi - lo) * self.chance()
+    }
+
+    /// Random direction, mostly in the machine plane.
+    fn direction(&mut self) -> Vec3 {
+        let angle = self.between(0.0, TAU);
+        let depth = self.between(-0.35, 0.6);
+        vec3(angle.cos(), angle.sin(), depth)
+    }
+
+    fn add(&mut self, speck: Speck) {
+        if self.specks.len() >= MOST {
+            self.specks.remove(0);
+        }
+        self.specks.push(speck);
+    }
+
+    fn speck(&mut self, kind: ParticleKind, pos: Vec2) -> Speck {
+        Speck {
+            kind,
+            pos: pos.extend(0.25),
+            velocity: Vec3::ZERO,
+            size: 0.1,
+            growth: 0.0,
+            rotation: self.between(0.0, TAU),
+            spin: 0.0,
+            color: Vec3::ONE,
+            alpha: 1.0,
+            age: 0.0,
+            life: 1.0,
+            gravity: 0.0,
+            drag: 1.0,
+            seed: self.chance(),
+        }
+    }
+
+    fn sparks(&mut self, pos: Vec2, count: usize, speed: f32, color: Vec3) {
+        for _ in 0..count {
+            let velocity = self.direction() * self.between(0.3, 1.0) * speed;
+            let life = self.between(0.25, 0.7);
+            let size = self.between(0.03, 0.06);
+            let speck = self.speck(ParticleKind::Spark, pos);
+            self.add(Speck {
+                velocity,
+                life,
+                size,
+                color: color * 5.0,
+                gravity: 7.0,
+                drag: 1.2,
+                ..speck
+            });
+        }
+    }
+
+    fn smoke(&mut self, pos: Vec2, count: usize, spread: f32, size: f32, shade: f32) {
+        for _ in 0..count {
+            let velocity = self.direction() * self.between(0.2, 1.0) * spread;
+            let (life, size) = (self.between(0.7, 1.8), size * self.between(0.6, 1.2));
+            let spin = self.between(-0.8, 0.8);
+            let speck = self.speck(ParticleKind::Smoke, pos);
+            self.add(Speck {
+                velocity: velocity + Vec3::Y * 0.35,
+                life,
+                size,
+                growth: size * 1.1,
+                spin,
+                color: Vec3::splat(shade),
+                alpha: 0.42,
+                gravity: -0.35,
+                drag: 2.4,
+                ..speck
+            });
+        }
+    }
+
+    fn chips(&mut self, pos: Vec2, count: usize, speed: f32, size: f32, colors: &[Vec3]) {
+        for _ in 0..count {
+            let velocity = self.direction() * self.between(0.35, 1.0) * speed + Vec3::Y * 1.2;
+            let (life, size) = (self.between(0.7, 1.5), size * self.between(0.5, 1.2));
+            let spin = self.between(-9.0, 9.0);
+            let pick = (self.chance() * colors.len() as f32) as usize;
+            let speck = self.speck(ParticleKind::Debris, pos);
+            self.add(Speck {
+                velocity,
+                life,
+                size,
+                spin,
+                color: colors[pick.min(colors.len() - 1)],
+                gravity: 9.0,
+                drag: 0.8,
+                ..speck
+            });
+        }
+    }
+
+    fn flash(&mut self, pos: Vec2, color: Vec3, radius: f32, life: f32) {
+        self.flashes.push(Flash {
+            pos: pos.extend(1.0),
+            color,
+            radius,
+            left: life,
+            life,
+        });
+    }
+
+    fn shake(&mut self, amount: f32) {
+        self.trauma = (self.trauma + amount).min(1.0);
+    }
+
+    /// Reacts to an event. `machine` tells what the parts were at the start.
+    pub fn event(&mut self, event: &SimEvent, machine: &Machine) {
+        const WARM: Vec3 = vec3(1.0, 0.55, 0.18);
+        let kind_of = |part| machine.part(part).map(|p| p.kind);
+        match *event {
+            SimEvent::Impact {
+                pos,
+                a,
+                b,
+                strength,
+                mass,
+            } => {
+                let metal = [a, b].iter().all(|m| *m == MaterialClass::Metal);
+                if metal && strength > 4.0 {
+                    self.sparks(pos, (strength as usize).min(10), 0.5 * strength, WARM);
+                } else if strength > 2.2 && mass > 0.3 {
+                    let count = 1 + (strength * 0.6) as usize;
+                    self.smoke(pos, count.min(6), 0.7, 0.16, 0.55);
+                }
+                if mass > 5.0 && strength > 5.0 {
+                    self.shake(0.02 * strength);
+                }
+            }
+            SimEvent::BalloonPopped { pos, .. } => {
+                let red = [vec3(0.85, 0.05, 0.06), vec3(0.65, 0.02, 0.04)];
+                self.chips(pos, 16, 4.0, 0.16, &red);
+                self.smoke(pos, 3, 0.8, 0.3, 0.8);
+            }
+            SimEvent::Explosion { pos, radius, .. } => {
+                self.flash(pos, WARM * 90.0, radius * 4.0, 0.45);
+                for _ in 0..26 {
+                    let velocity = self.direction() * self.between(0.5, 1.0) * radius * 2.2;
+                    let (life, size) = (self.between(0.25, 0.6), self.between(0.5, 1.1));
+                    let speck = self.speck(ParticleKind::Fire, pos);
+                    self.add(Speck {
+                        velocity,
+                        life,
+                        size,
+                        growth: 0.8,
+                        color: WARM * 3.0,
+                        drag: 3.5,
+                        ..speck
+                    });
+                }
+                self.smoke(pos, 22, radius * 1.4, 0.7, 0.16);
+                self.sparks(pos, 46, radius * 4.5, WARM);
+                self.shake(0.75);
+            }
+            SimEvent::PartShattered { part, pos } => match kind_of(part) {
+                Some(PartKind::BrickWall) => {
+                    let brick = [vec3(0.42, 0.13, 0.08), vec3(0.5, 0.2, 0.12)];
+                    self.chips(pos, 34, 5.5, 0.2, &brick);
+                    self.smoke(pos, 10, 1.8, 0.5, 0.45);
+                }
+                _ => {
+                    let wood = [vec3(0.55, 0.32, 0.14), vec3(0.72, 0.48, 0.24)];
+                    self.chips(pos, 30, 5.5, 0.18, &wood);
+                    self.smoke(pos, 5, 1.4, 0.35, 0.5);
+                }
+            },
+            SimEvent::CannonFired { pos, direction, .. } => {
+                self.flash(pos, WARM * 35.0, 5.0, 0.22);
+                for _ in 0..14 {
+                    let speed = self.between(1.0, 5.0);
+                    let aside = self.direction() * 0.6;
+                    let life = self.between(0.6, 1.4);
+                    let speck = self.speck(ParticleKind::Smoke, pos);
+                    self.add(Speck {
+                        velocity: direction.extend(0.0) * speed + aside,
+                        life,
+                        size: 0.3,
+                        growth: 0.7,
+                        color: Vec3::splat(0.5),
+                        alpha: 0.5,
+                        gravity: -0.4,
+                        drag: 2.8,
+                        ..speck
+                    });
+                }
+                self.sparks(pos + direction * 0.2, 16, 5.0, WARM);
+                self.shake(0.28);
+            }
+            SimEvent::RocketLaunched { pos, .. } => {
+                self.smoke(pos, 12, 1.6, 0.4, 0.55);
+                self.flash(pos, WARM * 14.0, 4.0, 0.3);
+            }
+            SimEvent::FuseLit { pos, .. } => self.sparks(pos, 14, 2.2, WARM),
+            SimEvent::RopeCut { pos, .. } => {
+                let fibre = [vec3(0.6, 0.45, 0.26), vec3(0.75, 0.6, 0.38)];
+                self.chips(pos, 9, 1.6, 0.07, &fibre);
+            }
+            SimEvent::GearsJammed { pos, .. } => self.sparks(pos, 22, 3.5, WARM),
+            SimEvent::GlovePunched { pos, .. } => self.smoke(pos, 4, 1.2, 0.2, 0.7),
+            SimEvent::BellRung { pos, strength, .. } => {
+                let golden = vec3(1.0, 0.75, 0.3);
+                self.twinkle(pos, 4 + strength.min(6.0) as usize, golden);
+            }
+            _ => {}
+        }
+    }
+
+    /// Small lights that drift away, for something nice.
+    pub fn twinkle(&mut self, pos: Vec2, count: usize, color: Vec3) {
+        for _ in 0..count {
+            let velocity = self.direction() * self.between(0.5, 1.8);
+            let (life, size) = (self.between(0.4, 1.0), self.between(0.10, 0.22));
+            let speck = self.speck(ParticleKind::Glow, pos);
+            self.add(Speck {
+                velocity: velocity + Vec3::Y * 0.5,
+                life,
+                size,
+                color: color * 2.0,
+                drag: 1.5,
+                ..speck
+            });
+        }
+    }
+
+    /// Paper rain over an area given by its corners.
+    pub fn confetti(&mut self, lo: Vec2, hi: Vec2, count: usize) {
+        for _ in 0..count {
+            let pos = Vec2::new(self.between(lo.x, hi.x), hi.y + self.between(-0.2, 2.5));
+            let velocity = vec3(self.between(-0.8, 0.8), self.between(-1.5, 0.5), 0.0);
+            let (life, size) = (self.between(3.0, 5.5), self.between(0.10, 0.19));
+            let spin = self.between(-6.0, 6.0);
+            let depth = self.between(0.4, 1.6);
+            let pick = (self.chance() * CONFETTI.len() as f32) as usize;
+            let speck = self.speck(ParticleKind::Debris, pos);
+            self.add(Speck {
+                pos: pos.extend(depth),
+                velocity,
+                life,
+                size,
+                spin,
+                color: CONFETTI[pick.min(CONFETTI.len() - 1)],
+                gravity: 2.6,
+                drag: 1.6,
+                ..speck
+            });
+        }
+    }
+
+    /// Trails of what moves under its own power.
+    pub fn follow(&mut self, parts: &[PartView], dt: f32) {
+        self.trail += dt;
+        if self.trail < 1.0 / 40.0 {
+            return;
+        }
+        self.trail = 0.0;
+        for view in parts {
+            if view.kind == PartKind::Rocket && view.burning && view.pose >= 1.0 {
+                let down = Vec2::from_angle(view.angle - TAU / 4.0);
+                let nozzle = view.pos + down * 0.75;
+                self.smoke(nozzle, 1, 0.5, 0.28, 0.6);
+                self.sparks(nozzle, 1, 1.5, vec3(1.0, 0.6, 0.2));
+            }
+        }
+    }
+
+    pub fn update(&mut self, dt: f32) {
+        self.clock += dt;
+        self.trauma = (self.trauma - 1.7 * dt).max(0.0);
+        for flash in &mut self.flashes {
+            flash.left -= dt;
+        }
+        self.flashes.retain(|f| f.left > 0.0);
+        for speck in &mut self.specks {
+            speck.age += dt;
+            speck.velocity.y -= speck.gravity * dt;
+            speck.velocity *= (-speck.drag * dt).exp();
+            speck.pos += speck.velocity * dt;
+            speck.rotation += speck.spin * dt;
+            speck.size += speck.growth * dt;
+            // Chips come to rest on the floor.
+            if speck.kind == ParticleKind::Debris && speck.pos.y < 0.03 && speck.velocity.y < 0.0 {
+                speck.pos.y = 0.03;
+                speck.velocity *= vec3(0.5, -0.2, 0.5);
+                speck.spin *= 0.5;
+            }
+        }
+        self.specks.retain(|s| s.age < s.life);
+    }
+
+    /// Offset of the camera in metres.
+    pub fn shake_offset(&self) -> Vec2 {
+        let strength = 0.22 * self.trauma * self.trauma;
+        Vec2::new(
+            (self.clock * 71.0).sin() + (self.clock * 43.0).sin() * 0.6,
+            (self.clock * 63.0).cos() + (self.clock * 37.0).sin() * 0.6,
+        ) * strength
+    }
+
+    pub fn emit(&self, out: &mut Emit) {
+        for speck in &self.specks {
+            let t = speck.age / speck.life;
+            let fade = match speck.kind {
+                ParticleKind::Smoke => (1.0 - t) * (t * 9.0).min(1.0),
+                ParticleKind::Debris => ((1.0 - t) * 5.0).min(1.0),
+                _ => 1.0 - t * t,
+            };
+            out.particles.push(Particle {
+                kind: speck.kind,
+                position: speck.pos,
+                velocity: speck.velocity,
+                size: speck.size,
+                rotation: speck.rotation,
+                color: Vec4::from((speck.color, speck.alpha * fade)),
+                seed: speck.seed,
+            });
+        }
+        for flash in &self.flashes {
+            let t = flash.left / flash.life;
+            out.lights.push(PointLight {
+                position: flash.pos,
+                color: flash.color * t * t,
+                radius: flash.radius,
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pf_core::PartId;
+
+    #[test]
+    fn effects_end_by_themselves() {
+        let mut effects = Effects::default();
+        for _ in 0..40 {
+            effects.event(
+                &SimEvent::Explosion {
+                    part: PartId(1),
+                    pos: Vec2::ONE,
+                    radius: 2.0,
+                },
+                &Machine::default(),
+            );
+        }
+        effects.confetti(Vec2::ZERO, Vec2::splat(10.0), 200);
+        assert!(effects.specks.len() <= MOST && !effects.is_idle());
+        assert!(effects.shake_offset().length() < 0.6);
+        for _ in 0..600 {
+            effects.update(1.0 / 60.0);
+            assert!(effects.specks.iter().all(|s| s.pos.is_finite()));
+        }
+        assert!(effects.is_idle());
+        assert_eq!(effects.shake_offset(), Vec2::ZERO);
+    }
+
+    #[test]
+    fn gentle_contacts_raise_no_dust() {
+        let mut effects = Effects::default();
+        effects.event(
+            &SimEvent::Impact {
+                pos: Vec2::ZERO,
+                a: MaterialClass::Wood,
+                b: MaterialClass::Rubber,
+                strength: 0.8,
+                mass: 1.0,
+            },
+            &Machine::default(),
+        );
+        assert!(effects.is_idle());
+    }
+}

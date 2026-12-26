@@ -13,7 +13,10 @@ use crate::shadow::ShadowFit;
 use crate::uniforms::*;
 use anyhow::{Context, Result, ensure};
 use glam::{Mat4, Vec3};
-use pf_scene::ui::{AtlasUpdate, FONT_ATLAS_SIZE, ICON_ATLAS_COLUMNS};
+use pf_scene::ui::{
+    AtlasUpdate, FONT_ATLAS_SIZE, ICON_ATLAS_COLUMNS, PICTURE_ATLAS_COLUMNS, PICTURE_ATLAS_ROWS,
+    PICTURE_COUNT, PICTURE_SIZE,
+};
 use pf_scene::{AssetSource, ClipRect, MeshData, Scene, Shading, UiFrame, WALL_Z};
 use sdl3::VideoSubsystem;
 use sdl3::gpu::{
@@ -66,6 +69,7 @@ pub struct Renderer {
     empty: Texture2d,
     font_atlas: Texture2d,
     icon_atlas: Option<Texture2d>,
+    picture_atlas: Option<Texture2d>,
     targets: Option<Targets>,
     list: DrawList,
     instance_buffer: StreamBuffer,
@@ -97,6 +101,72 @@ struct Output<'a> {
     keep_alpha: bool,
 }
 
+/// Draws a plain interface while the renderer is still loading.
+pub struct Splash<'a> {
+    /// Finished part of the work, from 0 to 1.
+    pub progress: f32,
+    device: &'a Device,
+    window: Option<&'a WindowBinding>,
+    pipelines: &'a OutputPipelines,
+    font_atlas: &'a Texture2d,
+    empty: &'a Texture2d,
+    sampler: &'a Sampler,
+    quads: StreamBuffer,
+}
+
+impl Splash<'_> {
+    /// Shows `ui` on black. Use the same interface for the finished renderer:
+    /// glyphs that were sent once are kept.
+    pub fn draw(&mut self, ui: &UiFrame) -> Result<()> {
+        let Some(window) = self.window else {
+            return Ok(());
+        };
+        let commands = self.device.acquire_command_buffer()?;
+        let swapchain = commands.wait_and_acquire_swapchain_texture(window.window());
+        let result = match &swapchain {
+            Ok(Some(target)) => self.record(&commands, Some(target), ui),
+            _ => self.record(&commands, None, ui),
+        };
+        drop(swapchain);
+        // An acquired image must be submitted even if recording failed.
+        commands.submit()?;
+        result
+    }
+
+    fn record(
+        &mut self,
+        commands: &CommandBuffer,
+        target: Option<&Texture>,
+        ui: &UiFrame,
+    ) -> Result<()> {
+        self.quads.write(self.device, &ui.quads)?;
+        let streams = [&mut self.quads];
+        copy_interface(self.device, commands, streams, self.font_atlas, ui)?;
+        let Some(target) = target else {
+            return Ok(());
+        };
+        let size = (target.width(), target.height());
+        let color = ColorTargetInfo::default()
+            .with_texture(target)
+            .with_load_op(LoadOp::CLEAR)
+            .with_clear_color(Color::RGBA(0, 0, 0, 255))
+            .with_store_op(StoreOp::STORE);
+        let pass = self.device.begin_render_pass(commands, &[color], None)?;
+        draw_interface(
+            commands,
+            &pass,
+            &self.pipelines.ui,
+            &self.quads,
+            [self.font_atlas, self.empty, self.empty],
+            self.sampler,
+            ui,
+            size,
+        );
+        self.device.end_render_pass(pass);
+        Ok(())
+    }
+}
+
 impl Renderer {
     /// Creates a renderer that presents into `window`.
     pub fn new(
@@ -106,7 +176,20 @@ impl Renderer {
         meshes: &[MeshData],
         settings: Settings,
     ) -> Result<Self> {
-        Self::create(video, Some(window), assets, meshes, settings)
+        Self::create(video, Some(window), assets, meshes, settings, &mut |_| {})
+    }
+
+    /// Like [`Self::new`], but calls `progress` every few milliseconds, so that
+    /// the window can stay responsive and show a [`Splash`] meanwhile.
+    pub fn with_progress(
+        video: &VideoSubsystem,
+        window: &Window,
+        assets: &dyn AssetSource,
+        meshes: &[MeshData],
+        settings: Settings,
+        progress: &mut dyn FnMut(&mut Splash),
+    ) -> Result<Self> {
+        Self::create(video, Some(window), assets, meshes, settings, progress)
     }
 
     /// Creates a renderer without a window; only [`Self::capture`] and
@@ -118,7 +201,7 @@ impl Renderer {
         meshes: &[MeshData],
         settings: Settings,
     ) -> Result<Self> {
-        Self::create(video, None, assets, meshes, settings)
+        Self::create(video, None, assets, meshes, settings, &mut |_| {})
     }
 
     fn create(
@@ -127,6 +210,7 @@ impl Renderer {
         assets: &dyn AssetSource,
         meshes: &[MeshData],
         settings: Settings,
+        progress: &mut dyn FnMut(&mut Splash),
     ) -> Result<Self> {
         let settings = settings.sanitised();
         let debug = std::env::var_os("PF_GPU_DEBUG").is_some_and(|v| v != "0" && !v.is_empty());
@@ -154,8 +238,34 @@ impl Renderer {
                 outputs.push(OutputPipelines::new(&loader, format)?);
             }
         }
+        let font_pixels = vec![0; (FONT_ATLAS_SIZE * FONT_ATLAS_SIZE) as usize];
+        let font_atlas = texture_from_pixels(
+            &device,
+            (FONT_ATLAS_SIZE, FONT_ATLAS_SIZE),
+            TextureFormat::R8Unorm,
+            &font_pixels,
+        )?;
+        let empty = texture_from_pixels(&device, (1, 1), TextureFormat::R8g8b8a8Unorm, &[0; 4])?;
+        let samplers = samplers_for(&device, settings.quality, anisotropy_supported)?;
+        let mut splash = Splash {
+            progress: 0.0,
+            device: &device,
+            window: window.as_ref(),
+            pipelines: outputs.last().context("there is no output")?,
+            font_atlas: &font_atlas,
+            empty: &empty,
+            sampler: &samplers.linear,
+            quads: StreamBuffer::new(BufferUsageFlags::VERTEX),
+        };
+        let mut reached = |part: f32| {
+            splash.progress = part;
+            progress(&mut splash);
+        };
+        reached(0.05);
         let shared = SharedPipelines::new(&loader, &formats)?;
+        reached(0.15);
         let scene_pipelines = ScenePipelines::new(&loader, &formats, settings.quality, samples)?;
+        reached(0.3);
 
         let environment = assets
             .read(environment::ASSET_PATH)
@@ -164,7 +274,14 @@ impl Renderer {
                 log::warn!("using the built-in environment: {error:#}");
                 EnvironmentMap::procedural()
             });
-        let font_pixels = vec![0; (FONT_ATLAS_SIZE * FONT_ATLAS_SIZE) as usize];
+        let meshes = MeshStore::new(&device, meshes)?;
+        reached(0.35);
+        let textures = SurfaceTextures::load(
+            &device,
+            assets,
+            settings.quality.texture_size(),
+            &mut |part| reached(0.35 + 0.65 * part),
+        )?;
 
         Ok(Self {
             window,
@@ -175,20 +292,16 @@ impl Renderer {
             shared,
             scene_pipelines,
             outputs,
-            samplers: samplers_for(&device, settings.quality, anisotropy_supported)?,
-            meshes: MeshStore::new(&device, meshes)?,
-            textures: SurfaceTextures::load(&device, assets, settings.quality.texture_size())?,
+            samplers,
+            meshes,
+            textures,
             environment_texture: environment_texture(&device, &environment)?,
             environment,
             shadow_map: shadow_texture(&device, &formats, settings.quality)?,
-            empty: texture_from_pixels(&device, (1, 1), TextureFormat::R8g8b8a8Unorm, &[0; 4])?,
-            font_atlas: texture_from_pixels(
-                &device,
-                (FONT_ATLAS_SIZE, FONT_ATLAS_SIZE),
-                TextureFormat::R8Unorm,
-                &font_pixels,
-            )?,
+            empty,
+            font_atlas,
             icon_atlas: None,
+            picture_atlas: None,
             targets: None,
             list: DrawList::default(),
             instance_buffer: StreamBuffer::new(BufferUsageFlags::VERTEX),
@@ -224,8 +337,12 @@ impl Renderer {
             let samplers = samplers_for(&self.device, quality, self.anisotropy_supported)?;
             let shadow_map = shadow_texture(&self.device, &self.formats, quality)?;
             if self.textures.size != quality.texture_size() {
-                self.textures =
-                    SurfaceTextures::load(&self.device, assets, quality.texture_size())?;
+                self.textures = SurfaceTextures::load(
+                    &self.device,
+                    assets,
+                    quality.texture_size(),
+                    &mut |_| {},
+                )?;
             }
             self.scene_pipelines = pipelines;
             self.samplers = samplers;
@@ -412,20 +529,7 @@ impl Renderer {
             ViewKind::Icon,
         )?;
 
-        let commands = self.device.acquire_command_buffer()?;
-        let info = ColorTargetInfo::default()
-            .with_texture(&atlas)
-            .with_load_op(LoadOp::CLEAR)
-            .with_clear_color(Color::RGBA(0, 0, 0, 0))
-            .with_store_op(StoreOp::STORE);
-        match self.device.begin_render_pass(&commands, &[info], None) {
-            Ok(pass) => self.device.end_render_pass(pass),
-            Err(error) => {
-                commands.cancel();
-                return Err(error.into());
-            }
-        }
-        commands.submit()?;
+        self.clear_atlas(&atlas)?;
 
         let empty_ui = UiFrame::default();
         for (index, scene) in (0..).zip(icons) {
@@ -453,6 +557,88 @@ impl Renderer {
         raw::generate_mipmaps(&commands, &atlas);
         commands.submit()?;
         self.icon_atlas = Some(atlas);
+        Ok(())
+    }
+
+    /// Makes a new atlas transparent; its memory starts undefined.
+    fn clear_atlas(&self, atlas: &Texture2d) -> Result<()> {
+        let commands = self.device.acquire_command_buffer()?;
+        let info = ColorTargetInfo::default()
+            .with_texture(atlas)
+            .with_load_op(LoadOp::CLEAR)
+            .with_clear_color(Color::RGBA(0, 0, 0, 0))
+            .with_store_op(StoreOp::STORE);
+        match self.device.begin_render_pass(&commands, &[info], None) {
+            Ok(pass) => self.device.end_render_pass(pass),
+            Err(error) => {
+                commands.cancel();
+                return Err(error.into());
+            }
+        }
+        commands.submit()?;
+        Ok(())
+    }
+
+    /// Renders `scene` into a cell of the picture atlas, for thumbnails that
+    /// the interface shows with [`pf_scene::UiTexture::Picture`].
+    pub fn render_picture(&mut self, index: u32, scene: &Scene) -> Result<()> {
+        ensure!(index < PICTURE_COUNT, "there is no picture {index}");
+        let format = TextureFormat::R8g8b8a8Unorm;
+        let atlas = match self.picture_atlas.take() {
+            Some(atlas) => atlas,
+            None => {
+                let size = (
+                    PICTURE_SIZE.0 * PICTURE_ATLAS_COLUMNS,
+                    PICTURE_SIZE.1 * PICTURE_ATLAS_ROWS,
+                );
+                let usage = TextureUsage::COLOR_TARGET | TextureUsage::SAMPLER;
+                let single = SampleCount::NoMultiSampling;
+                let atlas = texture_2d(&self.device, size, format, usage, 1, single)?;
+                self.clear_atlas(&atlas)?;
+                atlas
+            }
+        };
+        let result = self.draw_picture(&atlas, format, index, scene);
+        self.picture_atlas = Some(atlas);
+        result
+    }
+
+    fn draw_picture(
+        &mut self,
+        atlas: &Texture2d,
+        format: TextureFormat,
+        index: u32,
+        scene: &Scene,
+    ) -> Result<()> {
+        let targets = Targets::new(
+            &self.device,
+            &self.formats,
+            self.settings.quality,
+            self.samples,
+            (
+                PICTURE_SIZE.0 * ICON_SUPERSAMPLING,
+                PICTURE_SIZE.1 * ICON_SUPERSAMPLING,
+            ),
+            ViewKind::Full,
+        )?;
+        let output = Output {
+            texture: atlas,
+            size: PICTURE_SIZE,
+            viewport: (
+                index % PICTURE_ATLAS_COLUMNS * PICTURE_SIZE.0,
+                index / PICTURE_ATLAS_COLUMNS * PICTURE_SIZE.1,
+            ),
+            format,
+            load: LoadOp::LOAD,
+            keep_alpha: false,
+        };
+        let commands = self.device.acquire_command_buffer()?;
+        let ui = UiFrame::default();
+        if let Err(error) = self.draw_view(&commands, scene, &ui, &targets, &output, STILL_TIME) {
+            commands.cancel();
+            return Err(error);
+        }
+        commands.submit()?;
         Ok(())
     }
 
@@ -498,42 +684,12 @@ impl Renderer {
 
     /// Uploads everything staged for this frame plus changes of the font atlas.
     fn upload_interface(&mut self, commands: &CommandBuffer, ui: &UiFrame) -> Result<()> {
-        let mut updates = Vec::new();
-        for update in &ui.atlas_updates {
-            match atlas_update_pixels(update) {
-                Some(pixels) => {
-                    updates.push((update, raw::upload_buffer_with(&self.device, pixels)?))
-                }
-                None => log::warn!(
-                    "ignoring a font atlas update of {}x{} at {},{} with {} bytes",
-                    update.w,
-                    update.h,
-                    update.x,
-                    update.y,
-                    update.pixels.len()
-                ),
-            }
-        }
-        let pass = self.device.begin_copy_pass(commands)?;
-        self.instance_buffer.copy(&pass);
-        self.sprite_buffer.copy(&pass);
-        self.ui_buffer.copy(&pass);
-        for (update, transfer) in &updates {
-            let source = TextureTransferInfo::new()
-                .with_transfer_buffer(transfer)
-                .with_pixels_per_row(update.w)
-                .with_rows_per_layer(update.h);
-            let region = TextureRegion::new()
-                .with_texture(&self.font_atlas)
-                .with_x(update.x)
-                .with_y(update.y)
-                .with_width(update.w)
-                .with_height(update.h)
-                .with_depth(1);
-            pass.upload_to_gpu_texture(source, region, false);
-        }
-        self.device.end_copy_pass(pass);
-        Ok(())
+        let streams = [
+            &mut self.instance_buffer,
+            &mut self.sprite_buffer,
+            &mut self.ui_buffer,
+        ];
+        copy_interface(&self.device, commands, streams, &self.font_atlas, ui)
     }
 
     fn frame_data(&self, scene: &Scene, targets: &Targets, time: f32) -> FrameData {
@@ -902,29 +1058,21 @@ impl Renderer {
         );
         pass.draw_primitives(3, 1, 0, 0);
 
-        if let (Some(buffer), false) = (self.ui_buffer.buffer(), ui.quads.is_empty()) {
-            pass.bind_graphics_pipeline(&pipelines.ui);
-            pass.bind_vertex_buffers(0, &[BufferBinding::new().with_buffer(buffer)]);
-            let icons = self.icon_atlas.as_ref().unwrap_or(&self.empty);
-            pass.bind_fragment_samplers(
-                0,
-                &[binding(&self.font_atlas, linear), binding(icons, linear)],
-            );
-            let scale = [2.0 / width as f32, 2.0 / height as f32, 0.0, 0.0];
-            commands.push_vertex_uniform_data(0, &UiUniforms { ui_target: scale });
-            let available = ui.quads.len() as u32;
-            for batch in &ui.batches {
-                let first = batch.first_quad.min(available);
-                let count = batch.quad_count.min(available - first);
-                let Some(clip) = clip_to_target(batch.clip, output.size) else {
-                    continue;
-                };
-                if count > 0 {
-                    pass.set_scissor(clip);
-                    pass.draw_primitives(6, count as usize, 0, first as usize);
-                }
-            }
-        }
+        let atlas = |atlas: &Option<Texture2d>| atlas.as_ref().unwrap_or(&self.empty).clone();
+        draw_interface(
+            commands,
+            &pass,
+            &pipelines.ui,
+            &self.ui_buffer,
+            [
+                &self.font_atlas,
+                &atlas(&self.icon_atlas),
+                &atlas(&self.picture_atlas),
+            ],
+            linear,
+            ui,
+            output.size,
+        );
         self.device.end_render_pass(pass);
         Ok(())
     }
@@ -1112,6 +1260,83 @@ fn choose_samples(device: &Device, formats: &Formats, quality: Quality) -> Sampl
                 .all(|&f| raw::supports_samples(device, f, s))
         })
         .unwrap_or(SampleCount::NoMultiSampling)
+}
+
+/// Uploads everything staged in `streams` plus changes of the font atlas.
+fn copy_interface<const N: usize>(
+    device: &Device,
+    commands: &CommandBuffer,
+    streams: [&mut StreamBuffer; N],
+    font_atlas: &Texture2d,
+    ui: &UiFrame,
+) -> Result<()> {
+    let mut updates = Vec::new();
+    for update in &ui.atlas_updates {
+        match atlas_update_pixels(update) {
+            Some(pixels) => updates.push((update, raw::upload_buffer_with(device, pixels)?)),
+            None => log::warn!(
+                "ignoring a font atlas update of {}x{} at {},{} with {} bytes",
+                update.w,
+                update.h,
+                update.x,
+                update.y,
+                update.pixels.len()
+            ),
+        }
+    }
+    let pass = device.begin_copy_pass(commands)?;
+    for stream in streams {
+        stream.copy(&pass);
+    }
+    for (update, transfer) in &updates {
+        let source = TextureTransferInfo::new()
+            .with_transfer_buffer(transfer)
+            .with_pixels_per_row(update.w)
+            .with_rows_per_layer(update.h);
+        let region = TextureRegion::new()
+            .with_texture(font_atlas)
+            .with_x(update.x)
+            .with_y(update.y)
+            .with_width(update.w)
+            .with_height(update.h)
+            .with_depth(1);
+        pass.upload_to_gpu_texture(source, region, false);
+    }
+    device.end_copy_pass(pass);
+    Ok(())
+}
+
+/// Draws the interface with the font, icon and picture atlases.
+fn draw_interface(
+    commands: &CommandBuffer,
+    pass: &RenderPass,
+    pipeline: &GraphicsPipeline,
+    quads: &StreamBuffer,
+    atlases: [&Texture2d; 3],
+    sampler: &Sampler,
+    ui: &UiFrame,
+    size: (u32, u32),
+) {
+    let Some(buffer) = quads.buffer().filter(|_| !ui.quads.is_empty()) else {
+        return;
+    };
+    pass.bind_graphics_pipeline(pipeline);
+    pass.bind_vertex_buffers(0, &[BufferBinding::new().with_buffer(buffer)]);
+    pass.bind_fragment_samplers(0, &atlases.map(|atlas| binding(atlas, sampler)));
+    let scale = [2.0 / size.0 as f32, 2.0 / size.1 as f32, 0.0, 0.0];
+    commands.push_vertex_uniform_data(0, &UiUniforms { ui_target: scale });
+    let available = ui.quads.len() as u32;
+    for batch in &ui.batches {
+        let first = batch.first_quad.min(available);
+        let count = batch.quad_count.min(available - first);
+        let Some(clip) = clip_to_target(batch.clip, size) else {
+            continue;
+        };
+        if count > 0 {
+            pass.set_scissor(clip);
+            pass.draw_primitives(6, count as usize, 0, first as usize);
+        }
+    }
 }
 
 fn samplers_for(device: &Device, quality: Quality, anisotropy_supported: bool) -> Result<Samplers> {

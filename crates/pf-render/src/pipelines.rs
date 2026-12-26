@@ -53,7 +53,7 @@ pub const BLOOM_DOWN_FRAG: ShaderInfo = shader("bloom_down.frag", 1, 1);
 pub const BLOOM_UP_FRAG: ShaderInfo = shader("bloom_up.frag", 1, 1);
 pub const POST_FRAG: ShaderInfo = shader("post.frag", 3, 1);
 pub const SPRITE_FRAG: ShaderInfo = shader("sprite.frag", 1, 1);
-pub const UI_FRAG: ShaderInfo = shader("ui.frag", 2, 0);
+pub const UI_FRAG: ShaderInfo = shader("ui.frag", 3, 0);
 
 #[cfg(test)]
 pub const ALL_SHADERS: [ShaderInfo; 21] = [

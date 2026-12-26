@@ -75,26 +75,27 @@ impl Route {
         nodes.push((a, 0.0));
         nodes.extend(guides.iter().map(|g| (g.center, g.side * PULLEY_RADIUS)));
         nodes.push((b, 0.0));
-        let route = Self::around(&nodes, wound);
+        let mut route = Self::around(&nodes, wound);
+        let lifted: Vec<usize> = (0..guides.len())
+            .filter(|&i| route.arcs[i].2 * guides[i].side < 0.0)
+            .collect();
+        if lifted.is_empty() {
+            return route;
+        }
         // Where the rope would leave the wheel, the pulley's cheeks still
-        // hold it: treat the nearest point of the rim as an eyelet.
-        let mut lifted = false;
-        for (i, arc) in route.arcs.iter().enumerate() {
-            if arc.2 * nodes[i + 1].1 < 0.0 {
-                let along = (nodes[i + 2].0 - nodes[i].0).normalize_or(Vec2::X);
-                let (center, radius) = nodes[i + 1];
-                nodes[i + 1] = (center - left(along) * radius, 0.0);
-                lifted = true;
+        // hold it like a ring. It must take the shortest way through, or
+        // else pulling on it would not agree with how its length changes.
+        let wound = route.wound.clone();
+        let rounds = if lifted.len() > 1 { 4 } else { 1 };
+        for _ in 0..rounds {
+            for &i in &lifted {
+                let (from, to) = (route.spans[i][0], route.spans[i + 1][1]);
+                nodes[i + 1] = (through_ring(from, guides[i].center, to), 0.0);
+                route = Self::around(&nodes, Some(&wound));
             }
         }
-        if lifted {
-            Route {
-                wound: route.wound.clone(),
-                ..Self::around(&nodes, Some(&route.wound))
-            }
-        } else {
-            route
-        }
+        route.wound = wound;
+        route
     }
 
     fn around(nodes: &[(Vec2, f32)], wound: Option<&[f32]>) -> Self {
@@ -182,6 +183,33 @@ impl Route {
     }
 }
 
+/// Where the shortest way from `a` to `b` meets a ring the size of a wheel.
+fn through_ring(a: Vec2, center: Vec2, b: Vec2) -> Vec2 {
+    let along = b - a;
+    let t = ((center - a).dot(along) / along.length_squared().max(1e-12)).clamp(0.0, 1.0);
+    let nearest = a + along * t;
+    if nearest.distance(center) <= PULLEY_RADIUS {
+        return nearest;
+    }
+    // The way bends at the rim, equally steep on both sides.
+    let arm = (a - center).normalize_or(Vec2::Y) * PULLEY_RADIUS;
+    let sector = angle_between(a - center, b - center);
+    let (mut low, mut high) = (0.0, 1.0);
+    let mut point = center + arm;
+    for _ in 0..20 {
+        let mid = 0.5 * (low + high);
+        let offset = rotate(unit(sector * mid), arm);
+        point = center + offset;
+        let pull = (a - point).normalize_or_zero() + (b - point).normalize_or_zero();
+        if cross(offset, pull) * sector > 0.0 {
+            low = mid;
+        } else {
+            high = mid;
+        }
+    }
+    point
+}
+
 /// Curve from `a` to `b` that is `slack` longer than the straight line and
 /// hangs down, resting on the floor when it reaches it.
 pub(crate) fn sagging(a: Vec2, b: Vec2, slack: f32, floor: f32) -> Vec<Vec2> {
@@ -218,6 +246,48 @@ mod tests {
 
     fn v(x: f32, y: f32) -> Vec2 {
         Vec2::new(x, y)
+    }
+
+    /// The pull on the ends must be the gradient of the length, or else ropes
+    /// create energy.
+    #[test]
+    fn length_changes_along_the_pull() {
+        let hoist = [Guide {
+            center: Vec2::ZERO,
+            side: -1.0,
+        }];
+        let double = [
+            hoist[0],
+            Guide {
+                center: v(1.5, 0.4),
+                side: 1.0,
+            },
+        ];
+        for guides in [&hoist[..], &double[..]] {
+            let a = v(-0.6, -3.0);
+            let mut route = Route::new(a, guides, v(3.0, -2.0));
+            let center = guides[guides.len() - 1].center;
+            // Swing the other end around the last wheel both ways.
+            for step in (0..700).chain((0..1400).map(|i| 700 - i)) {
+                let b = center + 2.6 * unit(-0.5 + step as f32 * 0.02);
+                route = route.moved(a, guides, b);
+                let length = |a: Vec2, b: Vec2| route.moved(a, guides, b).length;
+                const H: f32 = 2e-3;
+                for (dir, shift) in [(route.dir_a, 0), (route.dir_b, 1)] {
+                    for axis in [Vec2::X, Vec2::Y] {
+                        let at = |h: f32| match shift {
+                            0 => length(a + axis * h, b),
+                            _ => length(a, b + axis * h),
+                        };
+                        let slope = (at(H) - at(-H)) / (2.0 * H);
+                        assert!(
+                            (slope + dir.dot(axis)).abs() < 0.03,
+                            "end {shift} at {b}: {slope} but {dir}"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]

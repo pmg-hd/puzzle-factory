@@ -93,7 +93,10 @@ fn stand(b: &mut MeshBuilder) {
     ]);
     for z in [-1.0f32, 1.0] {
         b.place(at(0.0, 0.0, z * 0.36), |b| {
-            b.extrude(&cheek.clone().into(), Extrude::new(0.06, 0.012));
+            b.extrude(
+                &cheek.clone().into(),
+                Extrude::new(0.06, 0.012).front_only(),
+            );
         });
     }
     b.repaint(0, |_, n, paint| paint.light = 0.9 + 0.1 * n.y);
@@ -110,8 +113,8 @@ fn stand(b: &mut MeshBuilder) {
         false,
         6,
     );
-    b.tube(&leg, 0.03, 12);
-    b.place(at(0.0, HUB.y, z), |b| b.cylinder(0.085, 0.10, 0.015, 24));
+    b.tube(&leg, 0.03, 9);
+    b.place(at(0.0, HUB.y, z), |b| b.cylinder(0.085, 0.10, 0.015, 20));
     // Guide rollers in the cheeks and their bolts.
     b.material(materials::steel());
     for x in [-0.33f32, 0.33] {
@@ -125,18 +128,18 @@ fn wheel(b: &mut MeshBuilder) {
     // Rims: flat hoops with a rolled edge.
     for z in [-1.0f32, 1.0] {
         b.place(at(0.0, 0.0, z * HALF), |b| {
-            b.torus(RADIUS - 0.02, 0.02, 56, 7);
-            b.torus(TRACK - 0.012, 0.010, 48, 5);
+            b.torus(RADIUS - 0.02, 0.02, 52, 6);
+            b.torus(TRACK - 0.012, 0.010, 44, 4);
         });
     }
     b.material(materials::enamel(0xE8E1CF));
     for z in [-1.0f32, 1.0] {
-        let band = Curve::circle(RADIUS - 0.025, 56);
-        let hole = Curve::circle(TRACK - 0.01, 48);
+        let band = Curve::circle(RADIUS - 0.025, 52);
+        let hole = Curve::circle(TRACK - 0.01, 44);
         b.place(at(0.0, 0.0, z * HALF), |b| {
             b.extrude(
                 &Shape::new(band).hole(hole),
-                Extrude::new(0.014, 0.004).steps(1),
+                Extrude::new(0.014, 0.004).steps(1).front_only(),
             );
         });
     }
@@ -144,7 +147,7 @@ fn wheel(b: &mut MeshBuilder) {
     b.material(materials::steel());
     b.around(36, |b, _| {
         let (from, to) = (Vec3::new(TRACK, 0.0, -HALF), Vec3::new(TRACK, 0.0, HALF));
-        b.tube(&Path::open([from, to]), 0.0105, 6);
+        b.tube(&Path::open([from, to]), 0.0115, 5);
     });
     // Rear spokes, bent outwards from the hub like on a real pet wheel.
     b.material(materials::chrome());
@@ -156,9 +159,9 @@ fn wheel(b: &mut MeshBuilder) {
                 (Vec3::new(TRACK, 0.0, -HALF), 0.0),
             ],
             false,
-            3,
+            2,
         );
-        b.tube(&spoke, 0.012, 6);
+        b.tube(&spoke, 0.013, 5);
     });
     b.material(materials::enamel(0xE0601F));
     b.place(at(0.0, 0.0, -0.285), |b| b.cylinder(0.085, 0.05, 0.012, 28));
@@ -196,8 +199,8 @@ fn body(b: &mut MeshBuilder) {
                 (0.112, 0.155),
                 (0.0, 0.20),
             ],
-            3,
-            22,
+            2,
+            20,
         );
     });
     b.repaint(mark, |p, n, paint| {
@@ -230,7 +233,7 @@ fn body(b: &mut MeshBuilder) {
     b.place(
         at(-0.045, 0.0, 0.0) * along_x() * Mat4::from_scale(Vec3::new(0.92, 1.0, 1.0)),
         |b| {
-            b.torus(0.1575, 0.0045, 32, 6);
+            b.torus(0.1575, 0.0045, 28, 4);
         },
     );
     b.material(materials::steel());
@@ -260,7 +263,7 @@ fn body(b: &mut MeshBuilder) {
                     (0.062, 0.095),
                     (0.0, 0.128),
                 ],
-                3,
+                2,
                 20,
             );
         });
@@ -268,14 +271,14 @@ fn body(b: &mut MeshBuilder) {
         b.material(cream);
         b.place(
             at(0.055, -0.036, 0.0) * Mat4::from_scale(Vec3::new(1.05, 0.78, 1.0)),
-            |b| b.sphere(0.071, 4),
+            |b| b.sphere(0.071, 3),
         );
         for z in [-1.0f32, 1.0] {
-            b.place(at(0.022, -0.040, z * 0.055), |b| b.sphere(0.052, 4));
+            b.place(at(0.022, -0.040, z * 0.055), |b| b.sphere(0.052, 3));
         }
         // Nose, whisker wires and front teeth.
         b.material(materials::lacquer(0x2B2326));
-        b.place(at(0.130, -0.016, 0.0), |b| b.sphere(0.0165, 4));
+        b.place(at(0.130, -0.016, 0.0), |b| b.sphere(0.0165, 3));
         b.material(materials::chrome());
         b.place(at(0.108, -0.083, 0.0), |b| {
             b.rounded_box(Vec3::new(0.012, 0.03, 0.03), 0.004, 1)
@@ -292,18 +295,18 @@ fn body(b: &mut MeshBuilder) {
             let ear =
                 at(-0.028, 0.098, z * 0.066) * rot_y(z * 0.35) * rot_x(-z * 0.25) * rot_z(0.25);
             b.material(shell);
-            b.place(ear, |b| b.cylinder(0.047, 0.018, 0.008, 22));
+            b.place(ear, |b| b.cylinder(0.047, 0.018, 0.008, 18));
             b.material(materials::copper());
             for face in [0.0, PI] {
                 b.place(ear * rot_y(face) * at(0.0, 0.0, 0.0088), |b| {
-                    b.dome(0.034, 0.004, 2, 18)
+                    b.dome(0.034, 0.004, 2, 14)
                 });
             }
         }
         // Eye sockets.
         b.material(materials::dark_steel());
         for z in [-1.0f32, 1.0] {
-            b.place(eye(z), |b| b.torus(0.0235, 0.006, 18, 6));
+            b.place(eye(z), |b| b.torus(0.0235, 0.006, 16, 5));
         }
     });
     // Wind-up key in the back, for charm.
@@ -312,22 +315,20 @@ fn body(b: &mut MeshBuilder) {
     b.place(key * along_y(), |b| b.cylinder(0.010, 0.07, 0.002, 10));
     b.place(key * at(0.0, 0.066, 0.0), |b| {
         for x in [-1.0f32, 1.0] {
-            b.place(at(x * 0.024, 0.0, 0.0), |b| {
-                b.ring(0.026, 0.0135, 0.012, 0.003, 18)
-            });
+            b.place(at(x * 0.024, 0.0, 0.0), |b| b.torus(0.0198, 0.0068, 16, 6));
         }
     });
     // Stub tail: a small spring with a ball.
     b.material(materials::chrome());
     b.place(at(-0.255, 0.0, 0.0) * rot_z(-0.5) * along_x(), |b| {
-        b.spring(0.014, 0.0035, 0.06, 4.0, 5)
+        b.spring(0.014, 0.0035, 0.06, 3.0, 4)
     });
     b.material(cream);
-    b.place(at(-0.285, 0.018, 0.0), |b| b.sphere(0.019, 4));
+    b.place(at(-0.285, 0.018, 0.0), |b| b.sphere(0.019, 3));
     // Hip and shoulder joints.
     b.material(materials::dark_steel());
     for x in [0.135f32, -0.14] {
-        b.place(at(x, -0.085, 0.0), |b| b.cylinder(0.024, 0.25, 0.006, 14));
+        b.place(at(x, -0.085, 0.0), |b| b.cylinder(0.024, 0.25, 0.006, 10));
     }
 }
 
@@ -342,7 +343,7 @@ fn eyes(b: &mut MeshBuilder) {
     b.material(materials::lamp(0x43D8F5, 5.0));
     b.place(at(0.215, 0.062, 0.0), |b| {
         for z in [-1.0f32, 1.0] {
-            b.place(eye(z), |b| b.dome(0.0215, 0.015, 4, 16));
+            b.place(eye(z), |b| b.dome(0.0215, 0.015, 3, 14));
         }
     });
 }
@@ -362,19 +363,21 @@ fn leg(b: &mut MeshBuilder) {
     );
     b.material(materials::dark_steel());
     b.place(Mat4::from_translation(knee), |b| {
-        b.cylinder(0.019, 0.038, 0.004, 12)
+        b.cylinder(0.019, 0.038, 0.004, 10)
     });
-    b.cylinder(0.030, 0.034, 0.007, 16);
+    b.cylinder(0.030, 0.034, 0.007, 12);
     // Rubber paw with three toes.
     b.material(materials::lacquer(0xE58C8C));
     b.place(
         Mat4::from_translation(ankle) * at(0.014, -0.012, 0.0),
         |b| {
             b.place(Mat4::from_scale(Vec3::new(1.4, 0.62, 1.05)), |b| {
-                b.sphere(0.024, 3)
+                b.sphere(0.024, 2)
             });
             for z in [-1.0f32, 0.0, 1.0] {
-                b.place(at(0.030, -0.004, z * 0.016), |b| b.sphere(0.0105, 2));
+                b.place(at(0.030, -0.004, z * 0.016), |b| {
+                    b.dome(0.0105, 0.0095, 2, 6)
+                });
             }
         },
     );

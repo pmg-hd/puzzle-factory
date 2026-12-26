@@ -4,6 +4,7 @@
 
 PF_TEXTURE(Texture2D<float4>, font_atlas, 0);
 PF_TEXTURE(Texture2D<float4>, icon_atlas, 1);
+PF_TEXTURE(Texture2D<float4>, picture_atlas, 2);
 
 struct Input
 {
@@ -29,9 +30,17 @@ float4 main(Input input) : SV_Target0
     float coverage = font_atlas.Sample(font_atlas_sampler, input.uv).r;
     float4 icon = icon_atlas.Sample(icon_atlas_sampler, input.uv);
 
+    float3 picture = picture_atlas.Sample(picture_atlas_sampler, input.uv).rgb;
+
     float t = saturate(input.local.y / max(input.half_size.y * 2.0, 1e-3) + 0.5);
     float4 color = lerp(input.color, input.color2, t);
 
+    if (input.shape.w > 2.5)
+    {
+        float corner = min(input.shape.x, min(input.half_size.x, input.half_size.y));
+        float inside = saturate(0.5 - rounded_box(input.local, input.half_size, corner));
+        return float4(picture * color.rgb, 1.0) * (color.a * inside);
+    }
     if (input.shape.w > 1.5)
         return float4(icon.rgb * color.rgb, icon.a) * color.a;
     if (input.shape.w > 0.5)

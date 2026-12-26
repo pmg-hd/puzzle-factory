@@ -36,15 +36,16 @@ impl Category {
         Category::Gadgets,
     ];
 
-    pub fn name(self) -> &'static str {
+    /// Stable identifier, for example to look up the translated name.
+    pub fn id(self) -> &'static str {
         match self {
-            Category::Balls => "Balls",
-            Category::Structure => "Structure",
-            Category::Motion => "Motion",
-            Category::Power => "Power",
-            Category::Fire => "Fire",
-            Category::Ropes => "Ropes",
-            Category::Gadgets => "Gadgets",
+            Category::Balls => "balls",
+            Category::Structure => "structure",
+            Category::Motion => "motion",
+            Category::Power => "power",
+            Category::Fire => "fire",
+            Category::Ropes => "ropes",
+            Category::Gadgets => "gadgets",
         }
     }
 }
@@ -86,9 +87,6 @@ pub struct PartDef {
     pub kind: PartKind,
     /// Stable identifier used in level files.
     pub id: &'static str,
-    pub name: &'static str,
-    /// One-sentence help text.
-    pub blurb: &'static str,
     pub category: Category,
     /// Bounding box at the default length, in metres.
     pub size: Vec2,
@@ -122,11 +120,11 @@ macro_rules! resize {
 
 macro_rules! catalog {
     ($(
-        $kind:ident $id:literal $name:literal $category:ident
+        $(#[$doc:meta])*
+        $kind:ident $id:literal $category:ident
         size($w:literal, $h:literal) rotate($rot:literal) flip($flip:literal)
         resize($($resize:literal)*) dynamic($dynamic:literal)
-        sockets($($socket:tt)*)
-        $blurb:literal;
+        sockets($($socket:tt)*);
     )*) => {
         /// Every kind of machine part.
         #[derive(
@@ -134,15 +132,13 @@ macro_rules! catalog {
         )]
         #[repr(u8)]
         pub enum PartKind {
-            $(#[serde(rename = $id)] $kind,)*
+            $($(#[$doc])* #[serde(rename = $id)] $kind,)*
         }
 
         /// Part definitions in palette order, indexed by `PartKind as usize`.
         pub static CATALOG: &[PartDef] = &[$(PartDef {
             kind: PartKind::$kind,
             id: $id,
-            name: $name,
-            blurb: $blurb,
             category: Category::$category,
             size: Vec2::new($w, $h),
             rotate_step: $rot,
@@ -156,170 +152,170 @@ macro_rules! catalog {
 
 catalog! {
     // --- Balls -----------------------------------------------------------
-    BowlingBall "bowling_ball" "Bowling Ball" Balls
-        size(0.84, 0.84) rotate(0.0) flip(false) resize() dynamic(true) sockets()
-        "Heavy and hard to stop. Barely bounces.";
-    Basketball "basketball" "Basketball" Balls
-        size(0.8, 0.8) rotate(0.0) flip(false) resize() dynamic(true) sockets()
-        "Light and very bouncy.";
-    TennisBall "tennis_ball" "Tennis Ball" Balls
-        size(0.4, 0.4) rotate(0.0) flip(false) resize() dynamic(true) sockets()
-        "Small and bouncy. Fits almost anywhere and is easily blown around.";
-    SteelBall "steel_ball" "Steel Ball" Balls
-        size(0.5, 0.5) rotate(0.0) flip(false) resize() dynamic(true) sockets()
-        "Small but heavy.";
-    Balloon "balloon" "Balloon" Balls
+    /// Heavy and hard to stop. Barely bounces.
+    BowlingBall "bowling_ball" Balls
+        size(0.84, 0.84) rotate(0.0) flip(false) resize() dynamic(true) sockets();
+    /// Light and very bouncy.
+    Basketball "basketball" Balls
+        size(0.8, 0.8) rotate(0.0) flip(false) resize() dynamic(true) sockets();
+    /// Small and bouncy. Fits almost anywhere and is easily blown around.
+    TennisBall "tennis_ball" Balls
+        size(0.4, 0.4) rotate(0.0) flip(false) resize() dynamic(true) sockets();
+    /// Small but heavy.
+    SteelBall "steel_ball" Balls
+        size(0.5, 0.5) rotate(0.0) flip(false) resize() dynamic(true) sockets();
+    /// Floats upwards and can lift light things tied to it. Pops on sharp or hot objects.
+    Balloon "balloon" Balls
         size(0.84, 1.1) rotate(0.0) flip(false) resize() dynamic(true)
-        sockets(Rope 0.0 -0.55)
-        "Floats upwards and can lift light things tied to it. Pops on sharp or hot objects.";
+        sockets(Rope 0.0 -0.55);
 
     // --- Structure -------------------------------------------------------
-    WoodPlank "wood_plank" "Wooden Plank" Structure
-        size(3.0, 0.25) rotate(15.0) flip(false) resize(1.0 6.0 0.5) dynamic(false) sockets()
-        "A fixed plank. Explosions destroy it.";
-    BrickWall "brick_wall" "Brick Wall" Structure
-        size(2.0, 0.5) rotate(90.0) flip(false) resize(0.5 6.0 0.5) dynamic(false) sockets()
-        "Solid bricks. Explosions destroy them.";
-    SteelBeam "steel_beam" "Steel Beam" Structure
-        size(3.0, 0.3) rotate(15.0) flip(false) resize(1.0 8.0 0.5) dynamic(false) sockets()
-        "Slippery and indestructible.";
-    Ramp "ramp" "Ramp" Structure
-        size(2.0, 1.0) rotate(90.0) flip(true) resize() dynamic(false) sockets()
-        "A solid wedge, low on the left and high on the right.";
-    Pipe "pipe" "Glass Pipe" Structure
-        size(2.0, 1.2) rotate(15.0) flip(false) resize(1.0 5.0 0.5) dynamic(false) sockets()
-        "Guides anything small enough to roll through it.";
-    PipeElbow "pipe_elbow" "Pipe Elbow" Structure
-        size(1.6, 1.6) rotate(90.0) flip(false) resize() dynamic(false) sockets()
-        "A 90 degree turn joining its left and bottom openings.";
-    Trampoline "trampoline" "Trampoline" Structure
-        size(1.6, 0.5) rotate(15.0) flip(false) resize() dynamic(false) sockets()
-        "Sends anything that lands on it back up.";
+    /// A fixed plank. Explosions destroy it.
+    WoodPlank "wood_plank" Structure
+        size(3.0, 0.25) rotate(15.0) flip(false) resize(1.0 6.0 0.5) dynamic(false) sockets();
+    /// Solid bricks. Explosions destroy them.
+    BrickWall "brick_wall" Structure
+        size(2.0, 0.5) rotate(90.0) flip(false) resize(0.5 6.0 0.5) dynamic(false) sockets();
+    /// Slippery and indestructible.
+    SteelBeam "steel_beam" Structure
+        size(3.0, 0.3) rotate(15.0) flip(false) resize(1.0 8.0 0.5) dynamic(false) sockets();
+    /// A solid wedge, low on the left and high on the right.
+    Ramp "ramp" Structure
+        size(2.0, 1.0) rotate(90.0) flip(true) resize() dynamic(false) sockets();
+    /// Guides anything small enough to roll through it.
+    Pipe "pipe" Structure
+        size(2.0, 1.2) rotate(15.0) flip(false) resize(1.0 5.0 0.5) dynamic(false) sockets();
+    /// A 90 degree turn joining its left and bottom openings.
+    PipeElbow "pipe_elbow" Structure
+        size(1.6, 1.6) rotate(90.0) flip(false) resize() dynamic(false) sockets();
+    /// Sends anything that lands on it back up.
+    Trampoline "trampoline" Structure
+        size(1.6, 0.5) rotate(15.0) flip(false) resize() dynamic(false) sockets();
 
     // --- Motion ----------------------------------------------------------
-    Seesaw "seesaw" "Seesaw" Motion
+    /// Drop something on one end to launch or pull the other. Starts tilted down to the left.
+    Seesaw "seesaw" Motion
         size(4.0, 1.0) rotate(0.0) flip(true) resize() dynamic(false)
-        sockets(Rope -1.85 0.35, Rope 1.85 0.35)
-        "Drop something on one end to launch or pull the other. Starts tilted down to the left.";
-    Conveyor "conveyor" "Conveyor Belt" Motion
+        sockets(Rope -1.85 0.35, Rope 1.85 0.35);
+    /// Carries objects when its shaft turns: clockwise moves them to the right.
+    Conveyor "conveyor" Motion
         size(3.0, 0.6) rotate(0.0) flip(false) resize(2.0 6.0 1.0) dynamic(false)
-        sockets(Shaft 0.0 0.0)
-        "Carries objects when its shaft turns: clockwise moves them to the right.";
-    SmallGear "small_gear" "Small Gear" Motion
+        sockets(Shaft 0.0 0.0);
+    /// Meshes with adjacent gears, turning them the opposite way.
+    SmallGear "small_gear" Motion
         size(1.0, 1.0) rotate(0.0) flip(false) resize() dynamic(false)
-        sockets(Shaft 0.0 0.0)
-        "Meshes with adjacent gears, turning them the opposite way.";
-    LargeGear "large_gear" "Large Gear" Motion
+        sockets(Shaft 0.0 0.0);
+    /// Turns a meshed small gear twice as fast.
+    LargeGear "large_gear" Motion
         size(2.0, 2.0) rotate(0.0) flip(false) resize() dynamic(false)
-        sockets(Shaft 0.0 0.0)
-        "Turns a meshed small gear twice as fast.";
-    Motor "motor" "Electric Motor" Motion
+        sockets(Shaft 0.0 0.0);
+    /// Turns its shaft clockwise while powered. Flip it to reverse.
+    Motor "motor" Motion
         size(1.2, 1.0) rotate(0.0) flip(true) resize() dynamic(false)
-        sockets(Shaft 0.35 0.0, PowerIn -0.5 -0.3)
-        "Turns its shaft clockwise while powered. Flip it to reverse.";
-    HamsterWheel "hamster_wheel" "Robo-Hamster Wheel" Motion
+        sockets(Shaft 0.35 0.0, PowerIn -0.5 -0.3);
+    /// Bump it and the robot hamster runs for a while, turning the shaft clockwise.
+    HamsterWheel "hamster_wheel" Motion
         size(1.6, 1.8) rotate(0.0) flip(true) resize() dynamic(false)
-        sockets(Shaft 0.0 0.1)
-        "Bump it and the robot hamster runs for a while, turning the shaft clockwise.";
-    Windmill "windmill" "Windmill" Motion
+        sockets(Shaft 0.0 0.1);
+    /// Turns clockwise when wind blows on it.
+    Windmill "windmill" Motion
         size(1.8, 1.8) rotate(0.0) flip(true) resize() dynamic(false)
-        sockets(Shaft 0.0 0.0)
-        "Turns clockwise when wind blows on it.";
-    Generator "generator" "Generator" Motion
+        sockets(Shaft 0.0 0.0);
+    /// Produces electricity while its shaft turns.
+    Generator "generator" Motion
         size(1.2, 1.0) rotate(0.0) flip(true) resize() dynamic(false)
-        sockets(Shaft 0.35 0.0, PowerOut -0.5 -0.3)
-        "Produces electricity while its shaft turns.";
+        sockets(Shaft 0.35 0.0, PowerOut -0.5 -0.3);
 
     // --- Power -----------------------------------------------------------
-    Outlet "outlet" "Wall Outlet" Power
+    /// Always has power.
+    Outlet "outlet" Power
         size(0.6, 0.8) rotate(0.0) flip(false) resize() dynamic(false)
-        sockets(PowerOut 0.0 0.0)
-        "Always has power.";
-    Switch "switch" "Paddle Switch" Power
+        sockets(PowerOut 0.0 0.0);
+    /// Toggles when something hits the paddle on top. Starts switched off.
+    Switch "switch" Power
         size(0.8, 1.0) rotate(0.0) flip(true) resize() dynamic(false)
-        sockets(PowerIn 0.0 -0.35, PowerOut 0.2 -0.35)
-        "Toggles when something hits the paddle on top. Starts switched off.";
-    Button "button" "Big Red Button" Power
+        sockets(PowerIn 0.0 -0.35, PowerOut 0.2 -0.35);
+    /// Passes power only while something presses it.
+    Button "button" Power
         size(0.9, 0.4) rotate(90.0) flip(false) resize() dynamic(false)
-        sockets(PowerIn -0.35 -0.12, PowerOut 0.35 -0.12)
-        "Passes power only while something presses it.";
-    SolarPanel "solar_panel" "Solar Panel" Power
+        sockets(PowerIn -0.35 -0.12, PowerOut 0.35 -0.12);
+    /// Produces electricity when a lamp or flashlight shines on it.
+    SolarPanel "solar_panel" Power
         size(1.4, 0.8) rotate(0.0) flip(true) resize() dynamic(false)
-        sockets(PowerOut 0.0 -0.35)
-        "Produces electricity when a lamp or flashlight shines on it.";
-    Fan "fan" "Electric Fan" Power
+        sockets(PowerOut 0.0 -0.35);
+    /// Blows light objects away while powered.
+    Fan "fan" Power
         size(1.0, 1.5) rotate(0.0) flip(true) resize() dynamic(false)
-        sockets(PowerIn -0.35 -0.65)
-        "Blows light objects away while powered.";
-    Lamp "lamp" "Desk Lamp" Power
+        sockets(PowerIn -0.35 -0.65);
+    /// Lights up while powered.
+    Lamp "lamp" Power
         size(0.9, 1.2) rotate(0.0) flip(true) resize() dynamic(false)
-        sockets(PowerIn -0.35 -0.5)
-        "Lights up while powered.";
-    Flashlight "flashlight" "Flashlight" Power
-        size(1.2, 0.5) rotate(15.0) flip(true) resize() dynamic(false) sockets()
-        "Bump it to switch on its beam.";
-    Magnifier "magnifier" "Magnifying Glass" Power
-        size(0.7, 1.4) rotate(0.0) flip(true) resize() dynamic(false) sockets()
-        "Focuses light passing through it into a beam that lights fuses.";
+        sockets(PowerIn -0.35 -0.5);
+    /// Bump it to switch on its beam.
+    Flashlight "flashlight" Power
+        size(1.2, 0.5) rotate(15.0) flip(true) resize() dynamic(false) sockets();
+    /// Focuses light passing through it into a beam that lights fuses.
+    Magnifier "magnifier" Power
+        size(0.7, 1.4) rotate(0.0) flip(true) resize() dynamic(false) sockets();
 
     // --- Fire ------------------------------------------------------------
-    Candle "candle" "Candle" Fire
-        size(0.4, 0.9) rotate(0.0) flip(false) resize() dynamic(false) sockets()
-        "Its flame lights fuses, burns ropes and pops balloons.";
-    Dynamite "dynamite" "Dynamite" Fire
-        size(0.6, 0.9) rotate(0.0) flip(false) resize() dynamic(true) sockets()
-        "Light the fuse and stand back.";
-    Rocket "rocket" "Rocket" Fire
+    /// Its flame lights fuses, burns ropes and pops balloons.
+    Candle "candle" Fire
+        size(0.4, 0.9) rotate(0.0) flip(false) resize() dynamic(false) sockets();
+    /// Light the fuse and stand back.
+    Dynamite "dynamite" Fire
+        size(0.6, 0.9) rotate(0.0) flip(false) resize() dynamic(true) sockets();
+    /// Flies where it points once its fuse is lit, and bursts on impact.
+    Rocket "rocket" Fire
         size(0.5, 1.4) rotate(15.0) flip(false) resize() dynamic(true)
-        sockets(Rope 0.0 -0.65)
-        "Flies where it points once its fuse is lit, and bursts on impact.";
-    Cannon "cannon" "Cannon" Fire
-        size(1.8, 1.2) rotate(0.0) flip(true) resize() dynamic(false) sockets()
-        "Fires a steel ball up and forward when its fuse is lit.";
+        sockets(Rope 0.0 -0.65);
+    /// Fires a steel ball up and forward when its fuse is lit.
+    Cannon "cannon" Fire
+        size(1.8, 1.2) rotate(0.0) flip(true) resize() dynamic(false) sockets();
 
     // --- Ropes -----------------------------------------------------------
-    Hook "hook" "Eye Bolt" Ropes
+    /// A fixed point to tie a rope to.
+    Hook "hook" Ropes
         size(0.3, 0.4) rotate(90.0) flip(false) resize() dynamic(false)
-        sockets(Rope 0.0 -0.1)
-        "A fixed point to tie a rope to.";
-    Pulley "pulley" "Pulley" Ropes
+        sockets(Rope 0.0 -0.1);
+    /// Changes the direction of a rope.
+    Pulley "pulley" Ropes
         size(0.7, 0.9) rotate(90.0) flip(false) resize() dynamic(false)
-        sockets(RopeGuide 0.0 -0.1)
-        "Changes the direction of a rope.";
-    Bucket "bucket" "Bucket" Ropes
+        sockets(RopeGuide 0.0 -0.1);
+    /// Catches things. Hang it from a rope.
+    Bucket "bucket" Ropes
         size(1.0, 1.1) rotate(0.0) flip(false) resize() dynamic(true)
-        sockets(Rope 0.0 0.5)
-        "Catches things. Hang it from a rope.";
-    Weight "weight" "Counterweight" Ropes
+        sockets(Rope 0.0 0.5);
+    /// Very heavy. Great at pulling ropes.
+    Weight "weight" Ropes
         size(0.7, 0.8) rotate(0.0) flip(false) resize() dynamic(true)
-        sockets(Rope 0.0 0.35)
-        "Very heavy. Great at pulling ropes.";
-    Scissors "scissors" "Scissors" Ropes
-        size(1.2, 0.8) rotate(90.0) flip(true) resize() dynamic(false) sockets()
-        "Snap shut when their handles are hit, cutting any rope between the blades.";
+        sockets(Rope 0.0 0.35);
+    /// Snap shut when their handles are hit, cutting any rope between the blades.
+    Scissors "scissors" Ropes
+        size(1.2, 0.8) rotate(90.0) flip(true) resize() dynamic(false) sockets();
 
     // --- Gadgets ---------------------------------------------------------
-    BoxingGlove "boxing_glove" "Boxing Glove" Gadgets
-        size(1.4, 0.8) rotate(90.0) flip(true) resize() dynamic(false) sockets()
-        "Touch the trigger plate on top and it punches forward, once.";
-    Tacks "tacks" "Thumbtacks" Gadgets
-        size(0.8, 0.3) rotate(90.0) flip(false) resize() dynamic(false) sockets()
-        "Sharp. Balloons beware.";
-    Domino "domino" "Domino" Gadgets
-        size(0.2, 1.0) rotate(0.0) flip(false) resize() dynamic(true) sockets()
-        "Topples easily.";
-    Crate "crate" "Wooden Crate" Gadgets
-        size(0.8, 0.8) rotate(0.0) flip(false) resize() dynamic(true) sockets()
-        "A sturdy box to push, drop or stack.";
-    ToyMouse "toy_mouse" "Clockwork Mouse" Gadgets
-        size(0.8, 0.45) rotate(0.0) flip(true) resize() dynamic(true) sockets()
-        "Bump it and it scurries forward, turning around at walls.";
-    Bell "bell" "Bell" Gadgets
-        size(0.8, 1.0) rotate(0.0) flip(false) resize() dynamic(false) sockets()
-        "Rings when hit.";
-    Basket "basket" "Goal Basket" Gadgets
-        size(1.4, 1.1) rotate(0.0) flip(false) resize() dynamic(false) sockets()
-        "Things usually have to end up in here.";
+    /// Touch the trigger plate on top and it punches forward, once.
+    BoxingGlove "boxing_glove" Gadgets
+        size(1.4, 0.8) rotate(90.0) flip(true) resize() dynamic(false) sockets();
+    /// Sharp. Balloons beware.
+    Tacks "tacks" Gadgets
+        size(0.8, 0.3) rotate(90.0) flip(false) resize() dynamic(false) sockets();
+    /// Topples easily.
+    Domino "domino" Gadgets
+        size(0.2, 1.0) rotate(0.0) flip(false) resize() dynamic(true) sockets();
+    /// A sturdy box to push, drop or stack.
+    Crate "crate" Gadgets
+        size(0.8, 0.8) rotate(0.0) flip(false) resize() dynamic(true) sockets();
+    /// Bump it and it scurries forward, turning around at walls.
+    ToyMouse "toy_mouse" Gadgets
+        size(0.8, 0.45) rotate(0.0) flip(true) resize() dynamic(true) sockets();
+    /// Rings when hit.
+    Bell "bell" Gadgets
+        size(0.8, 1.0) rotate(0.0) flip(false) resize() dynamic(false) sockets();
+    /// Things usually have to end up in here.
+    Basket "basket" Gadgets
+        size(1.4, 1.1) rotate(0.0) flip(false) resize() dynamic(false) sockets();
 }
 
 impl PartKind {

@@ -4,7 +4,8 @@ use crate::fallback;
 use anyhow::{Context, Result, ensure};
 use pf_scene::{AssetSource, TextureId};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc;
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::time::Duration;
 
 /// Side of the texture files.
 pub const FULL_SIZE: u32 = 1024;
@@ -30,10 +31,11 @@ fn chain_bytes(size: u32) -> usize {
 
 /// Loads every texture on worker threads and hands the layers to `sink` on the
 /// calling thread in arbitrary order. Missing or broken files are replaced by
-/// procedural materials.
+/// procedural materials. `progress` is called often with the finished part.
 pub fn load_all(
     assets: &dyn AssetSource,
     size: u32,
+    progress: &mut dyn FnMut(f32),
     mut sink: impl FnMut(Layer) -> Result<()>,
 ) -> Result<()> {
     let workers = std::thread::available_parallelism()
@@ -57,7 +59,18 @@ pub fn load_all(
         drop(sender);
         // Dropping the receiver on an error stops the workers.
         let receiver = receiver;
-        receiver.iter().try_for_each(&mut sink)
+        let mut done = 0;
+        loop {
+            match receiver.recv_timeout(Duration::from_millis(10)) {
+                Ok(layer) => {
+                    sink(layer)?;
+                    done += 1;
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return Ok(()),
+            }
+            progress(done as f32 / TextureId::ALL.len() as f32);
+        }
     })
 }
 
@@ -226,7 +239,7 @@ mod tests {
     #[test]
     fn every_layer_arrives_once_even_without_files() {
         let mut seen = HashSet::new();
-        load_all(&NoAssets, 32, |layer| {
+        load_all(&NoAssets, 32, &mut |_| {}, |layer| {
             assert_eq!(layer.albedo.len(), chain_bytes(32));
             assert_eq!(layer.surface.len(), chain_bytes(32));
             assert!(seen.insert(layer.index));
@@ -239,7 +252,7 @@ mod tests {
     #[test]
     fn a_failing_sink_stops_loading() {
         let mut calls = 0;
-        let result = load_all(&NoAssets, 16, |_| {
+        let result = load_all(&NoAssets, 16, &mut |_| {}, |_| {
             calls += 1;
             anyhow::bail!("full")
         });

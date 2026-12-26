@@ -1,0 +1,58 @@
+{
+  "chapters": [
+    {
+      "id": "workshop",
+      "title": "The Workshop",
+      "translations": {
+        "es": "El taller"
+      },
+      "theme": "workshop",
+      "levels": [
+        "01_mind_the_gap",
+        "02_over_the_wall",
+        "03_heave_ho",
+        "04_belt_drive",
+        "05_counterweight",
+        "06_burning_rope",
+        "07_fair_wind",
+        "08_lights_on"
+      ]
+    },
+    {
+      "id": "loft",
+      "title": "The Loft",
+      "translations": {
+        "es": "El loft"
+      },
+      "theme": "loft",
+      "levels": [
+        "09_glass_plumbing",
+        "10_snip",
+        "11_one_two_punch",
+        "12_domino_effect",
+        "13_hamster_power",
+        "14_wrong_way_round",
+        "15_what_goes_down",
+        "16_air_mail"
+      ]
+    },
+    {
+      "id": "factory",
+      "title": "The Factory",
+      "translations": {
+        "es": "La fábrica"
+      },
+      "theme": "factory",
+      "levels": []
+    },
+    {
+      "id": "night",
+      "title": "Night Shift",
+      "translations": {
+        "es": "Turno de noche"
+      },
+      "theme": "night",
+      "levels": []
+    }
+  ]
+}

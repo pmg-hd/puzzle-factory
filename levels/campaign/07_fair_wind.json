@@ -1,0 +1,41 @@
+{
+  "format": 1,
+  "title": "Fair Wind",
+  "author": "Pablo Medina",
+  "objective": "Pop the balloon.",
+  "hint": "Balloons float up, and wind pushes them around. The fan needs a wire to the outlet.",
+  "translations": {
+    "es": {
+      "title": "Viento a favor",
+      "objective": "Revienta el globo.",
+      "hint": "Los globos flotan y el viento los empuja. El ventilador necesita un cable hasta el enchufe."
+    }
+  },
+  "room": { "width": 20, "height": 11.25, "theme": "workshop" },
+  "machine": {
+    "parts": [
+      { "id": 1, "kind": "balloon", "pos": [7, 0.79] },
+      { "id": 2, "kind": "brick_wall", "pos": [7, 0.25], "length": 2 },
+      { "id": 3, "kind": "steel_beam", "pos": [8, 8.15], "length": 4 },
+      { "id": 4, "kind": "wood_plank", "pos": [4.5, 5.875], "length": 3 },
+      { "id": 5, "kind": "brick_wall", "pos": [9.75, 7], "angle": 90, "length": 2 },
+      { "id": 6, "kind": "tacks", "pos": [9.35, 7], "angle": 90 },
+      { "id": 7, "kind": "outlet", "pos": [3.5, 3.9] }
+    ]
+  },
+  "stock": [
+    { "item": { "part": "fan" }, "count": 1 },
+    { "item": { "link": "wire" }, "count": 1 }
+  ],
+  "goals": [
+    { "type": "destroy", "part": 1 }
+  ],
+  "solution": {
+    "parts": [
+      { "id": 101, "kind": "fan", "pos": [4.75, 6.75] }
+    ],
+    "links": [
+      { "kind": "wire", "a": { "part": 7 }, "b": { "part": 101 } }
+    ]
+  }
+}

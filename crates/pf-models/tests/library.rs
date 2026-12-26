@@ -79,6 +79,26 @@ fn every_mesh_is_valid() {
     }
 }
 
+/// Parts of the catalogue size that a model leaves empty on purpose: left,
+/// bottom, right and top.
+fn spare_room(kind: PartKind, flip: bool) -> [f32; 4] {
+    let mut room = match kind {
+        // The cage is turned halfway to the viewer.
+        PartKind::Fan => [0.03, 0.0, 0.03, 0.0],
+        // The flame is a particle.
+        PartKind::Candle => [0.0, 0.0, 0.0, 0.2],
+        // Nothing sticks out below the muzzle.
+        PartKind::Cannon => [0.0, 0.0, 0.2, 0.0],
+        // The clapper hangs a little below the mouth.
+        PartKind::Bell => [0.0, 0.055, 0.0, 0.0],
+        _ => [0.0; 4],
+    };
+    if flip {
+        room.swap(0, 2);
+    }
+    room
+}
+
 #[test]
 fn parts_fill_their_bounding_box() {
     let mut problems = Vec::new();
@@ -121,7 +141,8 @@ fn parts_fill_their_bounding_box() {
                 } else {
                     OUTSIDE
                 };
-                if gaps.iter().any(|gap| !(-outside..=INSIDE).contains(gap)) {
+                let room = spare_room(kind, flip);
+                if (0..4).any(|i| !(-outside..=INSIDE + room[i]).contains(&gaps[i])) {
                     problems.push(format!(
                         "{kind:?} of {length} m, flip {flip}: gaps {gaps:.3?}"
                     ));
@@ -221,6 +242,177 @@ fn seesaw_plank_ends_where_physics_has_it() {
     assert!((-0.52..-0.40).contains(&min.y), "{min}");
 }
 
+/// World positions of the vertices of instances that glow.
+fn glowing(scene: &Scene) -> Vec<Vec3> {
+    scene
+        .instances
+        .iter()
+        .filter(|i| i.glow > 0.0)
+        .flat_map(|i| {
+            MODELS.meshes()[i.mesh.0 as usize]
+                .vertices
+                .iter()
+                .map(|v| i.transform.transform_point3(v.position.into()))
+        })
+        .collect()
+}
+
+#[test]
+fn fuses_burn_from_the_tip_the_simulation_lights() {
+    for kind in PartKind::all() {
+        let Some((tip, _)) = shape::fuse(kind) else {
+            continue;
+        };
+        let state = |pose: f32, burning: bool| {
+            let view = PartView {
+                pose,
+                burning,
+                ..at_rest(kind, kind.def().size.x)
+            };
+            draw(&view, 2.0)
+        };
+        // Unlit: the cord ends at the tip, and nothing sparks.
+        let unlit = state(-1.0, false);
+        let nearest = points(&unlit)
+            .map(|p| p.truncate().distance(tip))
+            .fold(f32::INFINITY, f32::min);
+        assert!(nearest < 0.02, "{kind:?}: {nearest}");
+        assert!(unlit.particles.is_empty() && unlit.lights.is_empty());
+        // Burning: an ember that starts at the tip and moves away from it.
+        let ember = |scene: &Scene| {
+            let ember = glowing(scene);
+            assert!(!ember.is_empty() && !scene.particles.is_empty() && !scene.lights.is_empty());
+            ember.iter().sum::<Vec3>() / ember.len() as f32
+        };
+        let start = ember(&state(0.0, true));
+        let late = ember(&state(0.9, true));
+        assert!(start.truncate().distance(tip) < 0.02, "{kind:?}: {start}");
+        assert!(late.distance(start) > 0.05, "{kind:?} does not burn down");
+        // Burnt out: no ember.
+        assert!(glowing(&state(1.0, false)).is_empty());
+    }
+}
+
+#[test]
+fn rocket_leaves_fire_behind_it() {
+    let view = PartView {
+        pose: 1.0,
+        burning: true,
+        angle: -std::f32::consts::FRAC_PI_2,
+        ..at_rest(PartKind::Rocket, 0.5)
+    };
+    // It points to the right, so everything streams to the left.
+    let scene = draw(&view, 3.0);
+    assert!(scene.particles.len() > 5);
+    assert!(scene.particles.iter().all(|p| p.position.x < -0.6));
+}
+
+#[test]
+fn light_comes_from_where_the_simulation_has_it() {
+    for (kind, at) in [
+        (PartKind::Lamp, shape::LAMP_BULB),
+        (PartKind::Flashlight, shape::FLASHLIGHT_LENS),
+        (PartKind::Candle, shape::CANDLE_WICK),
+    ] {
+        let on = PartView {
+            power: 1.0,
+            ..at_rest(kind, kind.def().size.x)
+        };
+        let scene = draw(&on, 1.0);
+        let light = scene.lights.first().expect("it shines");
+        assert!(light.position.truncate().distance(at) < 0.25, "{kind:?}");
+        if kind != PartKind::Candle {
+            let off = draw(&at_rest(kind, kind.def().size.x), 1.0);
+            assert!(
+                off.lights.is_empty() && glowing(&off).is_empty(),
+                "{kind:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn boxing_glove_travels_as_far_as_the_simulation_punches() {
+    let reach = |pose: f32| {
+        let view = PartView {
+            pose,
+            ..at_rest(PartKind::BoxingGlove, 1.4)
+        };
+        bounds(&draw(&view, 0.0)).1.x
+    };
+    let front = shape::GLOVE_CENTER.x + shape::GLOVE_RADIUS;
+    assert!((reach(0.0) - front).abs() < 0.015);
+    assert!((reach(1.0) - front - shape::GLOVE_REACH).abs() < 0.015);
+}
+
+#[test]
+fn scissors_close() {
+    let height = |pose: f32| {
+        let view = PartView {
+            pose,
+            ..at_rest(PartKind::Scissors, 1.2)
+        };
+        // Opening between the tips of the blades.
+        points(&draw(&view, 0.0))
+            .filter(|p| p.x > 0.5)
+            .fold(0.0f32, |h, p| h.max(p.y.abs()))
+    };
+    assert!((0.25..0.40).contains(&height(0.0)), "{}", height(0.0));
+    assert!(height(1.0) < 0.06, "{}", height(1.0));
+}
+
+/// Whether something stands between the viewer and a point of the machine
+/// plane.
+fn is_hidden(scene: &Scene, point: Vec2) -> bool {
+    scene.instances.iter().any(|instance| {
+        let mesh = &MODELS.meshes()[instance.mesh.0 as usize];
+        mesh.indices.as_chunks::<3>().0.iter().any(|t| {
+            let [a, b, c] = t.map(|i| {
+                let position = mesh.vertices[i as usize].position.into();
+                instance.transform.transform_point3(position)
+            });
+            let area = |p: Vec2, q: Vec2| (p - point).perp_dot(q - point);
+            let [u, v, w] = [
+                area(b.truncate(), c.truncate()),
+                area(c.truncate(), a.truncate()),
+                area(a.truncate(), b.truncate()),
+            ];
+            let sum = u + v + w;
+            let inside = (u >= 0.0 && v >= 0.0 && w >= 0.0) || (u <= 0.0 && v <= 0.0 && w <= 0.0);
+            inside && sum.abs() > 1e-9 && (a.z * u + b.z * v + c.z * w) / sum > 0.0
+        })
+    })
+}
+
+#[test]
+fn contents_of_containers_can_be_seen() {
+    for (kind, low, high, share) in [
+        (
+            PartKind::Basket,
+            Vec2::new(-0.5, -0.26),
+            Vec2::new(0.5, 0.18),
+            0.7,
+        ),
+        (
+            PartKind::Bucket,
+            Vec2::new(-0.3, -0.07),
+            Vec2::new(0.3, 0.18),
+            0.95,
+        ),
+    ] {
+        let scene = draw(&at_rest(kind, kind.def().size.x), 0.0);
+        const N: usize = 24;
+        let clear = (0..N * N)
+            .filter(|i| {
+                let t = Vec2::new((i % N) as f32 + 0.5, (i / N) as f32 + 0.5) / N as f32;
+                !is_hidden(&scene, low + (high - low) * t)
+            })
+            .count() as f32
+            / (N * N) as f32;
+        assert!(clear > share, "{kind:?}: {clear}");
+    }
+}
+
 #[test]
 fn triangle_budgets() {
     let mut problems = Vec::new();
@@ -236,11 +428,11 @@ fn triangle_budgets() {
             kind.def().id,
             scene.instances.len()
         );
-        // The hamster wheel is a machine and an animal.
-        let budget = if kind == PartKind::HamsterWheel {
-            21_000
+        // The basket is what every level is about, and there is only one.
+        let budget = if kind == PartKind::Basket {
+            18_000
         } else {
-            17_500
+            15_000
         };
         if count > budget {
             problems.push(format!("{kind:?} has {count} triangles"));

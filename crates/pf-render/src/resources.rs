@@ -225,7 +225,13 @@ pub struct SurfaceTextures {
 }
 
 impl SurfaceTextures {
-    pub fn load(device: &Device, assets: &dyn AssetSource, size: u32) -> Result<Self> {
+    /// `progress` is called often with the finished part of the work.
+    pub fn load(
+        device: &Device,
+        assets: &dyn AssetSource,
+        size: u32,
+        progress: &mut dyn FnMut(f32),
+    ) -> Result<Self> {
         let array = |format| {
             let info = TextureCreateInfo::new()
                 .with_type(TextureType::_2DArray)
@@ -241,7 +247,7 @@ impl SurfaceTextures {
         };
         let albedo = array(TextureFormat::R8g8b8a8UnormSrgb)?;
         let surface = array(TextureFormat::R8g8b8a8Unorm)?;
-        textures::load_all(assets, size, |layer| {
+        textures::load_all(assets, size, progress, |layer| {
             let surface_start = layer.albedo.len() as u32;
             let mut data = layer.albedo;
             data.extend_from_slice(&layer.surface);

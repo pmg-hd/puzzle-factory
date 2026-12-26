@@ -52,7 +52,9 @@ impl Camera {
 
     /// Projects a world position to normalised device coordinates.
     pub fn project(&self, position: Vec3, aspect: f32) -> Vec2 {
-        (self.projection(aspect) * self.view()).project_point3(position).truncate()
+        (self.projection(aspect) * self.view())
+            .project_point3(position)
+            .truncate()
     }
 }
 
@@ -70,7 +72,13 @@ pub struct Instance {
 
 impl Instance {
     pub fn new(mesh: MeshId, transform: Mat4) -> Self {
-        Self { mesh, transform, tint: Vec3::ONE, glow: 0.0, overlay: Overlay::None }
+        Self {
+            mesh,
+            transform,
+            tint: Vec3::ONE,
+            glow: 0.0,
+            overlay: Overlay::None,
+        }
     }
 
     pub fn with_glow(mut self, glow: f32) -> Self {

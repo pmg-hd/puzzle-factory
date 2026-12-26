@@ -263,7 +263,7 @@ fn goal_distance(sim: &Sim, goal: &Goal) -> Option<f32> {
 
 fn name(machine: &Machine, id: PartId) -> String {
     match machine.part(id) {
-        Some(part) => format!("{} #{}", part.kind.def().name, id.0),
+        Some(part) => format!("{} #{}", part.kind.def().id, id.0),
         None => format!("Cannon ball #{}", id.0),
     }
 }
@@ -276,7 +276,7 @@ fn describe_goal(goal: &Goal, machine: &Machine) -> String {
             kind,
             count,
             container,
-        } => format!("{count} x {} inside {}", kind.def().name, name(container)),
+        } => format!("{count} x {} inside {}", kind.def().id, name(container)),
         Goal::Activate { part } => format!("activate {}", name(part)),
         Goal::Destroy { part } => format!("destroy {}", name(part)),
         Goal::Reach { part, min, max } => format!(
@@ -553,7 +553,7 @@ fn draw_svg(level: &Level, recording: &Recording) -> String {
             "<polyline points=\"{}\" fill=\"none\" stroke=\"{color}\" stroke-width=\"1.6\">\
              <title>{} #{}</title></polyline>",
             points(&sparse),
-            kind.def().name,
+            kind.def().id,
             id.0
         );
         let mut last = Vec2::INFINITY;
@@ -643,7 +643,7 @@ fn draw_ascii(level: &Level, recording: &Recording) -> String {
         let Some(first) = path.first() else { continue };
         let (row, column) = cell(*first);
         grid[row][column] = letters(index);
-        let _ = writeln!(legend, "{} = {} #{}", letters(index), kind.def().name, id.0);
+        let _ = writeln!(legend, "{} = {} #{}", letters(index), kind.def().id, id.0);
     }
     let border = format!("+{}+\n", "-".repeat(columns));
     let mut text = border.clone();
