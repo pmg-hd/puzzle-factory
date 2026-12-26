@@ -3,6 +3,7 @@
 use crate::i18n::Lang;
 use pf_render::Quality;
 use pf_ui::Insets;
+use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 
 /// Screen to start with.
@@ -16,6 +17,7 @@ pub enum StartScreen {
     MyLevels,
     Settings,
     Credits,
+    Notices,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -56,13 +58,37 @@ fn number<T: std::str::FromStr>(text: &str) -> Result<T, String> {
     text.parse().map_err(|_| format!("invalid number: {text}"))
 }
 
+/// Whether the arguments, understood or not, ask for a run that nobody
+/// watches.
+pub fn is_unattended(mut args: impl Iterator<Item = OsString>) -> bool {
+    args.any(|a| a == "--shot" || a == "--script" || a == "--frames")
+}
+
 impl Options {
-    pub fn from_args(mut args: impl Iterator<Item = String>) -> Result<Self, String> {
+    pub fn from_args(mut args: impl Iterator<Item = OsString>) -> Result<Self, String> {
         let mut o = Self::default();
         while let Some(arg) = args.next() {
-            let mut value = || args.next().ok_or(format!("missing value for {arg}"));
-            match arg.as_str() {
-                "--shot" => o.shot = Some(value()?.into()),
+            // The names of files need not be valid text.
+            let is_file = !arg.as_encoded_bytes().starts_with(b"-") && !arg.is_empty();
+            if is_file && o.file.is_none() {
+                o.file = Some(arg.into());
+                continue;
+            }
+            let arg = arg.to_string_lossy();
+            let mut path = || args.next().ok_or(format!("missing value for {arg}"));
+            match arg.as_ref() {
+                "--shot" => o.shot = Some(path()?.into()),
+                "--script" => o.script = Some(path()?.into()),
+                "--data" => o.data = Some(path()?.into()),
+                _ => {}
+            }
+            let mut value = || {
+                path()?
+                    .into_string()
+                    .map_err(|text| format!("{arg}: {} is no text", OsStr::display(&text)))
+            };
+            match arg.as_ref() {
+                "--shot" | "--script" | "--data" => {}
                 "--size" => {
                     let text = value()?;
                     let (w, h) = text.split_once('x').ok_or("--size: use WIDTHxHEIGHT")?;
@@ -81,6 +107,7 @@ impl Options {
                         "my-levels" => StartScreen::MyLevels,
                         "settings" => StartScreen::Settings,
                         "credits" => StartScreen::Credits,
+                        "notices" => StartScreen::Notices,
                         other => return Err(format!("unknown screen: {other}")),
                     });
                 }
@@ -122,13 +149,8 @@ impl Options {
                         bottom,
                     });
                 }
-                "--script" => o.script = Some(value()?.into()),
                 "--fullscreen" => o.fullscreen = Some(true),
                 "--windowed" => o.fullscreen = Some(false),
-                "--data" => o.data = Some(value()?.into()),
-                file if !file.starts_with('-') && !file.is_empty() && o.file.is_none() => {
-                    o.file = Some(file.into());
-                }
                 _ => return Err(format!("unknown option: {arg}")),
             }
         }
@@ -144,7 +166,7 @@ mod tests {
     use super::*;
 
     fn parse(line: &str) -> Result<Options, String> {
-        Options::from_args(line.split_whitespace().map(String::from))
+        Options::from_args(line.split_whitespace().map(OsString::from))
     }
 
     #[test]
@@ -163,6 +185,25 @@ mod tests {
         assert_eq!(o.file, Some("my.json".into()));
         assert_eq!(o.data, Some("/tmp/x".into()));
         assert_eq!(parse("").unwrap(), Options::default());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn files_need_no_valid_text_as_a_name() {
+        use std::os::unix::ffi::OsStringExt;
+        let name = OsString::from_vec(b"caf\xe9.json".to_vec());
+        let o = Options::from_args([name.clone()].into_iter()).unwrap();
+        assert_eq!(o.file, Some(name.clone().into()));
+        let o = Options::from_args(["--data".into(), name.clone()].into_iter()).unwrap();
+        assert_eq!(o.data, Some(name.clone().into()));
+        assert!(Options::from_args(["--lang".into(), name].into_iter()).is_err());
+    }
+
+    #[test]
+    fn automated_runs_are_recognised() {
+        let unattended = |line: &str| is_unattended(line.split(' ').map(OsString::from));
+        assert!(unattended("--frames 5 --level 99") && unattended("--shot"));
+        assert!(!unattended("--level 3"));
     }
 
     #[test]

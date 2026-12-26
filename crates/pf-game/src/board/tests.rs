@@ -57,6 +57,8 @@ impl Hand {
     fn drag(&mut self, from: Vec2, to: Vec2, rules: &dyn Rules) -> Vec<BoardEvent> {
         self.at(from);
         let mut events = self.step(rules);
+        // A finger has no position between touches.
+        self.at(from);
         (self.input.pressed, self.input.down) = (true, true);
         events.extend(self.step(rules));
         for i in 1..=4 {
@@ -189,6 +191,22 @@ fn handles_change_the_length_and_keep_the_other_end() {
 }
 
 #[test]
+fn a_press_that_is_cancelled_at_once_holds_nothing() {
+    let plank = Placed::new(1, PartKind::WoodPlank, 5.0, 5.0);
+    let mut hand = Hand::new(vec![plank]);
+    hand.board.select(Some(Selection::Part(PartId(1))));
+    let [_, (_, right)] = hand.board.handles(&Free).unwrap();
+    // Both fingers of a gesture may land within one frame.
+    hand.input.pointer = Some(right);
+    (hand.input.pressed, hand.input.cancelled) = (true, true);
+    hand.step(&Free);
+    hand.step(&Free);
+    assert!(!hand.board.is_dragging());
+    hand.click(vec2(9.0, 8.0), &Free);
+    assert_eq!(hand.board.machine.parts, [plank]);
+}
+
+#[test]
 fn ropes_are_drawn_over_pulleys() {
     let mut hand = Hand::new(vec![
         Placed::new(1, PartKind::Hook, 3.0, 8.0),
@@ -231,6 +249,51 @@ fn ropes_are_drawn_over_pulleys() {
     hand.board.select(Some(Selection::Part(PartId(1))));
     assert_eq!(hand.board.delete(&Free), Some(BoardEvent::Removed));
     assert!(hand.board.machine.links.is_empty());
+}
+
+#[test]
+fn a_tap_on_a_socket_does_not_reach_the_one_next_to_it() {
+    // The two sockets of a switch are closer together than a finger is wide.
+    let switch = Placed::new(1, PartKind::Switch, 5.0, 5.0);
+    let lamp = Placed::new(2, PartKind::Lamp, 5.9, 5.0);
+    for touch in [false, true] {
+        let mut hand = Hand::new(vec![switch, lamp]);
+        hand.input.is_touch = touch;
+        hand.board.set_tool(Some(LinkKind::Wire));
+        let events = hand.click(switch.socket_pos(1).unwrap(), &Free);
+        assert_eq!(events, [BoardEvent::Selected], "touch: {touch}");
+        assert!(hand.board.is_linking() && hand.board.machine.links.is_empty());
+        let events = hand.click(lamp.socket_pos(0).unwrap(), &Free);
+        assert_eq!(events, [BoardEvent::Linked(LinkKind::Wire)]);
+        assert_eq!(hand.board.machine.links[0].a, SocketRef::new(1, 1));
+    }
+}
+
+#[test]
+fn a_carried_elbow_turns_to_fit_between_two_pipes() {
+    let pipes = vec![
+        Placed::new(1, PartKind::Pipe, 5.0, 4.0).angled(90.0),
+        Placed::new(2, PartKind::Pipe, 7.0, 2.0),
+    ];
+    let mut hand = Hand::new(pipes);
+    let mut placed = Vec::new();
+    for turn in [false, true] {
+        hand.board.arm(Some(PartKind::PipeElbow));
+        hand.at(vec2(5.4, 2.4));
+        hand.step(&Free);
+        if turn {
+            // Whoever turns it by hand knows better.
+            hand.board.turn(1.0, &Free);
+            hand.step(&Free);
+        }
+        let Some(Drag::Part(drag)) = hand.board.drag else {
+            panic!("nothing is carried");
+        };
+        placed.push((drag.part.angle, drag.fits.is_ok()));
+        hand.board.stop();
+    }
+    assert_eq!(placed[0], (180.0, true), "{placed:?}");
+    assert_ne!(placed[1].0, 180.0, "{placed:?}");
 }
 
 #[test]
@@ -388,4 +451,82 @@ fn there_is_an_end_to_copying() {
         }
     }
     panic!("the room is never full");
+}
+
+#[test]
+fn a_message_does_not_take_a_part_away() {
+    let mut hand = Hand::new(vec![crate_at(1, 5.0, 5.0)]);
+    // The place of the message in the machine.
+    let top = hand.board.camera.to_world(vec2(640.0, 36.0));
+    hand.ui
+        .toast(pf_ui::ToastKind::Warning, "Something is in the way.");
+    for _ in 0..30 {
+        hand.input.dt = 1.0 / 60.0;
+        hand.step(&Fixed(vec![]));
+    }
+    hand.at(top);
+    hand.step(&Fixed(vec![]));
+    hand.step(&Fixed(vec![]));
+    assert!(hand.ui.pointer_over_ui(), "the message is somewhere else");
+    let events = hand.drag(vec2(5.0, 5.0), top, &Fixed(vec![]));
+    assert!(!events.contains(&BoardEvent::Removed), "{events:?}");
+    assert_eq!(hand.board.machine.parts.len(), 1);
+    assert!((hand.board.machine.parts[0].pos.x - top.x).abs() < 0.5);
+}
+
+#[test]
+fn a_held_button_turns_by_eighths_and_does_not_run_away() {
+    for touch in [false, true] {
+        let mut plank = Placed::new(1, PartKind::WoodPlank, 8.0, 5.0);
+        plank.angle = 15.0;
+        let mut hand = Hand::new(vec![plank]);
+        (hand.input.is_touch, hand.input.dt) = (touch, 0.05);
+        hand.board.select(Some(Selection::Part(PartId(1))));
+        let mut step = |hand: &mut Hand| {
+            hand.ui.begin(&hand.input);
+            hand.board.overlay(&mut hand.ui, &Free);
+            let frame = Frame {
+                ui: hand.input.clone(),
+                pinch: 1.0,
+                ..Frame::default()
+            };
+            hand.board.update(&hand.ui, &frame, &Free);
+            hand.ui.end();
+            hand.input.end_frame();
+            let mut buttons = hand.board.buttons.iter();
+            let left = buttons.find(|(name, _)| *name == "board.rotate_left");
+            left.unwrap().1.center()
+        };
+        let angle = |hand: &Hand| hand.board.machine.parts[0].angle;
+        for _ in 0..30 {
+            step(&mut hand);
+        }
+        let button = step(&mut hand);
+        hand.input.pointer = Some(button);
+        let tap = |hand: &mut Hand, frames: usize, step: &mut dyn FnMut(&mut Hand) -> Vec2| {
+            (hand.input.pressed, hand.input.down) = (true, true);
+            for _ in 0..frames {
+                step(hand);
+            }
+            (hand.input.released, hand.input.down) = (true, false);
+            step(hand)
+        };
+        // Short taps turn by one step each, without looking for the button.
+        for wanted in [30.0, 45.0, 60.0] {
+            assert_eq!(tap(&mut hand, 1, &mut step), button);
+            assert_eq!(angle(&hand), wanted, "touch: {touch}");
+        }
+        // Held, it stops at the next eighths of a turn.
+        assert_eq!(tap(&mut hand, 9, &mut step), button);
+        assert_eq!(angle(&hand), 90.0);
+        assert_eq!(tap(&mut hand, 16, &mut step), button);
+        assert_eq!(angle(&hand), 180.0);
+        // Later they follow the part.
+        plank.angle = 90.0;
+        hand.board.machine.parts[0] = plank;
+        for _ in 0..40 {
+            step(&mut hand);
+        }
+        assert_ne!(step(&mut hand), button);
+    }
 }

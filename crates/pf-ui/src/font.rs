@@ -54,7 +54,8 @@ pub struct TextStyle {
     pub color_bottom: Option<Color>,
     pub align: Align,
     pub valign: VAlign,
-    /// Break lines at the rectangle's width.
+    /// Break lines at the rectangle's width and where the text has a line
+    /// break. Without it everything is on one line.
     pub wrap: bool,
     /// Lines beyond this are dropped and the last one ends in an ellipsis.
     pub max_lines: usize,
@@ -146,6 +147,13 @@ impl TextStyle {
 
     pub const fn max_lines(self, max_lines: usize) -> Self {
         Self { max_lines, ..self }
+    }
+
+    /// Limits the lines to what fits a height; there is always one.
+    pub fn within(self, height: f32) -> Self {
+        // Tolerate rounding, as when a height was measured before.
+        let lines = height / (self.size * self.line_height) + 0.01;
+        self.max_lines(self.max_lines.min(lines.max(1.0) as usize))
     }
 
     pub const fn fit(self, min_fit: f32) -> Self {
@@ -538,6 +546,14 @@ impl Fonts {
     /// Breaks text into lines. `max_width` is only used by styles that wrap,
     /// fit or limit the text.
     pub fn layout(&mut self, text: &str, style: &TextStyle, max_width: f32) -> TextLayout {
+        let one_line;
+        let text = if !style.wrap && text.contains('\n') {
+            // A space takes as many bytes, so positions remain the same.
+            one_line = text.replace('\n', " ");
+            &one_line
+        } else {
+            text
+        };
         let glyphs = self.shape(text, style.font, style.tabular);
         let mut size = style.size;
         if !style.wrap && style.min_fit < 1.0 {
@@ -911,6 +927,21 @@ mod tests {
         assert_eq!(shown(text, &layout), ["Hint:", "", "añadir", ""]);
         assert_eq!(layout.line_of(text.len()), 3);
         assert_eq!(layout.line_of(6), 1);
+    }
+
+    #[test]
+    fn only_styles_that_wrap_have_several_lines() {
+        let mut fonts = fonts();
+        let text = "a\nb\n\nc";
+        let style = TextStyle::new(16.0);
+        let layout = fonts.layout(text, &style, 500.0);
+        assert_eq!(shown(text, &layout), [text]);
+        assert_eq!(layout.width, fonts.measure("a b  c", &style, 500.0).x);
+        let wrapped = style.wrap();
+        for (height, lines) in [(0.0, 1), (f32::NAN, 1), (22.0, 1), (43.2, 2), (1e9, 4)] {
+            let layout = fonts.layout(text, &wrapped.within(height), 500.0);
+            assert_eq!(layout.lines.len(), lines, "{height}");
+        }
     }
 
     #[test]

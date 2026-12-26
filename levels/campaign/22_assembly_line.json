@@ -11,21 +11,21 @@
       "hint": "La cinta del medio tiene que ir al revés. Los engranajes que se tocan giran en sentidos opuestos."
     }
   },
-  "room": { "width": 20, "height": 11.25, "theme": "factory" },
+  "room": { "width": 16, "height": 10.25, "theme": "factory" },
   "machine": {
     "parts": [
-      { "id": 1, "kind": "conveyor", "pos": [7, 8.3], "length": 5 },
-      { "id": 2, "kind": "crate", "pos": [5.5, 9] },
-      { "id": 3, "kind": "conveyor", "pos": [8.5, 5.8], "length": 5 },
-      { "id": 4, "kind": "conveyor", "pos": [7, 3.3], "length": 5 },
-      { "id": 5, "kind": "brick_wall", "pos": [10.75, 7.75], "angle": 90, "length": 3 },
-      { "id": 6, "kind": "brick_wall", "pos": [4.25, 5.25], "angle": 90, "length": 3 },
-      { "id": 7, "kind": "steel_beam", "pos": [12, 1.9], "angle": -15, "length": 5 },
-      { "id": 8, "kind": "basket", "pos": [15.75, 0.55] },
-      { "id": 9, "kind": "brick_wall", "pos": [16.75, 1], "angle": 90, "length": 2 },
-      { "id": 10, "kind": "outlet", "pos": [14.5, 6.4] },
-      { "id": 11, "kind": "motor", "pos": [11.9, 6.5] },
-      { "id": 12, "kind": "wood_plank", "pos": [12.25, 5.875], "length": 2 }
+      { "id": 1, "kind": "conveyor", "pos": [4.5, 8.3], "length": 5 },
+      { "id": 2, "kind": "crate", "pos": [3, 9] },
+      { "id": 3, "kind": "conveyor", "pos": [6, 5.8], "length": 5 },
+      { "id": 4, "kind": "conveyor", "pos": [4.5, 3.3], "length": 5 },
+      { "id": 5, "kind": "brick_wall", "pos": [8.25, 7.75], "angle": 90, "length": 3 },
+      { "id": 6, "kind": "brick_wall", "pos": [1.75, 5.25], "angle": 90, "length": 3 },
+      { "id": 7, "kind": "steel_beam", "pos": [9.5, 1.9], "angle": -15, "length": 5 },
+      { "id": 8, "kind": "basket", "pos": [13.25, 0.55] },
+      { "id": 9, "kind": "brick_wall", "pos": [14.25, 1], "angle": 90, "length": 2 },
+      { "id": 10, "kind": "outlet", "pos": [12, 6.4] },
+      { "id": 11, "kind": "motor", "pos": [9.4, 6.5] },
+      { "id": 12, "kind": "wood_plank", "pos": [9.75, 5.875], "length": 2 }
     ],
     "links": [
       { "kind": "wire", "a": { "part": 10 }, "b": { "part": 11, "socket": 1 } }
@@ -40,8 +40,8 @@
   ],
   "solution": {
     "parts": [
-      { "id": 101, "kind": "small_gear", "pos": [12.5, 4.45] },
-      { "id": 102, "kind": "small_gear", "pos": [11.7, 4.8623] }
+      { "id": 101, "kind": "small_gear", "pos": [10, 4.45] },
+      { "id": 102, "kind": "small_gear", "pos": [9.2, 4.8623] }
     ],
     "links": [
       { "kind": "belt", "a": { "part": 11 }, "b": { "part": 1 } },

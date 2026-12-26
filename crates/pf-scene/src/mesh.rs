@@ -61,10 +61,16 @@ pub enum TextureId {
     Enamel,
     /// Woven wicker.
     Wicker,
+    /// Atlases for the models of [`crate::model_file`]. Not tileable; their
+    /// texture coordinates run from 0 to 1.
+    Props,
+    /// More of the same.
+    Props2,
+    Props3,
 }
 
 impl TextureId {
-    pub const ALL: [TextureId; 17] = [
+    pub const ALL: [TextureId; 20] = [
         TextureId::Smooth,
         TextureId::WoodLight,
         TextureId::WoodDark,
@@ -82,6 +88,9 @@ impl TextureId {
         TextureId::Rope,
         TextureId::Enamel,
         TextureId::Wicker,
+        TextureId::Props,
+        TextureId::Props2,
+        TextureId::Props3,
     ];
 
     /// Base name of the texture files on disk.
@@ -104,6 +113,9 @@ impl TextureId {
             TextureId::Rope => "rope",
             TextureId::Enamel => "enamel",
             TextureId::Wicker => "wicker",
+            TextureId::Props => "props",
+            TextureId::Props2 => "props2",
+            TextureId::Props3 => "props3",
         }
     }
 }
@@ -169,6 +181,8 @@ pub struct MeshData {
     pub vertices: Vec<Vertex>,
     pub indices: Vec<u32>,
     pub sections: Vec<Section>,
+    /// Another mesh with fewer triangles that looks the same when small.
+    pub coarse: Option<MeshId>,
 }
 
 /// Handle to a mesh. Ids are indices into the list handed to the renderer.

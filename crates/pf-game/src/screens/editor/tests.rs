@@ -40,6 +40,12 @@ impl Drop for Folder {
     }
 }
 
+fn game(folder: &Folder) -> Game {
+    let ui = Ui::new(Fonts::load(&GameAssets).unwrap());
+    let settings = Settings::default();
+    Game::new(ui, Models::build(), settings, folder.store())
+}
+
 /// Runs a script on a fresh game. Returns the clipboard.
 fn play(folder: &Folder, screen: StartScreen, touch: bool, script: &str) -> String {
     let mut script = Script::parse(script).unwrap();
@@ -307,4 +313,101 @@ fn levels_travel_as_text() {
         tap more:1\n wait 5\n tap delete\n wait 5\n tap confirm\n wait 5";
     play(&folder, StartScreen::MyLevels, false, script);
     assert_eq!(folder.levels().len(), 1);
+}
+
+#[test]
+fn undo_keeps_the_name_that_was_saved() {
+    let folder = Folder::new("undo-name");
+    play(
+        &folder,
+        StartScreen::Editor,
+        false,
+        "wait 30
+        drag part:tennis_ball world:5,5
+        wait 3
+        drag world:5,5 world:9,5
+        wait 3
+        key ctrl+s
+        wait 20
+        key ctrl+a
+        text Foo
+        tap confirm
+        wait 5
+        key ctrl+z
+        wait 3
+        key ctrl+s
+        wait 5",
+    );
+    let levels = folder.levels();
+    assert_eq!(levels.len(), 1);
+    let (name, level) = &levels[0];
+    assert_eq!((name.as_str(), level.title.as_str()), ("foo", "Foo"));
+    assert!((level.machine.parts[0].pos.x - 5.0).abs() < 1.0);
+}
+
+#[test]
+fn undone_work_is_not_offered() {
+    let folder = Folder::new("undone");
+    folder.store().save_level("simple", &simple()).unwrap();
+    let change = "wait 10\n tap edit:1\n wait 60\n drag world:5,9 world:9,9\n wait 500\n";
+    let kept = format!("{change} shot kept.png\n");
+    play(&folder, StartScreen::MyLevels, false, &kept);
+    assert!(folder.store().unsaved().is_some());
+    folder.store().forget_unsaved();
+    let undone = format!("{change} key ctrl+z\n wait 5\n");
+    play(&folder, StartScreen::MyLevels, false, &undone);
+    assert_eq!(folder.store().unsaved(), None);
+}
+
+#[test]
+fn recovered_work_stays_until_there_is_newer_work() {
+    let folder = Folder::new("recovered");
+    let unsaved = crate::save::Unsaved {
+        file: None,
+        level: simple(),
+    };
+    folder.store().keep_unsaved(&unsaved);
+    let mut game = game(&folder);
+    let editor = super::Editor::recover(&game.core, unsaved.clone());
+    // As if the game ended here.
+    assert_eq!(folder.store().unsaved(), Some(unsaved.clone()));
+    assert!(folder.levels().is_empty());
+    let mut editor: Box<dyn crate::game::Screen> = Box::new(editor);
+    editor.save(&mut game.core);
+    assert_eq!(folder.store().unsaved(), Some(unsaved));
+}
+
+#[test]
+fn damaged_levels_get_no_picture() {
+    let folder = Folder::new("damaged");
+    let mut level = simple();
+    let part = level.machine.parts[0];
+    level
+        .machine
+        .parts
+        .extend((10..2000).map(|id| pf_core::Placed {
+            id: PartId(id),
+            ..part
+        }));
+    level.title = "Many\nlines\n".repeat(20_000);
+    folder.store().save_level("huge", &level).unwrap();
+    let path = folder.0.join("levels/huge.json");
+    let mut game = game(&folder);
+    let mut input = InputState::new((1280, 720), 1.0);
+    game.receive(&path);
+    for _ in 0..5 {
+        game.update(&input.take(1.0 / 60.0));
+    }
+    assert!(game.locate("keep").is_some());
+    assert!(!game.core.pictures.is_waiting());
+    let options = Options {
+        screen: Some(StartScreen::MyLevels),
+        ..Options::default()
+    };
+    game.open(&options).unwrap();
+    for _ in 0..5 {
+        game.update(&input.take(1.0 / 60.0));
+    }
+    assert!(game.locate("edit:1").is_some());
+    assert!(!game.core.pictures.is_waiting());
 }

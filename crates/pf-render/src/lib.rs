@@ -24,11 +24,13 @@
 //!    swapchain.
 //!
 //! Set the environment variable `PF_GPU_DEBUG=1` to turn on the validation
-//! layers of the graphics API.
+//! layers of the graphics API, and `PF_GPU_STATS=1` to log the cost of every
+//! picture taken with [`Renderer::capture`].
 
 mod draw_list;
 mod environment;
 mod fallback;
+mod gpu;
 mod pipelines;
 mod raw;
 mod renderer;
@@ -42,5 +44,6 @@ mod uniforms;
 #[cfg(test)]
 mod shader_tests;
 
-pub use renderer::{ICON_CELL, Renderer, Splash};
+pub use gpu::Gpu;
+pub use renderer::{FrameStats, ICON_CELL, Renderer, Splash};
 pub use settings::{Quality, Settings};

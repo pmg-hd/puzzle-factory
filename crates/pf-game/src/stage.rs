@@ -14,6 +14,9 @@ pub struct Stage {
     pub board: Board,
     pub run: Option<Runner>,
     pub effects: Effects,
+    /// Places of the parts when the machine was opened, which the decoration
+    /// of the room leaves free. It would jump around if they were up to date.
+    occupied: Vec<(Vec2, Vec2)>,
     /// What moved in the previous frame, to tell speeds.
     before: Vec<PartView>,
     clock: f32,
@@ -22,12 +25,18 @@ pub struct Stage {
 impl Stage {
     pub fn new(room: Room, machine: Machine) -> Self {
         Self {
+            occupied: places(&machine),
             board: Board::new(room, machine),
             run: None,
             effects: Effects::default(),
             before: Vec::new(),
             clock: 0.0,
         }
+    }
+
+    /// Decorates the room for another machine than the one to begin with.
+    pub fn decorate_for(&mut self, machine: &Machine) {
+        self.occupied = places(machine);
     }
 
     pub fn start(&mut self, goals: &[Goal]) {
@@ -90,7 +99,7 @@ impl Stage {
         apply_theme_lighting(self.board.room.theme, &mut scene);
         (scene.shadow_center, scene.shadow_extent) = shadows;
         let mut out = Emit::new(&mut scene, self.clock);
-        models.emit_room(&self.board.room, &mut out);
+        models.emit_room(&self.board.room, &self.occupied, &mut out);
         match &self.run {
             Some(run) => {
                 models.emit_parts(&run.parts(), &mut out);
@@ -107,6 +116,11 @@ impl Stage {
         }
         scene
     }
+}
+
+/// Boxes around the parts of a machine.
+pub fn places(machine: &Machine) -> Vec<(Vec2, Vec2)> {
+    machine.parts.iter().map(pf_core::edit::bounds).collect()
 }
 
 fn beam(light: &pf_core::LightBeam) -> Beam {

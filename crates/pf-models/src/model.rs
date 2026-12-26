@@ -1,6 +1,6 @@
 //! What a part model is and how it reaches the screen.
 
-use crate::kit::{MeshBuilder, mirrored};
+use crate::kit::{MeshBuilder, coarsely, mirrored};
 use glam::{Mat4, Vec3};
 use pf_core::PartView;
 use pf_scene::{Beam, Instance, MeshData, MeshId, Overlay, Particle, PointLight, Scene};
@@ -55,22 +55,47 @@ pub struct Library {
 }
 
 impl Library {
-    /// Builds and registers a mesh.
-    pub fn mesh(&mut self, build: impl FnOnce(&mut MeshBuilder)) -> Mesh {
-        let mut builder = MeshBuilder::new();
-        build(&mut builder);
-        self.add(builder.finish())
+    /// Builds and registers a mesh together with its coarse version.
+    pub fn mesh(&mut self, build: impl Fn(&mut MeshBuilder)) -> Mesh {
+        let built = || {
+            let mut builder = MeshBuilder::new();
+            build(&mut builder);
+            builder.finish()
+        };
+        let coarse = coarsely(built);
+        // The fine meshes would only take up memory on a phone.
+        if cfg!(target_os = "android") {
+            return self.add(coarse, None);
+        }
+        let fine = built();
+        // Flat things have nothing to save.
+        let worth_it = coarse.indices.len() * 5 < fine.indices.len() * 4;
+        self.add(fine, worth_it.then_some(coarse))
     }
 
-    pub fn add(&mut self, mesh: MeshData) -> Mesh {
-        let twin = self.mirror.then(|| mirrored(&mesh));
-        let mut push = |mesh| {
-            self.meshes.push(mesh);
-            MeshId(self.meshes.len() as u32 - 1)
+    /// Registers the versions of a finished mesh, finest first.
+    pub(crate) fn levels(&mut self, levels: impl IntoIterator<Item = MeshData>) -> Mesh {
+        let mut levels = levels.into_iter();
+        let fine = levels.next().unwrap_or_default();
+        self.add(fine, levels.next())
+    }
+
+    /// Registers a finished mesh and, if there is one, its coarse version.
+    pub(crate) fn add(&mut self, mesh: MeshData, coarse: Option<MeshData>) -> Mesh {
+        let twins = self
+            .mirror
+            .then(|| (mirrored(&mesh), coarse.as_ref().map(mirrored)));
+        let mut push = |mut mesh: MeshData, coarse: Option<MeshData>| {
+            let mut register = |mesh| {
+                self.meshes.push(mesh);
+                MeshId(self.meshes.len() as u32 - 1)
+            };
+            mesh.coarse = coarse.map(&mut register);
+            register(mesh)
         };
         Mesh {
-            id: push(mesh),
-            mirror: twin.map(push),
+            id: push(mesh, coarse),
+            mirror: twins.map(|(mesh, coarse)| push(mesh, coarse)),
         }
     }
 

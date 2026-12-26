@@ -38,6 +38,7 @@ fn square(size: f32, material: Material) -> MeshData {
             first_index: 0,
             index_count: 6,
         }],
+        coarse: None,
     }
 }
 

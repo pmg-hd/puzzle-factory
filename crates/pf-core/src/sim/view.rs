@@ -17,8 +17,8 @@ pub struct PartView {
     /// Actual length for resizable parts, otherwise the catalogue width.
     pub length: f32,
     /// Accumulated rotation in radians (counter-clockwise positive) of the
-    /// moving element: gear, wheel, shaft, fan blades, conveyor rollers and
-    /// mouse wheels.
+    /// moving element: gear, wheel, shaft, fan blades, conveyor rollers, mouse
+    /// wheels and pulley.
     pub spin: f32,
     /// Smoothed activity from 0 (off) to 1 (fully on): lamp brightness, fan
     /// speed, generator output, solar charge, hamster running, mouse running.

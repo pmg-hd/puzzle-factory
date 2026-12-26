@@ -1,12 +1,13 @@
 //! Level selection by chapter.
 
+use super::tips::tip;
 use super::workshop::{Source, Workshop};
 use super::{header, scrim};
 use crate::game::{Context, Core, Go, Screen};
 use crate::i18n::{self, t};
 use glam::{Vec2, vec2};
 use pf_scene::Color;
-use pf_ui::{Icon, Rect, ScrollArea, Spinner, StarRating, Tabs, TextStyle, Ui};
+use pf_ui::{Icon, Rect, ScrollArea, Spinner, StarRating, Tabs, TextStyle, ToastKind, Ui};
 
 pub struct Levels {
     chapter: usize,
@@ -25,6 +26,22 @@ impl Levels {
     }
 }
 
+/// What a tile shows of a machine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Preview {
+    /// Index of the picture.
+    Ready(u32),
+    Waiting,
+    /// There will be no picture.
+    Missing,
+}
+
+impl From<Option<u32>> for Preview {
+    fn from(picture: Option<u32>) -> Self {
+        picture.map_or(Self::Waiting, Self::Ready)
+    }
+}
+
 /// Tile with a picture of a machine. `caption` is drawn below the picture.
 /// Returns whether it was clicked, the rectangle of the picture and whether
 /// the pointer is over the tile.
@@ -32,14 +49,14 @@ pub fn picture_tile(
     ui: &mut Ui,
     key: impl std::hash::Hash,
     rect: Rect,
-    picture: Option<u32>,
+    picture: Preview,
     enabled: bool,
 ) -> (bool, Rect, Rect) {
     let (response, face) = ui.tile(key, rect, false, enabled);
     let mut inner = face.inset(6.0);
     let image = inner.cut_top(inner.w * 9.0 / 16.0);
     match picture {
-        Some(index) => {
+        Preview::Ready(index) => {
             let tint = match (enabled, response.hovered) {
                 (false, _) => Color::hex(0x4a4a4a),
                 (true, true) => Color::WHITE,
@@ -47,9 +64,12 @@ pub fn picture_tile(
             };
             ui.paint.picture(image, 7.0, index, tint);
         }
-        None => {
+        Preview::Waiting | Preview::Missing => {
             ui.paint.rect(image, 7.0, Color::hex(0x191614));
-            if enabled {
+            if picture == Preview::Missing {
+                let faint = ui.theme.text_faint;
+                ui.paint.icon(Icon::Warning, image, 34.0, faint);
+            } else if enabled {
                 Spinner.show(ui, image.center_fit(Vec2::splat(26.0)));
             }
         }
@@ -124,9 +144,11 @@ impl Screen for Levels {
                     (entry.level.room.clone(), entry.level.machine.clone())
                 });
                 let (clicked, image, mut caption) =
-                    picture_tile(ui, ("level", index), rect, picture, open);
-                if clicked {
+                    picture_tile(ui, ("level", index), rect, picture.into(), open);
+                if clicked && open {
                     chosen = Some(index);
+                } else if clicked {
+                    ui.toast(ToastKind::Info, t("levels.why_locked"));
                 }
                 marks.push((format!("level:{}", index + 1), rect));
                 if !open {
@@ -180,6 +202,10 @@ impl Screen for Levels {
         });
         for (name, rect) in marks {
             cx.core.mark(name, rect);
+        }
+        if stars > 0 {
+            let safe = cx.ui.safe();
+            tip(cx, safe, "stars");
         }
         if let Some(play) = chosen.and_then(|i| Workshop::new(cx.core, Source::Campaign(i))) {
             return Go::Open(Box::new(play));

@@ -1,8 +1,11 @@
 //! Frame orchestration.
 
-use crate::draw_list::{Batch, Blended, DrawList, MeshInfo};
+use crate::draw_list::{Batch, Blended, Detail, DrawList, MeshInfo};
 use crate::environment::{self, EnvironmentMap};
-use crate::pipelines::{Formats, OutputPipelines, ScenePipelines, ShaderLoader, SharedPipelines};
+use crate::gpu::Gpu;
+use crate::pipelines::{
+    ColorKind, Formats, OutputPipelines, ScenePipelines, ShaderLoader, SharedPipelines,
+};
 use crate::raw::{self, WindowBinding};
 use crate::resources::{
     BloomLevel, MeshStore, OcclusionTargets, Samplers, StreamBuffer, SurfaceTextures, Targets,
@@ -28,6 +31,7 @@ use sdl3::gpu::{
 use sdl3::pixels::Color;
 use sdl3::rect::Rect;
 use sdl3::video::Window;
+use std::cell::Cell;
 use std::time::Instant;
 
 /// Side of one icon in the icon atlas, in pixels.
@@ -51,12 +55,19 @@ const FAILURES_BEFORE_RECLAIM: u32 = 3;
 pub struct Renderer {
     // Fields are dropped in order and the window must be released first.
     window: Option<WindowBinding>,
+    gpu: Gpu,
     settings: Settings,
     anisotropy_supported: bool,
     formats: Formats,
-    samples: SampleCount,
     shared: SharedPipelines,
+    /// Colour buffer of the current quality.
+    scene_kind: ColorKind,
     scene_pipelines: ScenePipelines,
+    /// Icons need transparency, so they have their own unless the scene is
+    /// drawn in the same format.
+    icon_pipelines: Option<(ColorKind, ScenePipelines)>,
+    /// Work of the last view, see [`Self::stats`].
+    stats: Cell<FrameStats>,
     /// For the swapchain format, if there is a window, and for captures.
     outputs: Vec<OutputPipelines>,
     samplers: Samplers,
@@ -78,6 +89,20 @@ pub struct Renderer {
     start: Instant,
     failures: u32,
     device: Device,
+}
+
+/// Work that one view gives to the GPU.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FrameStats {
+    pub passes: u32,
+    /// Draws of meshes; full screen passes, sprites and the interface add a
+    /// few more.
+    pub draw_calls: u32,
+    /// Triangles of all mesh passes together.
+    pub triangles: u64,
+    /// What the passes write to memory, without multisampled and depth
+    /// buffers that never leave the tile memory of a phone.
+    pub written_bytes: u64,
 }
 
 /// Per-view values shared by the passes.
@@ -176,17 +201,25 @@ impl Renderer {
         meshes: &[MeshData],
         settings: Settings,
     ) -> Result<Self> {
-        Self::create(video, Some(window), assets, meshes, settings, &mut |_| {})
+        Self::create(
+            video,
+            Some(window),
+            assets,
+            meshes,
+            &|_| settings,
+            &mut |_| {},
+        )
     }
 
     /// Like [`Self::new`], but calls `progress` every few milliseconds, so that
     /// the window can stay responsive and show a [`Splash`] meanwhile.
+    /// `settings` may depend on what the picture is drawn with.
     pub fn with_progress(
         video: &VideoSubsystem,
         window: &Window,
         assets: &dyn AssetSource,
         meshes: &[MeshData],
-        settings: Settings,
+        settings: &dyn Fn(&Gpu) -> Settings,
         progress: &mut dyn FnMut(&mut Splash),
     ) -> Result<Self> {
         Self::create(video, Some(window), assets, meshes, settings, progress)
@@ -201,7 +234,7 @@ impl Renderer {
         meshes: &[MeshData],
         settings: Settings,
     ) -> Result<Self> {
-        Self::create(video, None, assets, meshes, settings, &mut |_| {})
+        Self::create(video, None, assets, meshes, &|_| settings, &mut |_| {})
     }
 
     fn create(
@@ -209,23 +242,28 @@ impl Renderer {
         window: Option<&Window>,
         assets: &dyn AssetSource,
         meshes: &[MeshData],
-        settings: Settings,
+        settings: &dyn Fn(&Gpu) -> Settings,
         progress: &mut dyn FnMut(&mut Splash),
     ) -> Result<Self> {
-        let settings = settings.sanitised();
         let debug = std::env::var_os("PF_GPU_DEBUG").is_some_and(|v| v != "0" && !v.is_empty());
         let (device, anisotropy_supported) = raw::create_device(video, debug)?;
+        let gpu = Gpu::of(&device);
+        let settings = settings(&gpu).sanitised();
         let window = window.map(|w| WindowBinding::new(&device, w)).transpose()?;
         if let Some(window) = &window {
             window.set_vsync(settings.vsync)?;
         }
         let formats = choose_formats(&device)?;
-        let samples = choose_samples(&device, &formats, settings.quality);
+        let scene_kind = choose_color(&device, &formats, settings.quality);
         log::info!(
-            "rendering with {} at {:?} quality, {samples:?}",
+            "rendering with {} on {}{} at {:?} quality, {:?}",
             raw::driver_name(&device),
-            settings.quality
+            gpu.name,
+            if gpu.is_software { " (software)" } else { "" },
+            settings.quality,
+            scene_kind.samples
         );
+        log::debug!("{scene_kind:?}, {formats:?}");
 
         let loader = ShaderLoader {
             device: &device,
@@ -264,7 +302,8 @@ impl Renderer {
         reached(0.05);
         let shared = SharedPipelines::new(&loader, &formats)?;
         reached(0.15);
-        let scene_pipelines = ScenePipelines::new(&loader, &formats, settings.quality, samples)?;
+        let scene_pipelines = ScenePipelines::new(&loader, &formats, settings.quality, scene_kind)?;
+        let icon_pipelines = icon_pipelines_for(&loader, &formats, settings.quality, scene_kind)?;
         reached(0.3);
 
         let environment = assets
@@ -285,12 +324,15 @@ impl Renderer {
 
         Ok(Self {
             window,
+            gpu,
             settings,
             anisotropy_supported,
             formats,
-            samples,
             shared,
+            scene_kind,
             scene_pipelines,
+            icon_pipelines,
+            stats: Cell::default(),
             outputs,
             samplers,
             meshes,
@@ -317,6 +359,11 @@ impl Renderer {
         self.settings
     }
 
+    /// What the picture is drawn with.
+    pub fn gpu(&self) -> &Gpu {
+        &self.gpu
+    }
+
     /// Name of the graphics backend, for example `vulkan` or `direct3d12`.
     pub fn driver_name(&self) -> String {
         raw::driver_name(&self.device)
@@ -328,12 +375,13 @@ impl Renderer {
         let settings = settings.sanitised();
         if settings.quality != self.settings.quality {
             let quality = settings.quality;
-            let samples = choose_samples(&self.device, &self.formats, quality);
+            let kind = choose_color(&self.device, &self.formats, quality);
             let loader = ShaderLoader {
                 device: &self.device,
                 assets,
             };
-            let pipelines = ScenePipelines::new(&loader, &self.formats, quality, samples)?;
+            let pipelines = ScenePipelines::new(&loader, &self.formats, quality, kind)?;
+            let icon_pipelines = icon_pipelines_for(&loader, &self.formats, quality, kind)?;
             let samplers = samplers_for(&self.device, quality, self.anisotropy_supported)?;
             let shadow_map = shadow_texture(&self.device, &self.formats, quality)?;
             if self.textures.size != quality.texture_size() {
@@ -345,9 +393,10 @@ impl Renderer {
                 )?;
             }
             self.scene_pipelines = pipelines;
+            self.icon_pipelines = icon_pipelines;
             self.samplers = samplers;
             self.shadow_map = shadow_map;
-            self.samples = samples;
+            self.scene_kind = kind;
             self.targets = None;
         }
         if settings.vsync != self.settings.vsync
@@ -360,8 +409,9 @@ impl Renderer {
     }
 
     /// Draws one frame into the window. Frames are skipped without an error
-    /// while the window is minimised, hidden or has lost its surface, which is
-    /// normal when an Android app goes to the background.
+    /// while the window is minimised or hidden. An error may pass when the
+    /// window gets a new surface, so only many in a row mean that the graphics
+    /// device is lost.
     pub fn render(&mut self, scene: &Scene, ui: &UiFrame) -> Result<()> {
         let Some(binding) = &mut self.window else {
             return self.skip_frame(ui);
@@ -372,8 +422,8 @@ impl Renderer {
                 .reclaim()
                 .and_then(|()| binding.set_vsync(self.settings.vsync))
             {
-                log::warn!("the window is not ready: {error:#}");
-                return self.skip_frame(ui);
+                self.skip_frame(ui)?;
+                return Err(error.context("the window is not ready"));
             }
         }
         let window = binding.window().clone();
@@ -397,8 +447,8 @@ impl Renderer {
             Ok(None) => self.upload_interface(&commands, ui),
             Err(error) => {
                 self.failures += 1;
-                log::warn!("cannot get an image to draw to: {error}");
-                self.upload_interface(&commands, ui)
+                let error = anyhow::Error::from(error).context("cannot get an image to draw to");
+                self.upload_interface(&commands, ui).and(Err(error))
             }
         };
         // An acquired image must be submitted even if recording failed.
@@ -415,7 +465,7 @@ impl Renderer {
     ) -> Result<()> {
         let size = self.settings.scaled(output.size.0, output.size.1);
         let targets = match self.targets.take() {
-            Some(targets) if targets.size == size && targets.samples == self.samples => targets,
+            Some(targets) if targets.size == size && targets.kind == self.scene_kind => targets,
             // Free the old set before allocating a new one.
             old => {
                 drop(old);
@@ -424,7 +474,7 @@ impl Renderer {
                     &self.device,
                     &self.formats,
                     quality,
-                    self.samples,
+                    self.scene_kind,
                     size,
                     ViewKind::Full,
                 )?
@@ -476,7 +526,7 @@ impl Renderer {
             &self.device,
             &self.formats,
             quality,
-            self.samples,
+            self.scene_kind,
             size,
             ViewKind::Full,
         )?;
@@ -492,6 +542,9 @@ impl Renderer {
         if let Err(error) = self.draw_view(&commands, scene, ui, &targets, &output, STILL_TIME) {
             commands.cancel();
             return Err(error);
+        }
+        if std::env::var_os("PF_GPU_STATS").is_some() {
+            log::info!("{}x{}: {:?}", size.0, size.1, self.stats());
         }
         let pixels = raw::download_rgba8(&self.device, commands, &image)?;
         image::RgbaImage::from_raw(width, height, pixels)
@@ -524,7 +577,7 @@ impl Renderer {
             &self.device,
             &self.formats,
             self.settings.quality,
-            self.samples,
+            self.icon_kind(),
             (cell, cell),
             ViewKind::Icon,
         )?;
@@ -558,6 +611,12 @@ impl Renderer {
         commands.submit()?;
         self.icon_atlas = Some(atlas);
         Ok(())
+    }
+
+    fn icon_kind(&self) -> ColorKind {
+        self.icon_pipelines
+            .as_ref()
+            .map_or(self.scene_kind, |(kind, _)| *kind)
     }
 
     /// Makes a new atlas transparent; its memory starts undefined.
@@ -614,7 +673,7 @@ impl Renderer {
             &self.device,
             &self.formats,
             self.settings.quality,
-            self.samples,
+            self.scene_kind,
             (
                 PICTURE_SIZE.0 * ICON_SUPERSAMPLING,
                 PICTURE_SIZE.1 * ICON_SUPERSAMPLING,
@@ -652,12 +711,17 @@ impl Renderer {
         output: &Output,
         time: f32,
     ) -> Result<()> {
+        self.stats.set(FrameStats::default());
         let data = self.frame_data(scene, targets, time);
         self.list.build(
             scene,
             &self.meshes.meshes,
             &data.camera.view_projection,
             &data.light.view_projection,
+            Detail {
+                scale: targets.size.1 as f32 * 0.5 / data.tangent.1,
+                fine_from: self.settings.quality.fine_meshes_from(),
+            },
         );
         self.instance_buffer
             .write(&self.device, &self.list.instances)?;
@@ -674,12 +738,27 @@ impl Renderer {
         if outlined {
             self.mask_pass(commands, &data, targets)?;
         }
-        self.scene_pass(commands, &data, targets)?;
+        self.scene_pass(commands, &data, targets, scene.environment.background)?;
         if !targets.bloom.is_empty() {
             let exposure = scene.environment.exposure * BASE_EXPOSURE;
             self.bloom_passes(commands, targets, exposure)?;
         }
-        self.output_pass(commands, scene, ui, targets, output, outlined)
+        self.output_pass(commands, scene, ui, targets, output, outlined)?;
+        Ok(())
+    }
+
+    /// What the last view cost: the same scene can be compared at different
+    /// qualities without a GPU profiler.
+    pub fn stats(&self) -> FrameStats {
+        self.stats.get()
+    }
+
+    /// Notes the size of a pass that is about to be recorded.
+    fn count_pass(&self, size: (u32, u32), bytes_per_pixel: u32) {
+        let mut stats = self.stats.get();
+        stats.passes += 1;
+        stats.written_bytes += u64::from(size.0) * u64::from(size.1) * u64::from(bytes_per_pixel);
+        self.stats.set(stats);
     }
 
     /// Uploads everything staged for this frame plus changes of the font atlas.
@@ -711,7 +790,7 @@ impl Renderer {
 
         let mut light_position = [[0.0; 4]; MAX_POINT_LIGHTS];
         let mut light_color = [[0.0; 4]; MAX_POINT_LIGHTS];
-        let lights = strongest_lights(scene);
+        let lights = strongest_lights(scene, self.settings.quality.point_lights());
         for (i, light) in lights.iter().enumerate() {
             light_position[i] = light.position.extend(light.radius).into();
             light_color[i] = light.color.extend(0.0).into();
@@ -758,6 +837,7 @@ impl Renderer {
     }
 
     fn shadow_pass(&self, commands: &CommandBuffer, data: &FrameData) -> Result<()> {
+        self.count_pass((self.shadow_map.width(), self.shadow_map.height()), 2);
         let depth = depth_target(&self.shadow_map, StoreOp::STORE);
         let pass = self.device.begin_render_pass(commands, &[], Some(&depth))?;
         commands.push_vertex_uniform_data(0, &data.light);
@@ -781,6 +861,7 @@ impl Renderer {
         data: &FrameData,
         targets: &OcclusionTargets,
     ) -> Result<()> {
+        self.count_pass(targets.size, 8);
         let color = color_target(&targets.prepass, LoadOp::CLEAR);
         let depth = depth_target(&targets.depth, StoreOp::DONT_CARE);
         let pass = self
@@ -863,6 +944,7 @@ impl Renderer {
         data: &FrameData,
         targets: &Targets,
     ) -> Result<()> {
+        self.count_pass(targets.size, 4);
         let color = color_target(&targets.mask, LoadOp::CLEAR);
         let pass = self.device.begin_render_pass(commands, &[color], None)?;
         commands.push_vertex_uniform_data(0, &data.camera);
@@ -879,13 +961,27 @@ impl Renderer {
         commands: &CommandBuffer,
         data: &FrameData,
         targets: &Targets,
+        background: Vec3,
     ) -> Result<()> {
+        // Icons keep their transparency. The compact format has no alpha, so
+        // everything else starts with the background.
+        let is_icon = targets.bloom.is_empty();
+        let clear = if is_icon {
+            Color::RGBA(0, 0, 0, 0)
+        } else {
+            let [r, g, b] = background
+                .to_array()
+                .map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);
+            Color::RGB(r, g, b)
+        };
         let color = match &targets.color_multisampled {
             Some(texture) => color_target(texture, LoadOp::CLEAR)
                 .with_resolve_texture(&targets.color)
                 .with_store_op(StoreOp::RESOLVE),
             None => color_target(&targets.color, LoadOp::CLEAR),
-        };
+        }
+        .with_clear_color(clear);
+        self.count_pass(targets.size, texel_bytes(targets.kind.format));
         let depth = depth_target(&targets.depth, StoreOp::DONT_CARE);
         let pass = self
             .device
@@ -893,7 +989,10 @@ impl Renderer {
         commands.push_vertex_uniform_data(0, &data.camera);
         commands.push_fragment_uniform_data(0, &data.frame);
 
-        let pipelines = &self.scene_pipelines;
+        let pipelines = match &self.icon_pipelines {
+            Some((kind, pipelines)) if *kind == targets.kind => pipelines,
+            _ => &self.scene_pipelines,
+        };
         self.bind_geometry(&pass);
         self.bind_surface_maps(&pass, targets);
         self.draw_materials(
@@ -1016,6 +1115,7 @@ impl Renderer {
             .with_store_op(StoreOp::STORE);
         let pass = self.device.begin_render_pass(commands, &[color], None)?;
         let (width, height) = output.size;
+        self.count_pass(output.size, 4);
         let (x, y) = output.viewport;
         self.device.set_viewport(
             &pass,
@@ -1088,6 +1188,7 @@ impl Renderer {
         target: &Texture2d,
         load: LoadOp,
     ) -> Result<()> {
+        self.count_pass((target.width(), target.height()), 4);
         let pass = self
             .device
             .begin_render_pass(commands, &[color_target(target, load)], None)?;
@@ -1167,6 +1268,7 @@ impl Renderer {
         mut before_draw: impl FnMut(&MaterialUniforms),
     ) {
         let mut bound: Option<*const GraphicsPipeline> = None;
+        let mut stats = self.stats.get();
         for batch in batches {
             let mesh: &MeshInfo = &self.meshes.meshes[batch.mesh as usize];
             for section in mesh
@@ -1180,6 +1282,8 @@ impl Renderer {
                     bound = Some(pipeline);
                 }
                 before_draw(&section.material);
+                stats.draw_calls += 1;
+                stats.triangles += u64::from(section.index_count / 3) * batch.count as u64;
                 pass.draw_indexed_primitives(
                     section.index_count,
                     batch.count,
@@ -1189,6 +1293,16 @@ impl Renderer {
                 );
             }
         }
+        self.stats.set(stats);
+    }
+}
+
+/// Bytes per pixel of a scene colour format.
+fn texel_bytes(format: TextureFormat) -> u32 {
+    if format == TextureFormat::R16g16b16a16Float {
+        8
+    } else {
+        4
     }
 }
 
@@ -1216,50 +1330,92 @@ fn depth_target<'a>(texture: &'a Texture2d, store: StoreOp) -> DepthStencilTarge
         .with_stencil_store_op(StoreOp::DONT_CARE)
 }
 
+/// Picks a format for every purpose. The first choice exists on every GPU known
+/// to run the game; the others are for drivers that surprise us.
 fn choose_formats(device: &Device) -> Result<Formats> {
-    let supported = |format, usage| raw::supports_format(device, format, TextureType::_2D, usage);
-    let depth = [
-        TextureFormat::D32Float,
-        TextureFormat::D24Unorm,
-        TextureFormat::D16Unorm,
-    ]
-    .into_iter()
-    .find(|&f| supported(f, TextureUsage::DEPTH_STENCIL_TARGET))
-    .context("the GPU has no usable depth buffer format")?;
-    let sampled_target = TextureUsage::COLOR_TARGET | TextureUsage::SAMPLER;
-    let compact = TextureFormat::R11g11b10Ufloat;
-    // All fixed choices below are guaranteed by SDL.
+    use TextureFormat as F;
+    let first = |formats: &[TextureFormat], usage: TextureUsage| {
+        formats
+            .iter()
+            .copied()
+            .find(|&f| raw::supports_format(device, f, TextureType::_2D, usage))
+    };
+    let target = TextureUsage::COLOR_TARGET | TextureUsage::SAMPLER;
+    let depth = TextureUsage::DEPTH_STENCIL_TARGET;
+    let hdr = first(&[F::R16g16b16a16Float, F::R32g32b32a32Float], target)
+        .context("the GPU cannot draw with more than 8 bits per channel")?;
     Ok(Formats {
-        hdr: TextureFormat::R16g16b16a16Float,
-        bloom: if supported(compact, sampled_target) {
-            compact
-        } else {
-            TextureFormat::R16g16b16a16Float
-        },
-        depth,
-        shadow: TextureFormat::D16Unorm,
-        prepass: TextureFormat::R32g32Float,
-        occlusion: TextureFormat::R8g8b8a8Unorm,
-        mask: TextureFormat::R8g8b8a8Unorm,
+        hdr,
+        compact: first(&[F::R11g11b10Ufloat], target).unwrap_or(hdr),
+        depth: first(&[F::D32Float, F::D24Unorm, F::D16Unorm], depth)
+            .context("the GPU has no usable depth buffer format")?,
+        shadow: first(
+            &[F::D16Unorm, F::D24Unorm, F::D32Float],
+            depth | TextureUsage::SAMPLER,
+        )
+        .context("the GPU cannot read depth buffers")?,
+        prepass: first(&[F::R32g32Float, F::R32g32b32a32Float], target)
+            .context("the GPU cannot draw to float textures")?,
+        // Required of every GPU by Vulkan and Direct3D.
+        occlusion: F::R8g8b8a8Unorm,
+        mask: F::R8g8b8a8Unorm,
     })
 }
 
-fn choose_samples(device: &Device, formats: &Formats, quality: Quality) -> SampleCount {
+/// Colour buffer of the scene. Multisampling costs little on the tile-based
+/// GPUs of phones as long as the samples stay in the tile memory, which holds
+/// a limited number of bytes per pixel.
+fn choose_color(device: &Device, formats: &Formats, quality: Quality) -> ColorKind {
+    let format = if quality.compact_color() {
+        formats.compact
+    } else {
+        formats.hdr
+    };
     let wanted: &[SampleCount] = match quality {
-        Quality::Low => &[SampleCount::MSAA2x],
+        Quality::Low => &[],
         // Every GPU supports 4x, but not all of them 2x.
         Quality::Medium => &[SampleCount::MSAA2x, SampleCount::MSAA4x],
         Quality::High => &[SampleCount::MSAA4x, SampleCount::MSAA2x],
     };
+    ColorKind {
+        format,
+        samples: choose_samples(device, [format, formats.depth], wanted),
+    }
+}
+
+fn choose_samples(
+    device: &Device,
+    formats: [TextureFormat; 2],
+    wanted: &[SampleCount],
+) -> SampleCount {
     wanted
         .iter()
         .copied()
-        .find(|&s| {
-            [formats.hdr, formats.depth]
-                .iter()
-                .all(|&f| raw::supports_samples(device, f, s))
-        })
+        .find(|&s| formats.iter().all(|&f| raw::supports_samples(device, f, s)))
         .unwrap_or(SampleCount::NoMultiSampling)
+}
+
+/// Pipelines for icons, or `None` if those of the scene have an alpha channel.
+/// Icons are drawn only once, so they are smooth at every quality.
+fn icon_pipelines_for(
+    loader: &ShaderLoader,
+    formats: &Formats,
+    quality: Quality,
+    scene: ColorKind,
+) -> Result<Option<(ColorKind, ScenePipelines)>> {
+    if scene.format == formats.hdr {
+        return Ok(None);
+    }
+    let kind = ColorKind {
+        format: formats.hdr,
+        samples: choose_samples(
+            loader.device,
+            [formats.hdr, formats.depth],
+            &[SampleCount::MSAA4x, SampleCount::MSAA2x],
+        ),
+    };
+    let pipelines = ScenePipelines::new(loader, formats, quality, kind)?;
+    Ok(Some((kind, pipelines)))
 }
 
 /// Uploads everything staged in `streams` plus changes of the font atlas.
@@ -1363,9 +1519,8 @@ fn shadow_texture(device: &Device, formats: &Formats, quality: Quality) -> Resul
     )
 }
 
-/// The lights that matter most around the machine, at most
-/// [`MAX_POINT_LIGHTS`].
-fn strongest_lights(scene: &Scene) -> Vec<pf_scene::PointLight> {
+/// The lights that matter most around the machine, at most `limit`.
+fn strongest_lights(scene: &Scene, limit: usize) -> Vec<pf_scene::PointLight> {
     let mut lights: Vec<_> = scene
         .lights
         .iter()
@@ -1378,14 +1533,14 @@ fn strongest_lights(scene: &Scene) -> Vec<pf_scene::PointLight> {
                 && l.color != Vec3::ZERO
         })
         .collect();
-    if lights.len() > MAX_POINT_LIGHTS {
+    if lights.len() > limit {
         let area = scene.shadow_extent.length().max(1.0);
         let weight = |l: &pf_scene::PointLight| {
             let distance = l.position.truncate().distance(scene.shadow_center);
             l.color.max_element() * l.radius / (1.0 + (distance / area).powi(2))
         };
         lights.sort_by(|a, b| weight(b).total_cmp(&weight(a)));
-        lights.truncate(MAX_POINT_LIGHTS);
+        lights.truncate(limit);
     }
     lights
 }
@@ -1469,7 +1624,7 @@ mod tests {
             color: Vec3::ONE,
             radius: 2.0,
         });
-        let lights = strongest_lights(&scene);
+        let lights = strongest_lights(&scene, MAX_POINT_LIGHTS);
         assert_eq!(lights.len(), MAX_POINT_LIGHTS);
         assert!(lights.iter().all(|l| l.color.x >= 24.0));
     }

@@ -1,7 +1,8 @@
 //! A level that came from outside: as text, as a dropped file or on the
 //! command line.
 
-use super::editor::Editor;
+use super::editor::{Editor, cut};
+use super::my_levels::title_of;
 use super::tips::short;
 use super::workshop::{Source, Workshop};
 use super::{dialog_size, scrim};
@@ -9,6 +10,7 @@ use crate::game::{Context, Go, Screen};
 use crate::i18n::{self, t, tf};
 use crate::words;
 use glam::vec2;
+use pf_core::level::TextField;
 use pf_core::{Level, LevelProblem};
 use pf_scene::Color;
 use pf_ui::{Button, Icon, Modal, Rect, Spinner, TextStyle, ToastKind};
@@ -18,13 +20,19 @@ const PICTURE: &str = "received";
 pub struct Import {
     level: Box<Level>,
     problems: Vec<LevelProblem>,
+    /// The words to show, which are of a length that can be shown.
+    title: String,
+    objective: String,
     fresh: bool,
 }
 
 impl Import {
     pub fn new(level: Level) -> Self {
+        let objective = level.text(i18n::current().code()).objective;
         Self {
             problems: level.validate(),
+            title: title_of(&level),
+            objective: cut(&objective, TextField::Objective),
             level: Box::new(level),
             fresh: true,
         }
@@ -51,15 +59,19 @@ impl Screen for Import {
         }
         scrim(cx.ui, 0.55);
         let level = &self.level;
-        let picture = cx
-            .core
-            .pictures
-            .get(PICTURE, || (level.room.clone(), level.machine.clone()));
         let compact = cx.ui.is_compact();
-        let usable = !self.problems.iter().any(LevelProblem::is_damage);
+        // What is wrong with a damaged level matters more than what it lacks.
+        let damage = self.problems.iter().find(|p| p.is_damage());
+        let usable = damage.is_none();
+        let picture = if usable {
+            let subject = || (level.room.clone(), level.machine.clone());
+            cx.core.pictures.get(PICTURE, subject)
+        } else {
+            // It may have any number of parts.
+            None
+        };
         let playable = self.problems.is_empty();
         let size = dialog_size(cx.ui, vec2(720.0, if compact { 330.0 } else { 400.0 }));
-        let texts = level.text(i18n::current().code());
         let mut marks: Vec<(&str, Rect)> = Vec::new();
         let mut chosen = None;
         let answer =
@@ -75,10 +87,14 @@ impl Screen for Import {
                     ui.well(image, 8.0);
                     match picture {
                         Some(index) => ui.paint.picture(image.inset(2.0), 7.0, index, Color::WHITE),
+                        None if !usable => {
+                            let color = ui.theme.text_faint;
+                            ui.paint.icon(Icon::Warning, image, 40.0, color);
+                        }
                         None => Spinner.show(ui, image.center_fit(vec2(34.0, 34.0))),
                     }
                     let title = TextStyle::new(if compact { 18.0 } else { 22.0 }).bold();
-                    ui.label(area.cut_top(30.0), &texts.title, title);
+                    ui.label(area.cut_top(30.0), &self.title, title);
                     if !level.author.trim().is_empty() {
                         let by = tf("import.author", &[("author", &short(&level.author))]);
                         let style = TextStyle::new(14.0).color(ui.theme.text_dim);
@@ -87,10 +103,11 @@ impl Screen for Import {
                     area.cut_top(8.0);
                     let body = TextStyle::new(if compact { 14.0 } else { 15.0 })
                         .wrap()
-                        .top();
-                    match self.problems.first() {
+                        .top()
+                        .within(area.h);
+                    match damage.or(self.problems.first()) {
                         None => {
-                            ui.label(area, &texts.objective, body);
+                            ui.label(area, &self.objective, body);
                         }
                         Some(problem) => {
                             let key = if usable {

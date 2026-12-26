@@ -367,9 +367,18 @@ impl AudioHandle {
         }
     }
 
-    /// Prepares a theme that will be needed soon.
+    /// Prepares a theme that will be needed soon, once the current one plays.
+    /// With several, the first ones asked for are prepared, as far as there is
+    /// room in memory; themes that have been played are kept in preference.
     pub fn preload(&self, theme: MusicTheme) {
         self.orders.preload(theme);
+    }
+
+    /// Prepares the theme that comes after the menu, while that one plays. It
+    /// goes before those of [`Self::preload`] and may take the place of a
+    /// theme that was played.
+    pub fn expect(&self, theme: MusicTheme) {
+        self.orders.expect(theme);
     }
 
     /// Plays a musical cue on the next beat, or a plain sound if there is no

@@ -17,6 +17,9 @@ pub struct Sprite {
 }
 
 const BEAM_KIND: f32 = 5.0;
+/// Width of the quad relative to the cone of light, whose edge is soft. The
+/// same as `BEAM_MARGIN` in `sprite.hlsli`.
+const BEAM_MARGIN: f32 = 1.8;
 
 /// Appends quads for all particles and beams of the scene.
 pub fn collect(scene: &Scene, forward: Vec3, sprites: &mut Vec<Sprite>) {
@@ -46,8 +49,12 @@ fn particle(p: &Particle, basis: &Basis) -> Option<Sprite> {
     let (sin, cos) = p.rotation.sin_cos();
     let u = basis.right * cos + basis.up * sin;
     let v = basis.up * cos - basis.right * sin;
+    // Fire that is thrown around rolls up into balls, it has no tongue.
+    let thrown = p.kind == ParticleKind::Fire && p.velocity.length_squared() > 1e-4;
     let (kind, u, v) = match p.kind {
-        ParticleKind::Smoke => (0.0, u * half, v * half),
+        // Smoke frays towards the edge of its quad and so looks smaller.
+        ParticleKind::Smoke => (0.0, u * half * 1.3, v * half * 1.3),
+        ParticleKind::Fire if thrown => (1.0, u * half * 1.3, v * half * 1.3),
         // Flames are taller than wide.
         ParticleKind::Fire => (1.0, u * half, v * half * 1.8),
         ParticleKind::Spark => {
@@ -72,7 +79,7 @@ fn particle(p: &Particle, basis: &Basis) -> Option<Sprite> {
     Some(Sprite {
         centre_kind: p.position.extend(kind).into(),
         axis_u_seed: u.extend(p.seed).into(),
-        axis_v_extra: v.extend(0.0).into(),
+        axis_v_extra: v.extend(f32::from(thrown)).into(),
         color: p.color.into(),
     })
 }
@@ -84,7 +91,7 @@ fn beam(b: &Beam, eye: Vec3) -> Option<Sprite> {
         return None;
     }
     let centre = (b.from + b.to) * 0.5;
-    let across = axis.cross(eye - centre).try_normalize()? * radius;
+    let across = axis.cross(eye - centre).try_normalize()? * (radius * BEAM_MARGIN);
     // The sign tells the shader which end is the narrow one.
     let ratio = if b.from_radius <= b.to_radius {
         b.from_radius / radius
@@ -117,6 +124,15 @@ mod tests {
             seed: 0.3,
         });
         scene
+    }
+
+    #[test]
+    fn only_burning_in_place_makes_a_tongue() {
+        let height = |s: &Sprite| Vec4::from(s.axis_v_extra).truncate().length();
+        let still = collected(&scene_with(ParticleKind::Fire, Vec3::ZERO))[0];
+        let thrown = collected(&scene_with(ParticleKind::Fire, Vec3::X))[0];
+        assert!(height(&still) > height(&thrown));
+        assert_eq!((still.axis_v_extra[3], thrown.axis_v_extra[3]), (0.0, 1.0));
     }
 
     fn collected(scene: &Scene) -> Vec<Sprite> {
@@ -171,6 +187,6 @@ mod tests {
         assert_eq!(s.centre_kind[..3], [1.0, 0.0, 0.0]);
         assert_eq!(s.axis_u_seed[0], 1.0);
         assert!((s.axis_v_extra[3] - 0.25).abs() < 1e-6);
-        assert!((s.axis_v_extra[1].abs() - 0.4).abs() < 1e-6);
+        assert!((s.axis_v_extra[1].abs() - 0.4 * BEAM_MARGIN).abs() < 1e-6);
     }
 }

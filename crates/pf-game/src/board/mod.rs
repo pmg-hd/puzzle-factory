@@ -10,7 +10,7 @@ pub mod group;
 pub mod history;
 pub mod links;
 
-use crate::i18n::{t, tf};
+use crate::i18n::{self, t, tf};
 use crate::input::{Frame, Key};
 use camera::BoardCamera;
 use glam::{Vec2, vec2};
@@ -100,8 +100,8 @@ impl Refusal {
                     return tf(
                         "refusal.link_length",
                         &[
-                            ("length", &format!("{length:.1}")),
-                            ("max", &format!("{max:.0}")),
+                            ("length", &i18n::number(length, 1)),
+                            ("max", &i18n::number(max, 0)),
                         ],
                     );
                 }
@@ -142,6 +142,8 @@ struct PartDrag {
     grab: Vec2,
     /// How far the part is held above the finger that would hide it.
     lift: f32,
+    /// Whether the user chose the angle, which then stays.
+    turned: bool,
     /// Over the interface, where dropping puts it back into the bin.
     away: bool,
     fits: Result<(), Refusal>,
@@ -175,6 +177,8 @@ struct Press {
     target: Option<Selection>,
     /// Adds to what is selected instead of replacing it.
     add: bool,
+    /// A rope, belt or wire was started here.
+    starts_link: bool,
 }
 
 pub struct Board {
@@ -193,6 +197,10 @@ pub struct Board {
     marquee: Option<group::Marquee>,
     /// What is outlined besides the selection.
     pub lit: Vec<Selection>,
+    /// Where the buttons next to the selection stay for now.
+    held_bar: Option<draw::HeldBar>,
+    /// How often they went to where the selection is after that.
+    bar_moves: u32,
     /// The buttons of the last frame, for scripts.
     pub buttons: Vec<(&'static str, Rect)>,
     /// Whether the explanation of the selected part is unfolded on a small
@@ -254,6 +262,8 @@ impl Board {
             moving: None,
             marquee: None,
             lit: Vec::new(),
+            held_bar: None,
+            bar_moves: 0,
             buttons: Vec::new(),
             info_open: false,
             hover: None,
@@ -284,6 +294,23 @@ impl Board {
             Selection::Part(id) => self.machine.part(id),
             Selection::Link(_) => None,
         }
+    }
+
+    /// How much of the parts something at `rect` would hide, in square pixels.
+    /// What is selected and its buttons count a lot more.
+    pub fn hidden_by(&self, rect: Rect) -> f32 {
+        let overlap = |other: Rect| {
+            let Rect { w, h, .. } = other.intersect(rect);
+            w.max(0.0) * h.max(0.0)
+        };
+        let parts = self.machine.parts.iter().map(|part| {
+            let (lo, hi) = edit::bounds(part);
+            let selected = self.selection == Some(Selection::Part(part.id));
+            overlap(self.camera.rect(lo, hi)) * if selected { 100.0 } else { 1.0 }
+        });
+        let buttons = self.buttons.iter();
+        let buttons = buttons.map(|(_, button)| 100.0 * overlap(button.expand(6.0)));
+        parts.chain(buttons).sum()
     }
 
     /// Kind of the part that is being dragged or about to be placed.
@@ -471,12 +498,23 @@ impl Board {
     /// Turns the carried or selected part to the next angle where it fits.
     /// `direction` is 1 for counter-clockwise and -1 for clockwise.
     pub fn turn(&mut self, direction: f32, rules: &dyn Rules) -> Option<BoardEvent> {
+        self.turn_to(direction, 0.0, rules)
+    }
+
+    /// Turns the selected part to the next eighth of a full turn that fits.
+    pub fn turn_far(&mut self, direction: f32, rules: &dyn Rules) -> Option<BoardEvent> {
+        self.turn_to(direction, 45.0, rules)
+    }
+
+    /// Turns to a multiple of `grid` degrees, if that is more than one step.
+    fn turn_to(&mut self, direction: f32, grid: f32, rules: &dyn Rules) -> Option<BoardEvent> {
         if let Some(Drag::Part(drag)) = &mut self.drag {
             let step = drag.part.kind.def().rotate_step;
             if step <= 0.0 {
                 return Some(BoardEvent::Refused(Refusal::CannotTurn));
             }
             drag.part.angle = normal_angle(drag.part.angle + direction * step);
+            drag.turned = true;
             return Some(BoardEvent::Adjusted);
         }
         let part = match self.editable(rules) {
@@ -487,9 +525,14 @@ impl Board {
         if step <= 0.0 {
             return Some(BoardEvent::Refused(Refusal::CannotTurn));
         }
+        let on_grid = |angle: f32| {
+            let off = angle.rem_euclid(grid);
+            grid <= step || off.min(grid - off) < 0.01
+        };
         let angles = (360.0 / step).round() as i32;
-        for n in 1..angles {
-            let turned = part.angled(normal_angle(part.angle + direction * step * n as f32));
+        let angles = (1..angles).map(|n| normal_angle(part.angle + direction * step * n as f32));
+        for angle in angles.filter(|angle| on_grid(*angle)) {
+            let turned = part.angled(angle);
             // Its lower edge may no longer be on the grid.
             let mut settled = turned;
             settled.pos = edit::snap(&self.machine, &turned);
@@ -652,12 +695,13 @@ impl Board {
             }
         }
         if let Some(at) = pointer {
-            if frame.ui.pressed && !ui.wants_pointer() {
+            if frame.ui.pressed && !frame.ui.cancelled && !ui.wants_pointer() {
                 self.press = Some(Press {
                     start: at,
                     last: at,
                     target: None,
                     add: false,
+                    starts_link: false,
                 });
             } else if let Some(press) = &mut self.press {
                 self.camera.pan(at - press.last);
@@ -721,12 +765,16 @@ impl Board {
             self.let_go();
             (self.drag, self.press) = (None, None);
         }
-        let away = ui.pointer_over_ui();
+        // Messages and tools float above the board without hiding it: only
+        // what is around the board takes parts back.
+        let over = ui.pointer_over_ui();
+        let view = self.camera.view();
+        let away = over && !self.pointer.is_some_and(|at| view.contains(at));
         if let Some(out) = ui.drag_out().copied() {
             self.drag_from_bin(&out, away, rules, &mut events);
         } else if let Some(at) = self.pointer {
             let mine = !ui.wants_pointer();
-            if input.pressed && mine {
+            if input.pressed && !input.cancelled && mine {
                 self.press_at(at, frame.shift, rules, &mut events);
             }
             if self.press.is_some() || self.drag.is_some() {
@@ -738,7 +786,7 @@ impl Board {
                 }
             }
             if !input.down {
-                self.hover_at(at, away || !mine, rules);
+                self.hover_at(at, over || !mine, rules);
             }
         } else {
             self.hover = None;
@@ -765,6 +813,7 @@ impl Board {
             origin: None,
             grab: Vec2::ZERO,
             lift: 0.0,
+            turned: false,
             away: true,
             fits: Ok(()),
         }
@@ -880,11 +929,15 @@ impl Board {
             last: at,
             target: None,
             add,
+            starts_link: false,
         });
         if self.tool.is_some() {
             self.aim(at);
             if self.aimed.is_some() && self.draft.is_none() {
                 self.link_pressed(events);
+                if let Some(press) = &mut self.press {
+                    press.starts_link = self.draft.is_some();
+                }
             }
             return;
         }
@@ -917,11 +970,14 @@ impl Board {
             last: at,
             target: self.target_at(at),
             add,
+            starts_link: false,
         });
     }
 
     fn moved_to(&mut self, at: Vec2, away: bool, rules: &dyn Rules, events: &mut Vec<BoardEvent>) {
-        if self.tool.is_some() {
+        // A finger that only taps a socket does not reach for the next one.
+        let slop = self.slop();
+        if self.tool.is_some() && self.press.is_none_or(|p| p.start.distance(at) > slop) {
             self.link_dragged(at, events);
         }
         match self.drag {
@@ -937,7 +993,6 @@ impl Board {
             }
             Some(Drag::Part(_) | Drag::Group | Drag::Marquee) => {}
             None => {
-                let slop = self.slop();
                 let Some(press) = self.press.filter(|p| p.start.distance(at) > slop) else {
                     return;
                 };
@@ -965,6 +1020,7 @@ impl Board {
                     origin: Some(part),
                     grab: part.pos - self.camera.to_world(press.start),
                     lift: 0.0,
+                    turned: false,
                     away,
                     fits: Ok(()),
                 }));
@@ -1050,8 +1106,29 @@ impl Board {
         let wanted = wanted.min(below.max(0.0) / 1.5);
         drag.lift += (wanted - drag.lift) * (1.0 - (-14.0 * dt).exp());
         drag.away = away;
-        let mut part = drag.part;
-        part.pos = self.camera.to_world(at) + drag.grab + Vec2::Y * drag.lift;
+        let pos = self.camera.to_world(at) + drag.grab + Vec2::Y * drag.lift;
+        let mut part = self.settled(Placed { pos, ..drag.part });
+        let mut fits = self.check(&part);
+        // Pipes turn to where they join others: a finger that holds one has no
+        // way to turn it.
+        if matches!(part.kind, PartKind::Pipe | PartKind::PipeElbow) && !drag.turned {
+            let joints = |part: &Placed, fits: bool| if fits { self.joints(part) } else { 0 };
+            let mut best = joints(&part, fits.is_ok());
+            for angle in [0.0, 90.0, 180.0, -90.0] {
+                let turned = self.settled(Placed { pos, ..drag.part }.angled(angle));
+                let turned_fits = self.check(&turned);
+                let joined = joints(&turned, turned_fits.is_ok());
+                if joined > best {
+                    (part, fits, best) = (turned, turned_fits, joined);
+                }
+            }
+        }
+        (drag.part, drag.fits) = (part, fits);
+        self.drag = Some(Drag::Part(drag));
+    }
+
+    /// The part on the grid or joined to others, and inside the room.
+    fn settled(&self, mut part: Placed) -> Placed {
         part.pos = self.kept_in_room(&part);
         let snapped = edit::snap(&self.machine, &part);
         part.pos = snapped;
@@ -1060,9 +1137,22 @@ impl Board {
         if inside.distance(snapped) > 1e-3 && inside.distance(snapped) < GRID {
             part.pos = inside;
         }
-        drag.fits = self.check(&part);
-        drag.part = part;
-        self.drag = Some(Drag::Part(drag));
+        part
+    }
+
+    /// Number of pipes whose openings meet those of a pipe.
+    fn joints(&self, part: &Placed) -> usize {
+        let others = self.machine.parts.iter().filter(|other| {
+            matches!(other.kind, PartKind::Pipe | PartKind::PipeElbow) && other.id != part.id
+        });
+        let joined = others.filter(|other| {
+            let alone = Machine {
+                parts: vec![**other],
+                links: Vec::new(),
+            };
+            edit::snap_pipe(&alone, part).is_some_and(|at| at.distance(part.pos) < 0.01)
+        });
+        joined.count()
     }
 
     /// Pushes a part that sticks out a little back into the room, so that it
@@ -1254,9 +1344,15 @@ impl Board {
     }
 
     fn link_released(&mut self, at: Vec2, press: Option<Press>, events: &mut Vec<BoardEvent>) {
-        self.aim(at);
         let Some(press) = press else { return };
         let moved = press.start.distance(at) > if self.touch { 16.0 } else { 8.0 };
+        if press.starts_link && !moved {
+            // Only tapped the socket: the next tap continues. Another socket
+            // may be just as close to the finger.
+            self.aimed = None;
+            return;
+        }
+        self.aim(at);
         if self.draft.is_none() {
             return;
         }

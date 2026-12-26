@@ -25,7 +25,7 @@ workspace = true
 anyhow.workspace = true
 glam.workspace = true
 log.workspace = true
-# Levels as text for the clipboard.
+# Levels as text for the clipboard, and the licences.
 miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
 pf-audio.workspace = true
 pf-core.workspace = true
@@ -43,6 +43,8 @@ image.workspace = true
 [build-dependencies]
 # The icon and version of the Windows executable.
 embed-resource = "3"
+# The licences are long.
+miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
 
 # Desktop builds link SDL3 statically; Android ships it as a shared library
 # because SDL's Java activity needs its JNI entry points.

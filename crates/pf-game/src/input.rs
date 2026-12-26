@@ -111,8 +111,7 @@ impl InputState {
     /// Forgets everything that is held, when the window loses the focus.
     pub fn release_all(&mut self) {
         if self.frame.ui.down {
-            self.frame.ui.cancelled = true;
-            self.frame.ui.down = false;
+            self.cancel();
         }
         self.fingers.clear();
         (self.gesture, self.panning) = (false, false);
@@ -201,6 +200,13 @@ impl InputState {
         }
     }
 
+    /// The press was none, even if it began in the same frame.
+    fn cancel(&mut self) {
+        self.frame.ui.cancelled = true;
+        self.frame.ui.pressed = false;
+        self.frame.ui.down = false;
+    }
+
     /// Middle and spread of the first two fingers.
     fn spread(&self) -> Option<(Vec2, f32)> {
         let [a, b, ..] = self.fingers[..] else {
@@ -218,8 +224,7 @@ impl InputState {
             self.press();
         } else if !self.gesture {
             self.gesture = true;
-            self.frame.ui.cancelled = true;
-            self.frame.ui.down = false;
+            self.cancel();
         }
     }
 
@@ -244,8 +249,7 @@ impl InputState {
         self.fingers.retain(|f| f.id != id);
         if !self.gesture {
             if cancelled {
-                self.frame.ui.cancelled = true;
-                self.frame.ui.down = false;
+                self.cancel();
             } else {
                 self.release();
             }
@@ -436,7 +440,7 @@ mod tests {
         touch(&mut state, 1, 0.4, 0.5, "down");
         touch(&mut state, 2, 0.6, 0.5, "down");
         let frame = state.take(0.01);
-        assert!(frame.ui.cancelled && !frame.ui.down);
+        assert!(frame.ui.cancelled && !frame.ui.down && !frame.ui.pressed);
         touch(&mut state, 1, 0.3, 0.6, "move");
         touch(&mut state, 2, 0.7, 0.6, "move");
         let frame = state.take(0.01);

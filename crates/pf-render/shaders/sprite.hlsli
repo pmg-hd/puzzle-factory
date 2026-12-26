@@ -13,6 +13,9 @@
 #define SPRITE_GLOW 4
 #define SPRITE_BEAM 5
 
+// Width of a beam's quad relative to its cone, as in `sprites.rs`.
+#define BEAM_MARGIN 1.8
+
 struct SpriteVaryings
 {
     float4 clip : SV_Position;

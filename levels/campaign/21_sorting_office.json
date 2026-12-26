@@ -11,23 +11,23 @@
       "hint": "El viento puede empujar cuesta arriba las cosas ligeras. A las pesadas les da igual."
     }
   },
-  "room": { "width": 20, "height": 11.25, "theme": "factory" },
+  "room": { "width": 15, "height": 8.75, "theme": "factory" },
   "machine": {
     "parts": [
-      { "id": 1, "kind": "wood_plank", "pos": [11, 5], "angle": 15, "length": 2.5 },
-      { "id": 2, "kind": "steel_ball", "pos": [10.2, 5.19] },
-      { "id": 3, "kind": "steel_ball", "pos": [10.7, 5.324] },
-      { "id": 4, "kind": "tennis_ball", "pos": [11.2, 5.408] },
-      { "id": 5, "kind": "tennis_ball", "pos": [11.7, 5.542] },
-      { "id": 6, "kind": "outlet", "pos": [5.5, 3.4] },
-      { "id": 7, "kind": "wood_plank", "pos": [7.5, 4.375], "length": 2 },
-      { "id": 8, "kind": "basket", "pos": [9, 2.05] },
-      { "id": 9, "kind": "basket", "pos": [13.5, 2.55] },
-      { "id": 10, "kind": "brick_wall", "pos": [9, 1.25], "length": 2 },
-      { "id": 11, "kind": "brick_wall", "pos": [13.5, 1.75], "length": 2 },
-      { "id": 12, "kind": "brick_wall", "pos": [9, 0.5], "angle": 90, "length": 1 },
-      { "id": 13, "kind": "brick_wall", "pos": [13.5, 0.75], "angle": 90, "length": 1.5 },
-      { "id": 14, "kind": "brick_wall", "pos": [14.5, 4.5], "angle": 90, "length": 5 }
+      { "id": 1, "kind": "wood_plank", "pos": [8.5, 5], "angle": 15, "length": 2.5 },
+      { "id": 2, "kind": "steel_ball", "pos": [7.7, 5.19] },
+      { "id": 3, "kind": "steel_ball", "pos": [8.2, 5.324] },
+      { "id": 4, "kind": "tennis_ball", "pos": [8.7, 5.408] },
+      { "id": 5, "kind": "tennis_ball", "pos": [9.2, 5.542] },
+      { "id": 6, "kind": "outlet", "pos": [3, 3.4] },
+      { "id": 7, "kind": "wood_plank", "pos": [5, 4.375], "length": 2 },
+      { "id": 8, "kind": "basket", "pos": [6.5, 2.05] },
+      { "id": 9, "kind": "basket", "pos": [11, 2.55] },
+      { "id": 10, "kind": "brick_wall", "pos": [6.5, 1.25], "length": 2 },
+      { "id": 11, "kind": "brick_wall", "pos": [11, 1.75], "length": 2 },
+      { "id": 12, "kind": "brick_wall", "pos": [6.5, 0.5], "angle": 90, "length": 1 },
+      { "id": 13, "kind": "brick_wall", "pos": [11, 0.75], "angle": 90, "length": 1.5 },
+      { "id": 14, "kind": "brick_wall", "pos": [12, 4.5], "angle": 90, "length": 5 }
     ]
   },
   "stock": [
@@ -40,7 +40,7 @@
   ],
   "solution": {
     "parts": [
-      { "id": 101, "kind": "fan", "pos": [8, 5.25] }
+      { "id": 101, "kind": "fan", "pos": [5.5, 5.25] }
     ],
     "links": [
       { "kind": "wire", "a": { "part": 6 }, "b": { "part": 101 } }

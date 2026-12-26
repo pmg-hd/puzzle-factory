@@ -263,7 +263,7 @@ float4 main(MeshVaryings input, bool front : SV_IsFrontFace) : SV_Target0
     lighting.diffuse += ambient;
     lighting.specular += ambient_specular;
 
-    float3 emissive = material_emissive.rgb * input.tint_glow.w;
+    float3 emissive = material_emissive.rgb * input.color.rgb * input.tint_glow.w;
     float rim = pow(1.0 - s.n_dot_v, 3.0);
 
 #if defined(PF_GLASS)

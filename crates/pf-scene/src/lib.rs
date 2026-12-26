@@ -10,6 +10,7 @@
 
 pub mod assets;
 pub mod mesh;
+pub mod model_file;
 pub mod scene;
 pub mod ui;
 

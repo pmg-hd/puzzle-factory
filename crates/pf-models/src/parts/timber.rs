@@ -19,9 +19,9 @@ fn weather(b: &mut MeshBuilder, mark: usize, tone: f32) {
 }
 
 pub fn wood_plank(library: &mut Library) -> ByLength {
-    let mut rng = Rng::new(11);
     ByLength::build(PartKind::WoodPlank, library, |library, length| {
         library.mesh(|b| {
+            let mut rng = Rng::new((length * 40.0) as u32);
             // Three boards side by side, clamped by a bolted batten at each end.
             const DEPTH: f32 = 0.24;
             for k in 0..3 {

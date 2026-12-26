@@ -48,7 +48,8 @@ pub enum Kept {
 }
 
 impl Draft {
-    pub fn new(level: Level) -> Self {
+    pub fn new(mut level: Level) -> Self {
+        shorten(&mut level);
         let machine = level.solved_machine();
         let solution = level.solution.clone().unwrap_or_default();
         let needed = solution.items();
@@ -259,6 +260,24 @@ fn is_empty(text: &LevelText) -> bool {
     [&text.title, &text.objective, &text.hint]
         .iter()
         .all(|t| t.trim().is_empty())
+}
+
+/// Cuts texts that are too long, which only levels from elsewhere have.
+fn shorten(level: &mut Level) {
+    let cut = |text: &mut String, field: TextField| {
+        if let Some((end, _)) = text.char_indices().nth(field.max_chars()) {
+            text.truncate(end);
+        }
+    };
+    cut(&mut level.title, TextField::Title);
+    cut(&mut level.author, TextField::Author);
+    cut(&mut level.objective, TextField::Objective);
+    cut(&mut level.hint, TextField::Hint);
+    for text in level.translations.values_mut() {
+        cut(&mut text.title, TextField::Title);
+        cut(&mut text.objective, TextField::Objective);
+        cut(&mut text.hint, TextField::Hint);
+    }
 }
 
 /// Shortens a text to what a level may contain.

@@ -18,11 +18,13 @@ public static class Win {
 "@
 $log = Join-Path $env:APPDATA "PuzzleFactory\puzzle-factory\log.txt"
 $failed = $false
+function Seen($what) { (Test-Path $log) -and (Select-String -Path $log -Pattern $what -Quiet) }
 $other = Start-Process notepad -PassThru
 Start-Sleep 2
 foreach ($mode in "--windowed", "--fullscreen") {
     Remove-Item $log -ErrorAction SilentlyContinue
-    $game = Start-Process $Exe -ArgumentList $mode, "--quality", "low", "--level", "1" -PassThru
+    # The quality is left to the game, which has to notice that there is no graphics card.
+    $game = Start-Process $Exe -ArgumentList $mode, "--level", "1" -PassThru
     $null = $game.Handle
     function Check($what) {
         $game.Refresh()
@@ -35,20 +37,22 @@ foreach ($mode in "--windowed", "--fullscreen") {
         for ($i = 0; $i -lt 240; $i++) {
             Start-Sleep -Milliseconds 250
             $game.Refresh()
-            if ($game.HasExited -or ((Test-Path $log) -and (Select-String -Path $log -Pattern "loaded in" -Quiet))) { break }
+            if ($game.HasExited -or (Seen "loaded in")) { break }
             if ($game.MainWindowHandle -eq 0) { continue }
             $slowest = [Math]::Max($slowest, [Win]::Answer($game.MainWindowHandle))
             if ($i % 4 -eq 0) { [Win]::AltTab(); $leaps++ }
         }
         Check "loading, $leaps times alt+tab, slowest answer $slowest ms"
+        if (-not (Seen "loaded in")) { throw "the game does not finish loading" }
         if ($slowest -gt 3000) { throw "the window does not answer while the game loads" }
         # An odd number of times leaves the other window in front.
         $null = [Win]::ShowWindow($game.MainWindowHandle, 9); $null = [Win]::SetForegroundWindow($game.MainWindowHandle)
         for ($i = 0; $i -lt 120; $i++) {
             Start-Sleep 1
-            if ($game.HasExited -or ((Test-Path $log) -and (Select-String -Path $log -Pattern "20 frames in" -Quiet))) { break }
+            if ($game.HasExited -or (Seen "20 frames in")) { break }
         }
         Check "start after $i s"
+        if (-not (Seen "20 frames in")) { throw "the game does not draw" }
         for ($i = 0; $i -lt 4; $i++) {
             [Win]::AltTab(); Start-Sleep 2; Check "alt+tab"
         }

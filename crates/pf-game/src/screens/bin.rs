@@ -13,6 +13,8 @@ use pf_ui::{Icon, PartCard, Rect, ScrollArea, Tabs, TextField, TextStyle};
 
 /// Up to this many items are shown without categories.
 const FEW: usize = 8;
+/// Smallest side of something to touch, in logical pixels.
+const FINGER: f32 = 44.0;
 /// More than this many items can be searched.
 const MANY: usize = 24;
 
@@ -143,7 +145,10 @@ impl Bin {
             shown.retain(|item| Some(category(*item)) == chosen);
         }
         if shown.is_empty() {
-            placeholder(cx.ui, area, Icon::Search, t("bin.nothing"));
+            // An empty bin is explained by whoever shows it.
+            if searching {
+                placeholder(cx.ui, area, Icon::Search, t("bin.nothing"));
+            }
             return None;
         }
         let cell = if compact { 88.0 } else { 104.0 };
@@ -209,14 +214,27 @@ impl Bin {
         let count = present.len();
         let bar = if upright {
             tabs = tabs.vertical();
-            let mut column = area.cut_left(44.0);
+            let column = area.cut_left(FINGER);
             area.cut_left(6.0);
-            column.h = column.h.min(count as f32 * 50.0);
-            column
+            let height = tab_height(column.h, count);
+            let shade = cx.ui.theme.panel_bottom;
+            // Low screens show some of the categories and scroll to the rest.
+            ScrollArea::vertical("bin tabs", height)
+                .hide_bar()
+                .fade(shade)
+                .show(cx.ui, column, |ui, content| {
+                    let bar = Rect {
+                        h: height,
+                        ..content
+                    };
+                    tabs.show(ui, bar);
+                    bar
+                })
         } else {
-            area.cut_top(36.0)
+            let bar = area.cut_top(36.0);
+            tabs.show(cx.ui, bar);
+            bar
         };
-        tabs.show(cx.ui, bar);
         let cells: Vec<Rect> = if upright {
             bar.rows(count, 0.0).collect()
         } else {
@@ -235,6 +253,13 @@ impl Bin {
     }
 }
 
+/// Height of all category tabs in a column of the height `room`: whatever
+/// there is, but no tab gets too low for a finger.
+fn tab_height(room: f32, count: usize) -> f32 {
+    let count = count as f32;
+    room.clamp(count * FINGER, count * 50.0)
+}
+
 /// The categories of some parts, in their usual order.
 fn present(items: &[StockKind]) -> Vec<usize> {
     let mut present: Vec<usize> = items.iter().map(|i| category(*i)).collect();
@@ -247,6 +272,15 @@ fn present(items: &[StockKind]) -> Vec<usize> {
 mod tests {
     use super::*;
     use pf_core::PartKind;
+
+    #[test]
+    fn categories_never_get_too_low_for_fingers() {
+        assert_eq!(tab_height(1000.0, 8), 400.0);
+        assert_eq!(tab_height(370.0, 8), 370.0);
+        // An 800 x 360 phone.
+        assert_eq!(tab_height(232.0, 8), 352.0);
+        assert_eq!(tab_height(232.0, 0), 0.0);
+    }
 
     #[test]
     fn searching_ignores_case_and_accents() {

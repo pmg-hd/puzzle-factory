@@ -23,6 +23,7 @@ pub use sweep::{Path, SweepOptions};
 pub use validate::{MeshReport, validate};
 
 use glam::{Mat4, Quat, Vec3};
+use std::cell::Cell;
 use std::f32::consts::FRAC_PI_2;
 
 /// Translation, the transform needed most often.
@@ -56,6 +57,43 @@ pub fn rot_z(angle: f32) -> Mat4 {
 pub fn aim(from: Vec3, to: Vec3) -> Mat4 {
     let turn = Quat::from_rotation_arc(Vec3::Z, (to - from).normalize_or(Vec3::Z));
     Mat4::from_rotation_translation(turn, from)
+}
+
+thread_local! {
+    static COARSE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Runs `build` while all round shapes get about half as many segments. Every
+/// model is described once and built twice this way, the second time for
+/// views in which it is small, and for phones.
+pub fn coarsely<T>(build: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            COARSE.set(self.0);
+        }
+    }
+    let _restore = Restore(COARSE.replace(true));
+    build()
+}
+
+/// A rounding of an edge, or none where it would be thinner than a pixel.
+pub(crate) fn rounding(radius: f32) -> f32 {
+    if COARSE.get() && radius < 0.009 {
+        0.0
+    } else {
+        radius
+    }
+}
+
+/// The number of segments to use where `fine` look perfectly smooth. Never
+/// goes below `least` for the sake of saving.
+pub(crate) fn segments(fine: usize, least: usize) -> usize {
+    if COARSE.get() {
+        fine.div_ceil(2).max(least).min(fine)
+    } else {
+        fine
+    }
 }
 
 /// Cheap deterministic random numbers for wear, jitter and colour variation.

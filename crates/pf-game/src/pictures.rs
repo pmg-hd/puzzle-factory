@@ -193,7 +193,7 @@ fn overview(models: &Models, room: &Room, machine: &Machine) -> Scene {
     scene.shadow_center = size * 0.5;
     scene.shadow_extent = size + 3.0;
     let mut out = Emit::new(&mut scene, 0.0);
-    models.emit_room(room, &mut out);
+    models.emit_room(room, &crate::stage::places(machine), &mut out);
     let (parts, links) = pf_core::sim::rest_views(machine);
     models.emit_parts(&parts, &mut out);
     for (_, link) in &links {

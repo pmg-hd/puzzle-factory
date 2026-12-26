@@ -6,9 +6,12 @@
 
 // Tangent of the angular radius of the sun: a large window rather than a
 // point, which gives contact-hardening penumbrae.
-static const float SUN_SOFTNESS = 0.045;
+static const float SUN_SOFTNESS = 0.07;
 // Widest penumbra radius in metres.
-static const float MAX_PENUMBRA = 0.14;
+static const float MAX_PENUMBRA = 0.13;
+// The shadow that a part throws on the wall far behind it is lighter than the
+// one at its foot. Equally dark, it would look like a second object.
+static const float FAR_SHADOW = 0.8;
 
 #if PF_QUALITY >= 2
 static const int BLOCKER_TAPS = 16;
@@ -66,7 +69,8 @@ float sun_shadow(float3 position, float3 normal, float2 pixel)
             lit += wu[x] * wv[y] * sample_shadow(uv, receiver + dot(uv - p.xy, plane));
         }
     }
-    lit /= 144.0;
+    // Without the distance to the caster, everything gets a medium shade.
+    lit = lerp(1.0, lit / 144.0, 0.3 + 0.7 * FAR_SHADOW);
 #else
     float rotation = gradient_noise(pixel) * 2.0 * PI;
     float search = MAX_PENUMBRA * metres_to_uv;
@@ -84,7 +88,14 @@ float sun_shadow(float3 position, float3 normal, float2 pixel)
     }
     if (blockers == 0.0)
         return 1.0;
-    float penumbra = clamp(blocker_depth / blockers * SUN_SOFTNESS, texel * 1.25, MAX_PENUMBRA);
+    float distance = blocker_depth / blockers;
+    float strength = lerp(1.0, FAR_SHADOW, smoothstep(0.25, 1.1, distance));
+    float penumbra = clamp(distance * SUN_SOFTNESS, texel * 1.25, MAX_PENUMBRA);
+#if PF_QUALITY == 1
+    // Deep inside a shadow there is nothing left to filter.
+    if (blockers == float(BLOCKER_TAPS))
+        return lerp(1.0, 1.0 - strength, border);
+#endif
     float radius = penumbra * metres_to_uv;
     float lit = 0.0;
     for (int j = 0; j < FILTER_TAPS; ++j)
@@ -92,7 +103,7 @@ float sun_shadow(float3 position, float3 normal, float2 pixel)
         float2 offset = vogel_disc(j, FILTER_TAPS, rotation) * radius;
         lit += sample_shadow(p.xy + offset, receiver + dot(offset, plane));
     }
-    lit /= float(FILTER_TAPS);
+    lit = lerp(1.0, lit / float(FILTER_TAPS), strength);
 #endif
     return lerp(1.0, lit, border);
 }

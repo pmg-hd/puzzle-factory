@@ -65,6 +65,8 @@ pub struct MeshInfo {
     pub sections: Vec<MeshSection>,
     pub center: Vec3,
     pub radius: f32,
+    /// Index of a cheaper version for when this one is small.
+    pub coarse: Option<u32>,
 }
 
 impl MeshInfo {
@@ -108,6 +110,7 @@ impl MeshInfo {
             sections,
             center,
             radius,
+            coarse: mesh.coarse.map(|id| id.0),
         }
     }
 
@@ -153,6 +156,21 @@ pub struct DrawList {
     pub sprites: Vec<Sprite>,
 }
 
+/// When to replace meshes by their coarse versions.
+#[derive(Clone, Copy, Debug)]
+pub struct Detail {
+    /// Pixels that a metre covers at a distance of one metre.
+    pub scale: f32,
+    /// Pixels per metre from which on the fine meshes are used.
+    pub fine_from: f32,
+}
+
+impl Detail {
+    fn is_small(self, depth: f32) -> bool {
+        self.scale < self.fine_from * depth
+    }
+}
+
 struct Candidate {
     index: usize,
     mesh: u32,
@@ -179,6 +197,7 @@ impl DrawList {
         meshes: &[MeshInfo],
         view_projection: &Mat4,
         light: &Mat4,
+        detail: Detail,
     ) {
         self.clear();
         let forward = (scene.camera.target - scene.camera.eye).normalize_or(Vec3::NEG_Z);
@@ -208,11 +227,20 @@ impl DrawList {
                 .max(m.z_axis.length_squared());
             // Exact for rotation and scale; the factor covers mild shearing.
             let radius = mesh.radius * stretch.sqrt() * 1.05;
+            let depth = (center - eye).dot(forward);
+            let coarse = mesh
+                .coarse
+                .filter(|&i| (i as usize) < meshes.len())
+                .unwrap_or(instance.mesh.0);
             let candidate = || Candidate {
                 index,
-                mesh: instance.mesh.0,
+                mesh: if detail.is_small(depth) {
+                    coarse
+                } else {
+                    instance.mesh.0
+                },
                 mirrored: m.determinant() < 0.0,
-                depth: (center - eye).dot(forward),
+                depth,
             };
             let visible = sphere_in_frustum(&camera_frustum, center, radius);
             if is_ghost(instance.overlay) {
@@ -222,7 +250,11 @@ impl DrawList {
                 continue;
             }
             if sphere_in_frustum(&light_frustum, center, radius) {
-                casters.push(candidate());
+                // Nobody can count the corners of a soft shadow.
+                casters.push(Candidate {
+                    mesh: coarse,
+                    ..candidate()
+                });
             }
             if visible {
                 if mesh.has(Shading::Opaque) {
@@ -359,6 +391,7 @@ mod tests {
                     index_count: 3,
                 })
                 .collect(),
+            coarse: None,
         }
     }
 
@@ -378,6 +411,10 @@ mod tests {
     }
 
     fn build(scene: &Scene) -> DrawList {
+        build_from(scene, &infos())
+    }
+
+    fn build_from(scene: &Scene, infos: &[MeshInfo]) -> DrawList {
         let view_projection = scene.camera.projection(1.5) * scene.camera.view();
         let light = crate::shadow::ShadowFit::new(
             scene.sun.direction,
@@ -386,12 +423,41 @@ mod tests {
             1024,
         );
         let mut list = DrawList::default();
-        list.build(scene, &infos(), &view_projection, &light.view_projection);
+        let detail = Detail {
+            scale: 1000.0,
+            fine_from: 50.0,
+        };
+        list.build(
+            scene,
+            infos,
+            &view_projection,
+            &light.view_projection,
+            detail,
+        );
         list
     }
 
     fn total(batches: &[Batch]) -> u32 {
         batches.iter().map(|b| b.count).sum()
+    }
+
+    #[test]
+    fn distant_meshes_and_shadow_casters_are_coarse() {
+        let mut infos = infos();
+        infos[1].coarse = Some(0);
+        let mut s = scene();
+        s.instances = vec![at(1, 0.0, 0.0)];
+        // 1000 pixels per metre at one metre are 50 at 20 metres.
+        let distance = s.camera.eye.z;
+        assert!(distance < 20.0, "{distance}");
+        let near = build_from(&s, &infos);
+        assert_eq!((near.solid[0].mesh, near.casters[0].mesh), (1, 0));
+        s.instances = vec![at(1, 0.0, distance - 25.0)];
+        let far = build_from(&s, &infos);
+        assert_eq!(far.solid[0].mesh, 0);
+        // A reference to nowhere is ignored.
+        infos[1].coarse = Some(99);
+        assert_eq!(build_from(&s, &infos).solid[0].mesh, 1);
     }
 
     #[test]

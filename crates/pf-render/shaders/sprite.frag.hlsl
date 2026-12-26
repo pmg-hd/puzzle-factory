@@ -89,6 +89,27 @@ float4 fire(SpriteVaryings input, float seed)
     return float4(input.color.rgb * flame * input.color.a, cover);
 }
 
+// A rolling ball of burning gas. It cools down while its opacity drops: from
+// yellow over orange to a dark red that breaks up into shreds.
+float4 fireball(SpriteVaryings input, float seed)
+{
+    float2 uv = input.uv;
+    float r2 = dot(uv, uv);
+    float time = camera_position.w;
+    float life = input.color.a;
+    float2 p = uv * 1.5 + seed * float2(41.0, 77.0);
+    float2 warp = float2(fbm(p + float2(0.0, -time * 0.9)), fbm(p + float2(3.1, 7.7 - time * 0.7)));
+    float density = fbm(p * 1.3 + warp * 2.2);
+    float body = saturate((1.0 - r2 - (1.0 - density) * lerp(1.15, 0.55, life)) * 1.7);
+    body = body * body * (3.0 - 2.0 * body);
+    float heat = saturate(body * 0.55 + density * 0.75 - 0.45 + (life - 0.5) * 0.6);
+    float3 color = lerp(float3(0.10, 0.012, 0.002), float3(1.0, 0.16, 0.012), smoothstep(0.0, 0.35, heat));
+    color = lerp(color, float3(1.0, 0.42, 0.07), smoothstep(0.3, 0.7, heat));
+    color = lerp(color, float3(1.0, 0.74, 0.32), smoothstep(0.7, 1.0, heat));
+    float alpha = body * saturate(life * 2.0);
+    return float4(input.color.rgb * color * (lerp(0.25, 1.0, heat) * alpha), alpha * 0.92);
+}
+
 float4 spark(SpriteVaryings input)
 {
     // The head is at u = +1, the tail fades out behind it.
@@ -123,23 +144,42 @@ float4 glow(SpriteVaryings input)
     return float4(input.color.rgb * (shape * input.color.a), 0.0);
 }
 
+// Specks of dust that drift through a beam and glint.
+float motes(float2 p, float time)
+{
+    p = p * 14.0 + float2(time * 0.35, time * -0.22);
+    float2 cell = floor(p);
+    float pick = hash21(cell);
+    if (pick < 0.72)
+        return 0.0;
+    float2 centre = 0.5 + 0.3 * float2(hash21(cell + 7.1) - 0.5, hash21(cell + 3.7) - 0.5) * 2.0;
+    float2 d = frac(p) - centre;
+    float size = lerp(260.0, 90.0, frac(pick * 57.0));
+    return exp(-dot(d, d) * size) * (0.5 + 0.5 * sin(time * 1.7 + pick * 80.0));
+}
+
 float4 beam(SpriteVaryings input, float ratio)
 {
     // `ratio` is the start radius divided by the end radius (or the inverse,
     // negated, for beams that converge).
     float along = input.uv.x * 0.5 + 0.5;
     float radius = ratio >= 0.0 ? lerp(ratio, 1.0, along) : lerp(1.0, -ratio, along);
-    float across = input.uv.y / max(radius, 1e-3);
+    float narrowest = ratio >= 0.0 ? ratio : -ratio;
+    // The quad is wider than the cone, so that the light can fade out softly.
+    float across = input.uv.y * BEAM_MARGIN / max(radius, 1e-3);
     float r2 = across * across;
-    if (r2 >= 1.0)
-        return 0.0;
-    // Light path through a cone of lit dust, brighter where it is narrow.
-    float depth = sqrt(1.0 - r2);
-    float body = depth * depth * lerp(0.55, 1.0, depth);
-    float fade = exp(-along * 1.9) * (1.0 - smoothstep(0.7, 1.0, along)) * smoothstep(0.0, 0.015, along);
+    float rim = 1.0 - square(input.uv.y);
+    // Light path through a cone of lit dust with a hot middle and a wide,
+    // faint glow of light that was scattered more than once.
+    float body = 0.62 * exp(-r2 * 2.6) + 0.42 * exp(-r2 * 9.0) + 0.06 * exp(-r2 * 0.7);
+    // The same light spreads over a growing cross-section.
+    float density = sqrt(narrowest / max(radius, 1e-3));
+    float fade = lerp(1.0, density, 0.75) * exp(-along * 0.9)
+        * (1.0 - smoothstep(0.45, 1.0, along)) * smoothstep(0.0, 0.03, along);
+    float time = camera_position.w;
     float2 p = input.position.xy;
-    float dust = 0.75 + 0.5 * fbm(p * 2.2 + float2(camera_position.w * 0.05, -camera_position.w * 0.03));
-    float strength = body * fade * dust * 0.35;
+    float haze = 0.62 + 0.76 * fbm(p * 1.9 + float2(time * 0.09, -time * 0.05));
+    float strength = body * rim * fade * (haze * 0.42 + motes(p, time) * 0.9);
     return float4(input.color.rgb * (strength * input.color.a), 0.0);
 }
 
@@ -151,7 +191,7 @@ float4 main(SpriteVaryings input) : SV_Target0
     if (kind == SPRITE_SMOKE)
         color = smoke(input, seed);
     else if (kind == SPRITE_FIRE)
-        color = fire(input, seed);
+        color = input.shape.z > 0.5 ? fireball(input, seed) : fire(input, seed);
     else if (kind == SPRITE_SPARK)
         color = spark(input);
     else if (kind == SPRITE_DEBRIS)

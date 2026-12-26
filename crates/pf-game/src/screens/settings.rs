@@ -2,7 +2,8 @@
 
 use super::dialog_size;
 use crate::game::{Context, Go, Screen};
-use crate::i18n::{self, Lang, t};
+use crate::graphics::Level;
+use crate::i18n::{self, Lang, t, tf};
 use crate::save::Detail;
 use crate::window::ANDROID;
 use glam::vec2;
@@ -23,6 +24,8 @@ impl SettingsScreen {
 }
 
 const ROW: f32 = 46.0;
+/// Height of the explanation below the quality.
+const NOTE: f32 = 36.0;
 
 fn percent(value: f32) -> String {
     format!("{:.0} %", value * 100.0)
@@ -42,6 +45,7 @@ impl Screen for SettingsScreen {
     fn show(&mut self, cx: &mut Context) -> Go {
         let size = dialog_size(cx.ui, vec2(620.0, 540.0));
         let core = &mut *cx.core;
+        let automatic = core.automatic.level();
         let before = core.settings.clone();
         let down = cx.frame.ui.down;
         let mut close = false;
@@ -76,7 +80,8 @@ impl Screen for SettingsScreen {
                     1 => 3,
                     _ => 3,
                 };
-                let content = rows as f32 * (ROW + 8.0);
+                let note = if self.tab == 2 { NOTE + 8.0 } else { 0.0 };
+                let content = rows as f32 * (ROW + 8.0) + note;
                 let key = ("settings", self.tab);
                 ScrollArea::vertical(key, content).show(ui, area, |ui, content| {
                     let mut rows = content.inset_xy(4.0, 0.0).column(8.0);
@@ -126,8 +131,10 @@ impl Screen for SettingsScreen {
                             }
                         }
                         _ => {
-                            let all = [Detail::Low, Detail::Medium, Detail::High];
+                            let all =
+                                [Detail::Automatic, Detail::Low, Detail::Medium, Detail::High];
                             let names = [
+                                t("settings.quality_automatic"),
                                 t("settings.quality_low"),
                                 t("settings.quality_medium"),
                                 t("settings.quality_high"),
@@ -135,10 +142,26 @@ impl Screen for SettingsScreen {
                             let now = all.iter().position(|q| *q == s.quality);
                             let row = rows.next(ROW);
                             if let Some(index) =
-                                choice(ui, row, "settings.quality", &names, now.unwrap_or(1))
+                                choice(ui, row, "settings.quality", &names, now.unwrap_or(0))
                             {
                                 s.quality = all[index];
                             }
+                            let note = match (s.quality, automatic) {
+                                (Detail::Automatic, level) => {
+                                    let name = match level {
+                                        Level::High => "settings.quality_high",
+                                        Level::Medium => "settings.quality_medium",
+                                        Level::Low => "settings.quality_low",
+                                        Level::Least => "settings.quality_least",
+                                    };
+                                    tf("settings.quality_now", &[("quality", t(name))])
+                                }
+                                _ => t("settings.quality_fixed").to_owned(),
+                            };
+                            let mut row = rows.next(NOTE);
+                            row.cut_left(row.w * 0.36);
+                            let dim = TextStyle::new(13.0).color(ui.theme.text_dim);
+                            ui.label(row, &note, dim.wrap().top());
                             let text = percent(s.render_scale);
                             Slider::new("render scale", &mut s.render_scale, 0.5..=1.0)
                                 .label(t("settings.render_scale"))

@@ -11,19 +11,19 @@
       "hint": "El motor gira al revés. Dos engranajes que se tocan giran en sentidos opuestos."
     }
   },
-  "room": { "width": 20, "height": 11.25, "theme": "loft" },
+  "room": { "width": 17, "height": 9, "theme": "loft" },
   "machine": {
     "parts": [
-      { "id": 1, "kind": "conveyor", "pos": [11, 6.3], "length": 4 },
-      { "id": 2, "kind": "bowling_ball", "pos": [11, 7.02] },
-      { "id": 3, "kind": "outlet", "pos": [17, 2.4] },
-      { "id": 4, "kind": "motor", "pos": [15, 2] },
-      { "id": 5, "kind": "wood_plank", "pos": [15, 1.375] },
-      { "id": 6, "kind": "switch", "pos": [8, 2] },
-      { "id": 7, "kind": "wood_plank", "pos": [7.5, 1.375] },
-      { "id": 8, "kind": "outlet", "pos": [9.5, 2.9] },
-      { "id": 9, "kind": "lamp", "pos": [4, 3.1], "flip": true },
-      { "id": 10, "kind": "wood_plank", "pos": [4, 2.375] }
+      { "id": 1, "kind": "conveyor", "pos": [9.5, 6.3], "length": 4 },
+      { "id": 2, "kind": "bowling_ball", "pos": [9.5, 7.02] },
+      { "id": 3, "kind": "outlet", "pos": [15.5, 2.4] },
+      { "id": 4, "kind": "motor", "pos": [13.5, 2] },
+      { "id": 5, "kind": "wood_plank", "pos": [13.5, 1.375] },
+      { "id": 6, "kind": "switch", "pos": [6.5, 2] },
+      { "id": 7, "kind": "wood_plank", "pos": [6, 1.375] },
+      { "id": 8, "kind": "outlet", "pos": [8, 2.9] },
+      { "id": 9, "kind": "lamp", "pos": [2.5, 3.1], "flip": true },
+      { "id": 10, "kind": "wood_plank", "pos": [2.5, 2.375] }
     ],
     "links": [
       { "kind": "wire", "a": { "part": 3 }, "b": { "part": 4, "socket": 1 } },
@@ -41,8 +41,8 @@
   ],
   "solution": {
     "parts": [
-      { "id": 101, "kind": "small_gear", "pos": [14, 4.45] },
-      { "id": 102, "kind": "small_gear", "pos": [13.1, 4.45] }
+      { "id": 101, "kind": "small_gear", "pos": [12.5, 4.45] },
+      { "id": 102, "kind": "small_gear", "pos": [11.6, 4.45] }
     ],
     "links": [
       { "kind": "belt", "a": { "part": 4 }, "b": { "part": 101 } },

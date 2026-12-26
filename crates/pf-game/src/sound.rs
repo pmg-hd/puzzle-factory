@@ -34,8 +34,10 @@ pub struct Output {
 }
 
 impl Output {
-    pub fn open(sdl: &sdl3::Sdl) -> anyhow::Result<Self> {
-        let audio = sdl.audio()?;
+    pub fn open(audio: &sdl3::AudioSubsystem) -> anyhow::Result<Self> {
+        // Spares the work of loading everything for nothing.
+        let devices = audio.audio_playback_device_ids()?;
+        anyhow::ensure!(!devices.is_empty(), "there is no audio device");
         let (engine, handle) = AudioEngine::new(SAMPLE_RATE as u32, &crate::assets::GameAssets)?;
         let spec = AudioSpec {
             freq: Some(SAMPLE_RATE),
@@ -144,12 +146,17 @@ fn material(class: MaterialClass) -> Material {
 pub struct Sound {
     handle: Option<AudioHandle>,
     music: Option<MusicState>,
+    /// Theme of the level that is probably played next.
+    next: Option<MusicTheme>,
     humming: [bool; HUMS.len()],
 }
 
 impl Sound {
     pub fn connect(&mut self, handle: AudioHandle, settings: &Settings) {
         handle.set_volumes(settings.volumes());
+        if let Some(theme) = self.next {
+            handle.expect(theme);
+        }
         for theme in MusicTheme::GAMEPLAY {
             handle.preload(theme);
         }
@@ -188,6 +195,16 @@ impl Sound {
         self.music = Some(state);
         if let Some(handle) = &self.handle {
             handle.set_music(state);
+        }
+    }
+
+    /// Has the music of the next level ready before it begins.
+    pub fn expect(&mut self, theme: MusicTheme) {
+        if self.next != Some(theme) {
+            self.next = Some(theme);
+            if let Some(handle) = &self.handle {
+                handle.expect(theme);
+            }
         }
     }
 

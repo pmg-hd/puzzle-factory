@@ -30,6 +30,7 @@ impl Path {
     /// Straight runs through `(point, radius)` corners with rounded bends of
     /// `steps` segments each, like bent tube.
     pub fn bent(corners: &[(Vec3, f32)], closed: bool, steps: usize) -> Self {
+        let steps = super::segments(steps, 2);
         let n = corners.len();
         let mut points = Vec::new();
         for (i, &(p, radius)) in corners.iter().enumerate() {
@@ -62,6 +63,7 @@ impl Path {
     /// Smooth line through the given points (Catmull-Rom), each span divided
     /// into `steps` segments.
     pub fn smooth(through: &[Vec3], closed: bool, steps: usize) -> Self {
+        let steps = super::segments(steps, 2);
         let n = through.len() as isize;
         let p = |i: isize| {
             let i = if closed {
@@ -91,6 +93,7 @@ impl Path {
 
     /// Helix around `z`, centred.
     pub fn helix(radius: f32, length: f32, turns: f32, segments_per_turn: usize) -> Self {
+        let segments_per_turn = super::segments(segments_per_turn, 7);
         let n = (turns * segments_per_turn as f32).ceil() as usize;
         Self::open((0..=n).map(|i| {
             let t = i as f32 / n as f32;
@@ -228,6 +231,7 @@ impl MeshBuilder {
     /// Rope made of three twisted strands along `x`, centred. The ends match
     /// up when `length` is a multiple of a third of the lay (`turns` = n/3).
     pub fn rope(&mut self, radius: f32, length: f32, turns: f32, steps: usize, sides: usize) {
+        let steps = super::segments(steps, 4);
         let strand = radius * 0.55;
         let offset = radius - strand;
         for k in 0..3 {
@@ -254,6 +258,7 @@ impl MeshBuilder {
     /// plane around the origin.
     pub fn tube_arc(&mut self, radius: f32, tube: f32, from: f32, to: f32, sides: usize) {
         let steps = ((to - from).abs() / FRAC_PI_2 * 6.0).ceil().max(2.0) as usize;
+        let steps = super::segments(steps, 2);
         let path = Path::open((0..=steps).map(|i| {
             let a = from + (to - from) * i as f32 / steps as f32;
             Vec3::new(a.cos() * radius, a.sin() * radius, 0.0)

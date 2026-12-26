@@ -1,6 +1,7 @@
 //! Boxing glove that springs out of a box.
 
 use super::{PartModel, Stage};
+use crate::file;
 use crate::kit::{
     Curve, Extrude, MeshBuilder, Path, along_x, along_y, at, rot_x, rot_z, smoothstep,
 };
@@ -8,7 +9,7 @@ use crate::materials;
 use crate::model::{Library, Mesh};
 use glam::{Mat4, Vec3};
 use pf_core::shape::{GLOVE_CENTER, GLOVE_RADIUS, GLOVE_REACH};
-use pf_scene::{Material, TextureId};
+use pf_scene::{AssetSource, Material, MeshData, TextureId};
 use std::f32::consts::{FRAC_PI_2, TAU};
 
 const BLUE: u32 = 0x235C9E;
@@ -18,23 +19,31 @@ const PAIRS: usize = 5;
 const BAR: f32 = 0.252;
 /// The lattice starts on the back wall of the box.
 const ANCHOR: f32 = -0.09;
-/// Where it holds the glove, relative to its centre.
+/// Where it holds the glove, relative to its centre: the one made here and
+/// the one from the file.
 const CUFF: f32 = -0.29;
+const LONG_CUFF: f32 = -0.37;
 
 pub struct BoxingGlove {
     housing: Mesh,
     plate: Mesh,
     glove: Mesh,
+    cuff: f32,
     bar: Mesh,
     pin: Mesh,
 }
 
 impl BoxingGlove {
-    pub fn build(library: &mut Library) -> Self {
+    pub fn build(library: &mut Library, assets: Option<&dyn AssetSource>) -> Self {
+        let (glove, cuff) = match file::load(assets, "glove", [0.0; 3]) {
+            Some(levels) => (library.levels(levels.into_iter().map(sewn)), LONG_CUFF),
+            None => (library.mesh(glove), CUFF),
+        };
         Self {
             housing: library.mesh(housing),
             plate: library.mesh(plate),
-            glove: library.mesh(glove),
+            glove,
+            cuff,
             bar: library.mesh(|b| {
                 b.material(Material {
                     roughness: 0.7,
@@ -61,7 +70,7 @@ impl PartModel for BoxingGlove {
         stage.mesh(self.plate, at(0.0, -pressed, 0.0));
         stage.mesh(self.glove, Mat4::from_translation(center));
         // Lazy tongs: the bars lie flatter the farther the glove is out.
-        let span = (center.x + CUFF - ANCHOR) / PAIRS as f32;
+        let span = (center.x + self.cuff - ANCHOR) / PAIRS as f32;
         let angle = (span / BAR).clamp(0.0, 1.0).acos();
         let half = BAR * 0.5 * angle.sin();
         for i in 0..PAIRS {
@@ -179,6 +188,26 @@ fn plate(b: &mut MeshBuilder) {
     }
 }
 
+/// The glove from the file, brought to the size that the simulation has. It
+/// has less room for the cuff than a real one.
+fn sewn(mut mesh: MeshData) -> MeshData {
+    let r = GLOVE_RADIUS;
+    file::fit(
+        &mut mesh,
+        Vec3::new(-1.89 * r, -r, -0.80 * r),
+        Vec3::new(r, r, 0.80 * r),
+    );
+    let wrist = -0.93 * r;
+    for v in &mut mesh.vertices {
+        let x = &mut v.position[0];
+        *x = wrist + (*x - wrist) * if *x < wrist { 0.55 } else { 1.0 };
+    }
+    for section in &mut mesh.sections {
+        section.material.clearcoat = 0.3;
+    }
+    mesh
+}
+
 /// Glove around its centre, punching along `+x`.
 fn glove(b: &mut MeshBuilder) {
     let leather = Material {
@@ -286,11 +315,26 @@ fn glove(b: &mut MeshBuilder) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kit::validate;
+    use pf_scene::assets::DirAssets;
+
+    #[test]
+    fn glove_from_the_file_fits_the_simulation() {
+        let assets = DirAssets::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets"));
+        for mesh in file::load(Some(&assets), "glove", [0.0; 3]).unwrap() {
+            let report = validate(&sewn(mesh)).unwrap();
+            assert!((report.max.x - GLOVE_RADIUS).abs() < 1e-3);
+            assert!((report.max.y - GLOVE_RADIUS).abs() < 1e-3);
+            assert!((report.min.y + GLOVE_RADIUS).abs() < 1e-3);
+            // The bars are fixed inside the cuff.
+            assert!((LONG_CUFF - 0.06..LONG_CUFF).contains(&report.min.x));
+        }
+    }
 
     #[test]
     fn lattice_reaches_the_glove() {
         let far = GLOVE_CENTER.x + GLOVE_REACH + CUFF - ANCHOR;
         assert!(far < BAR * PAIRS as f32 * 0.98, "{far}");
-        const { assert!(GLOVE_CENTER.x + CUFF > ANCHOR) };
+        const { assert!(GLOVE_CENTER.x + LONG_CUFF > ANCHOR) };
     }
 }

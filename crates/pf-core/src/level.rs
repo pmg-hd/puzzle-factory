@@ -324,7 +324,7 @@ impl Goal {
                 kind => Err(GoalProblem::CannotDestroy(kind)),
             },
             Goal::Reach { part, min, max } => {
-                if !(min.is_finite() && max.is_finite() && min.cmplt(*max).all()) {
+                if !(is_near(*min) && is_near(*max) && min.cmplt(*max).all()) {
                     return Err(GoalProblem::EmptyArea);
                 }
                 movable(*part)
@@ -355,6 +355,7 @@ pub enum GoalProblem {
     CannotActivate(PartKind),
     CannotDestroy(PartKind),
     BadCount(u32),
+    /// The area has no size, or lies where no room reaches.
     EmptyArea,
 }
 
@@ -374,7 +375,7 @@ impl fmt::Display for GoalProblem {
                 write!(f, "{} cannot be destroyed", kind.def().id)
             }
             GoalProblem::BadCount(count) => write!(f, "asks for {count} parts"),
-            GoalProblem::EmptyArea => write!(f, "has an empty target area"),
+            GoalProblem::EmptyArea => write!(f, "has an empty or unreachable target area"),
         }
     }
 }
@@ -694,7 +695,8 @@ pub enum Countable {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PartProblem {
     DuplicateId,
-    /// Position, angle or length is not a finite number.
+    /// Position, angle or length is not a finite number, or the position is
+    /// where no room reaches.
     NotFinite,
     BadLength {
         min: f32,
@@ -896,6 +898,13 @@ fn stock_name(item: StockKind) -> &'static str {
     }
 }
 
+/// Whether a point is inside or around the largest room. Numbers beyond that
+/// are no slip of an author, and computing with them can take forever.
+fn is_near(point: Vec2) -> bool {
+    // Written so that NaN fails it.
+    point.cmpge(-MAX_ROOM).all() && point.cmple(2.0 * MAX_ROOM).all()
+}
+
 fn check_parts(machine: &Machine, room: &Room, problems: &mut Vec<LevelProblem>) {
     let mut ids = BTreeSet::new();
     let mut sound = Vec::new();
@@ -910,7 +919,7 @@ fn check_parts(machine: &Machine, room: &Room, problems: &mut Vec<LevelProblem>)
         if !ids.insert(part.id) {
             report(PartProblem::DuplicateId);
         }
-        if !(part.pos.is_finite() && part.angle.is_finite() && part.length.is_finite()) {
+        if !(is_near(part.pos) && part.angle.is_finite() && part.length.is_finite()) {
             report(PartProblem::NotFinite);
             continue;
         }
@@ -942,17 +951,17 @@ fn check_parts(machine: &Machine, room: &Room, problems: &mut Vec<LevelProblem>)
         sound.push(part);
     }
     for (i, a) in sound.iter().enumerate() {
-        for b in &sound[i + 1..] {
-            if edit::overlaps(a, b) {
-                problems.push(LevelProblem::Part {
-                    kind: a.kind,
-                    id: a.id,
-                    problem: PartProblem::Overlaps {
-                        kind: b.kind,
-                        id: b.id,
-                    },
-                });
-            }
+        // One neighbour per part: with everything in a heap, all pairs would
+        // make a list that nobody can read.
+        if let Some(b) = sound[i + 1..].iter().find(|b| edit::overlaps(a, b)) {
+            problems.push(LevelProblem::Part {
+                kind: a.kind,
+                id: a.id,
+                problem: PartProblem::Overlaps {
+                    kind: b.kind,
+                    id: b.id,
+                },
+            });
         }
     }
 }
@@ -1121,6 +1130,20 @@ mod tests {
             &with(&|l| l.machine.parts[0].pos.x = f32::NAN),
             "invalid position",
         );
+        complains(
+            &with(&|l| l.machine.parts[0].pos.x = 1e12),
+            "invalid position",
+        );
+        for far in [1e3, 1e20, f32::MAX, f32::INFINITY] {
+            let area = Goal::Reach {
+                part: PartId(1),
+                min: Vec2::splat(-far),
+                max: Vec2::splat(far),
+            };
+            let level = with(&|l| l.goals[0] = area.clone());
+            complains(&level, "target area");
+            assert!(level.validate().iter().any(LevelProblem::is_damage));
+        }
         complains(
             &with(&|l| l.machine.parts[0].length = 1e30),
             "cannot be resized",

@@ -18,6 +18,16 @@ use pf_ui::{
     Button, ButtonKind, Icon, IconButton, Rect, ScrollArea, Stepper, TextStyle, ToastKind, Ui,
 };
 
+/// A place for a mark near `at` that does not hide the marks there are.
+fn beside(at: Vec2, taken: &[Vec2]) -> Vec2 {
+    let free = |at: &Vec2| taken.iter().all(|t| t.distance(*at) >= 20.0);
+    // Each mark is in the way of two places at most.
+    (0..=2 * taken.len())
+        .map(|n| at + vec2(24.0 * n as f32, 0.0))
+        .find(free)
+        .unwrap_or(at)
+}
+
 /// The kinds of goals there are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
@@ -248,8 +258,10 @@ impl Goals {
                     .iter()
                     .any(|p| suits(draft, &pick, p.id).is_ok());
                 let (response, face) = ui.tile(("kind", kind.id()), rect, false, possible);
-                if response.clicked {
+                if response.clicked && possible {
                     chosen = Some(pick);
+                } else if response.clicked {
+                    ui.toast(ToastKind::Info, t("goals.impossible"));
                 }
                 let mut row = face.inset_xy(10.0, 4.0);
                 let color = if possible {
@@ -710,9 +722,7 @@ impl Goals {
                     ui.paint.icon(icon, rect, 18.0, accent.alpha(faint));
                 }
                 if let Some(mut at) = from.or(to.map(|to| to - vec2(20.0, 14.0))) {
-                    while taken.iter().any(|t| t.distance(at) < 20.0) {
-                        at.x += 24.0;
-                    }
+                    at = beside(at, &taken);
                     taken.push(at);
                     ui.faded(faint, |ui| {
                         number(ui, at, index, if open { 15.0 } else { 12.0 })
@@ -852,6 +862,19 @@ mod tests {
         goals.picked(PartId(1), &mut draft);
         goals.picked(PartId(2), &mut draft);
         assert_eq!(draft.level.goals.len(), 1);
+    }
+
+    #[test]
+    fn marks_do_not_hide_each_other() {
+        let mut taken = Vec::new();
+        for _ in 0..MAX_GOALS {
+            let at = beside(vec2(100.0, 50.0), &taken);
+            assert!(taken.iter().all(|t: &Vec2| t.distance(at) >= 20.0));
+            taken.push(at);
+        }
+        // Where numbers are too coarse for a step to the side.
+        let far = Vec2::splat(1e20);
+        assert_eq!(beside(far, &[far, far]), far);
     }
 
     #[test]

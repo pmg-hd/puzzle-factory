@@ -265,6 +265,7 @@ pub fn menu(ui: &mut Ui, _: &mut State) {
     let (light, dark) = (ui.theme.accent_light, ui.theme.accent_dark);
     let style = TextStyle::new(64.0)
         .display()
+        .wrap()
         .shadow(Color::BLACK.alpha(0.6))
         .top();
     ui.label(

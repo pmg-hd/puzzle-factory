@@ -2,14 +2,16 @@
 
 use super::common::{belt_pulley, voltage_sign};
 use super::{PartModel, Stage};
+use crate::file;
 use crate::kit::{
     Curve, Extrude, MeshBuilder, Path, Shape, SweepOptions, along_x, along_y, at, rot_x, rot_y,
     rot_z, smoothstep,
 };
 use crate::materials;
 use crate::model::{Library, Mesh};
-use glam::{Mat4, Quat, Vec3};
-use std::f32::consts::PI;
+use glam::{Mat4, Quat, Vec2, Vec3};
+use pf_scene::AssetSource;
+use std::f32::consts::{FRAC_PI_2, PI};
 
 /// Wheel axis in the local frame.
 const HUB: Vec3 = Vec3::new(0.0, 0.1, 0.0);
@@ -23,20 +25,99 @@ pub struct HamsterWheel {
     stand: Mesh,
     wheel: Mesh,
     pulley: Mesh,
-    body: Mesh,
-    eyes: Mesh,
-    leg: Mesh,
+    hamster: Hamster,
 }
 
+enum Hamster {
+    /// From the file: the body, the glass of the eyes and the legs.
+    Copper {
+        body: Mesh,
+        eyes: Mesh,
+        legs: [Mesh; 4],
+    },
+    Lacquer {
+        body: Mesh,
+        eyes: Mesh,
+        leg: Mesh,
+    },
+}
+
+/// A leg of the copper hamster, relative to [`BODY`] in the side view.
+struct Limb {
+    /// The joint that it turns around, a point in the middle, and the paw.
+    line: [Vec2; 3],
+    /// Side of the body it is on.
+    side: f32,
+    phase: f32,
+}
+
+const LIMBS: [Limb; 4] = [
+    Limb {
+        line: [
+            Vec2::new(0.135, -0.076),
+            Vec2::new(0.200, -0.115),
+            Vec2::new(0.250, -0.170),
+        ],
+        side: 1.0,
+        phase: 0.0,
+    },
+    Limb {
+        line: [
+            Vec2::new(0.104, -0.076),
+            Vec2::new(0.090, -0.125),
+            Vec2::new(0.205, -0.165),
+        ],
+        side: -1.0,
+        phase: PI,
+    },
+    Limb {
+        line: [
+            Vec2::new(-0.198, -0.066),
+            Vec2::new(-0.290, -0.096),
+            Vec2::new(-0.313, -0.165),
+        ],
+        side: 1.0,
+        phase: PI + 0.35,
+    },
+    Limb {
+        line: [
+            Vec2::new(-0.196, -0.067),
+            Vec2::new(-0.243, -0.143),
+            Vec2::new(-0.170, -0.205),
+        ],
+        side: -1.0,
+        phase: 0.35,
+    },
+];
+
+impl Limb {
+    /// Whether this place on the surface of the hamster belongs to the leg:
+    /// near its line, but not on the round body that it is attached to.
+    fn has(&self, p: Vec3) -> bool {
+        let near = |a: Vec2, b: Vec2| {
+            let t = (p.truncate() - a).dot(b - a) / (b - a).length_squared();
+            p.truncate().distance(a.lerp(b, t.clamp(0.0, 1.0))) < 0.048
+        };
+        let trunk = Vec2::new((p.y - 0.03) / 0.155, p.z / 0.145).length();
+        let [joint, middle, paw] = self.line;
+        p.z * self.side > 0.05 && trunk > 1.03 && (near(joint, middle) || near(middle, paw))
+    }
+}
+
+/// The copper is as dark as the wall otherwise.
+const SHEEN: Vec3 = Vec3::new(2.6, 2.1, 1.7);
+
 impl HamsterWheel {
-    pub fn build(library: &mut Library) -> Self {
+    pub fn build(library: &mut Library, assets: Option<&dyn AssetSource>) -> Self {
         Self {
             stand: library.mesh(stand),
             wheel: library.mesh(wheel),
             pulley: belt_pulley(library, -0.3),
-            body: library.mesh(body),
-            eyes: library.mesh(eyes),
-            leg: library.mesh(leg),
+            hamster: copper(library, assets).unwrap_or_else(|| Hamster::Lacquer {
+                body: library.mesh(body),
+                eyes: library.mesh(eyes),
+                leg: library.mesh(leg),
+            }),
         }
     }
 }
@@ -57,17 +138,44 @@ impl PartModel for HamsterWheel {
         // At rest it sits back and breathes.
         let breath = 0.003 * (1.0 - power) * (stage.time() * 2.2).sin();
         let body = Mat4::from_translation(BODY + Vec3::Y * (bob + breath)) * rot_z(pitch);
-        stage.mesh(self.body, body);
-        stage.mesh(self.eyes, body).glow = 0.25 + 0.75 * power;
-        for (x, z, phase) in [
-            (0.135f32, 0.095f32, 0.0f32),
-            (-0.14, -0.095, 0.35),
-            (0.135, -0.095, PI),
-            (-0.14, 0.095, PI + 0.35),
-        ] {
-            let swing = 0.75 * power * (gait + phase).sin();
-            let lift = 0.03 * power * (gait + phase).cos().max(0.0);
-            stage.mesh(self.leg, body * at(x, -0.085 + lift, z) * rot_z(swing));
+        let shine = 0.25 + 0.75 * power;
+        match &self.hamster {
+            Hamster::Copper {
+                body: hull,
+                eyes,
+                legs,
+            } => {
+                stage.mesh(*hull, body).tint = SHEEN;
+                stage.mesh(*eyes, body).glow = shine;
+                for (leg, limb) in legs.iter().zip(&LIMBS) {
+                    let step = gait + limb.phase;
+                    let swing = 0.42 * power * step.sin();
+                    let lift = 0.02 * power * step.cos().max(0.0);
+                    let joint = limb.line[0].extend(0.0);
+                    let turn = Mat4::from_translation(joint + Vec3::Y * lift)
+                        * rot_z(swing)
+                        * Mat4::from_translation(-joint);
+                    stage.mesh(*leg, body * turn).tint = SHEEN;
+                }
+            }
+            Hamster::Lacquer {
+                body: shell,
+                eyes,
+                leg,
+            } => {
+                stage.mesh(*shell, body);
+                stage.mesh(*eyes, body).glow = shine;
+                for (x, z, phase) in [
+                    (0.135f32, 0.095f32, 0.0f32),
+                    (-0.14, -0.095, 0.35),
+                    (0.135, -0.095, PI),
+                    (-0.14, 0.095, PI + 0.35),
+                ] {
+                    let swing = 0.75 * power * (gait + phase).sin();
+                    let lift = 0.03 * power * (gait + phase).cos().max(0.0);
+                    stage.mesh(*leg, body * at(x, -0.085 + lift, z) * rot_z(swing));
+                }
+            }
         }
         stage.light(
             BODY + Vec3::new(0.33, 0.1, 0.25),
@@ -75,6 +183,45 @@ impl PartModel for HamsterWheel {
             0.6,
         );
     }
+}
+
+/// The hamster from the file, relative to [`BODY`].
+fn copper(library: &mut Library, assets: Option<&dyn AssetSource>) -> Option<Hamster> {
+    let mut hulls = file::load(assets, "hamster", [0.0; 3])?;
+    for hull in &mut hulls {
+        file::transform(hull, rot_y(FRAC_PI_2));
+        file::fit(
+            hull,
+            Vec3::new(-0.36, -0.22, -0.20),
+            Vec3::new(0.36, 0.23, 0.20),
+        );
+        file::merge_small_sections(hull);
+        // Lacquered copper: the dark room would leave a mirror black.
+        for section in &mut hull.sections {
+            section.material.metallic *= 0.45;
+            section.material.clearcoat = 0.4;
+        }
+    }
+    let legs = LIMBS.map(|limb| {
+        library.levels(
+            hulls
+                .iter_mut()
+                .map(|hull| file::cut_out(hull, |p| limb.has(p))),
+        )
+    });
+    Some(Hamster::Copper {
+        body: library.levels(hulls),
+        eyes: library.mesh(|b| {
+            b.material(materials::lamp(0x43D8F5, 5.0));
+            for z in [-1.0f32, 1.0] {
+                let out = Vec3::new(0.79, 0.09, z * 0.475).normalize();
+                let turn = Mat4::from_quat(Quat::from_rotation_arc(Vec3::Z, out));
+                let place = Mat4::from_translation(Vec3::new(0.303, 0.058, z * 0.092));
+                b.place(place * turn, |b| b.dome(0.024, 0.009, 3, 18));
+            }
+        }),
+        legs,
+    })
 }
 
 fn stand(b: &mut MeshBuilder) {
@@ -386,6 +533,33 @@ fn leg(b: &mut MeshBuilder) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kit::validate;
+    use pf_scene::assets::DirAssets;
+
+    #[test]
+    fn copper_hamster_has_four_legs_that_reach_the_track() {
+        let assets = DirAssets::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets"));
+        let mut library = Library::default();
+        let Some(Hamster::Copper { body, legs, .. }) = copper(&mut library, Some(&assets)) else {
+            panic!("no model");
+        };
+        let mesh = |mesh: Mesh| &library.meshes()[mesh.id.0 as usize];
+        let total = validate(mesh(body)).unwrap().triangles;
+        for (leg, limb) in legs.into_iter().zip(&LIMBS) {
+            let mut lowest = Vec3::INFINITY;
+            for levels in [Some(leg.id), mesh(leg).coarse].into_iter().flatten() {
+                let report = validate(&library.meshes()[levels.0 as usize]).unwrap();
+                lowest = lowest.min(report.min);
+                assert!(report.max.y < 0.0 && report.max.x - report.min.x < 0.25);
+                assert!(report.min.z * limb.side > -0.21);
+            }
+            let share = validate(mesh(leg)).unwrap().triangles as f32 / total as f32;
+            assert!((0.03..0.3).contains(&share), "{share}");
+            assert!(lowest.y < -0.17, "{lowest}");
+        }
+        // Without the file there is another hamster.
+        assert!(copper(&mut library, None).is_none());
+    }
 
     #[test]
     fn paws_reach_the_track() {

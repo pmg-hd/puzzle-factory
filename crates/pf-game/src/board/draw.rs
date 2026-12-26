@@ -13,6 +13,19 @@ use pf_ui::{ButtonKind, Icon, IconButton, Rect, Ui};
 /// Size of the buttons next to a selected part.
 const BUTTON: f32 = 44.0;
 const BUTTON_TOUCH: f32 = 50.0;
+/// Seconds that the buttons stay where they are after one was used: the part
+/// may have grown under them, and the next tap must not miss.
+const BAR_STAYS: f32 = 1.2;
+
+/// The buttons next to the selection while they are in use.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct HeldBar {
+    selection: u64,
+    bar: Rect,
+    /// Where the selection was on the screen.
+    at: Vec2,
+    until: f32,
+}
 
 impl Board {
     /// The machine with whatever is being dragged at its new place.
@@ -372,11 +385,28 @@ impl Board {
         if bar.y < view.y {
             bar.y = area.bottom() + clear;
         }
-        let bar = bar.clamp_into(view);
-        let id = ui.id(("part buttons", self.selection_key()));
+        let mut bar = bar.clamp_into(view);
+        let selection = self.selection_key();
+        let at = match self.selected_part() {
+            Some(part) => self.camera.to_screen(part.pos),
+            None => area.center(),
+        };
+        if let Some(held) = self.held_bar.filter(|held| held.selection == selection) {
+            if held.until > self.clock && held.at.distance(at) < 40.0 {
+                bar = held.bar;
+            } else {
+                self.held_bar = None;
+                // Appears anew where it belongs instead of jumping there.
+                self.bar_moves += u32::from(held.bar.min().distance(bar.min()) > 4.0);
+            }
+        }
+        let id = ui.id(("part buttons", selection, self.bar_moves));
         let appear = ui.animate_from(id, 0, 0.0, 1.0, 14.0);
+        let place = bar;
         let bar = bar.translate(vec2(0.0, 8.0 * (1.0 - appear)));
         let mut chosen = None;
+        let mut again = None;
+        let mut in_use = false;
         ui.faded(appear, |ui| {
             ui.panel_radius(bar.expand(6.0), 14.0);
             let mut row = bar.row(gap);
@@ -388,11 +418,37 @@ impl Board {
                 let button = IconButton::new(icon, t(key)).kind(kind);
                 let rect = row.next(size);
                 self.buttons.push((key, rect));
-                if button.show(ui, rect).clicked {
+                let response = button.show(ui, rect);
+                in_use |= response.held || response.clicked;
+                if response.clicked {
                     chosen = Some(action);
+                }
+                if matches!(action, Do::Left | Do::Right)
+                    && let Some(time) = ui.repeat(&response)
+                {
+                    again = Some((action, time));
                 }
             }
         });
+        if in_use {
+            let until = self.clock + BAR_STAYS;
+            self.held_bar = Some(HeldBar {
+                selection,
+                bar: place,
+                at,
+                until,
+            });
+        }
+        if let Some((action, time)) = again {
+            let direction = if matches!(action, Do::Left) {
+                1.0
+            } else {
+                -1.0
+            };
+            let event = self.turn_far(direction, rules);
+            // Once is enough to hear that there is no room.
+            events.extend(event.filter(|e| time == 1 || *e == BoardEvent::Adjusted));
+        }
         events.extend(match chosen {
             Some(Do::Left) => self.turn(1.0, rules),
             Some(Do::Right) => self.turn(-1.0, rules),

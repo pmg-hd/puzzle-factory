@@ -8,7 +8,7 @@
     "es": {
       "title": "Correo aéreo",
       "objective": "Haz sonar la campana al otro lado del muro.",
-      "hint": "Un globo puede llevar un cubo, incluso con una pelota de tenis dentro. Deja que el ventilador lo entregue."
+      "hint": "Un globo puede llevar un balde, incluso con una pelota de tenis dentro. Deja que el ventilador lo entregue."
     }
   },
   "room": { "width": 20, "height": 11.25, "theme": "loft" },

@@ -58,12 +58,22 @@ the basket.
 | `format` | Always `1`. |
 | `title`, `objective` | Shown to the player. At most 80 and 500 characters. |
 | `author`, `hint` | Optional; at most 80 and 500 characters. |
-| `translations` | Optional. `title`, `objective` and `hint` by language code. |
+| `translations` | Optional. `title`, `objective` and `hint` by language code; at most 20 languages. |
 | `room` | Optional; see below. |
 | `machine` | Parts and links that the player cannot change. |
 | `stock` | What the player may add. |
-| `goals` | At least one. The level is solved once all of them were met. |
+| `goals` | One to 20. The level is solved once all of them were met. |
 | `solution` | Optional reference solution: what the player would add. Its size is also the par of the level. |
+
+`format`, `title`, `objective`, `machine` and `goals` have to be there. Fields that
+the game does not know are ignored.
+
+### Translations
+
+The game speaks English (`en`) and Spanish (`es`). A level written in one of them
+only needs the other one under `translations`. Fields fall back one by one: what is
+missing or empty in a translation is shown as the level's own text, so a translation
+may consist of a title alone.
 
 ### Room
 
@@ -135,6 +145,51 @@ Goals refer to parts of `machine`. A goal that was met stays met.
 | `activate` | `part` | The part does its thing: a lamp shines, a bell rings, a motor turns... |
 | `destroy` | `part` | The part is gone: a popped balloon, a blown up wall, a burst rocket. |
 | `reach` | `part`, `min`, `max` | The centre of the part enters the area between two corners. |
+
+## Limits
+
+A file may have 2 MiB, 400 parts and 400 links, both including the solution, and 100
+different items of up to 99 each in the bin. Parts and areas that lie further outside
+than a room of the largest size (80 by 45 metres) count as damage.
+
+## Problems
+
+Reading a level and checking it are two steps, and neither of them ever panics,
+whatever the file contains.
+
+`Level::from_json` returns a `LevelError` if the text cannot be read at all:
+
+| Error | Meaning |
+| --- | --- |
+| `TooLarge` | More than 2 MiB. |
+| `NotALevel` | JSON, but without a `format`. |
+| `UnsupportedFormat` | Made by a newer version of the game. |
+| `Malformed` | Not valid JSON, an unknown part or a wrong type, with line and column. |
+
+`Level::validate` returns every `LevelProblem` of a level that was read; an empty list
+means that it is ready to be played:
+
+| Problem | Meaning |
+| --- | --- |
+| `UnsupportedFormat`, `BadRoomSize`, `BadGravity`, `TooManyTranslations`, `TooMany` | A value is outside the limits. |
+| `NoTitle`, `TextTooLong`, `TranslationTooLong` | A text is missing or too long. |
+| `Part` | With a `PartProblem`: the id is used twice, the numbers are invalid, the part cannot be turned, flipped or resized like that, it is outside the room, or it overlaps another one. |
+| `Link` | With a `LinkProblem`: a part is missing, the sockets do not fit or are taken, or the link is too long. |
+| `FixedLinkOnSolution` | A link of `machine` leads to a part of `solution`. |
+| `NoGoals`, `Goal` | No goal, or one with a `GoalProblem`: the part is missing, never moves, cannot be activated or destroyed, and so on. |
+| `TooMuchStock`, `StockListedTwice`, `StockTooSmall` | The bin has too many of an item, lists it twice, or has less than the solution needs. |
+
+The types carry data instead of sentences, so that the game can explain them in the
+language of the player. Their `Display` texts are English and meant for tools and
+logs. `LevelProblem::is_damage` separates damaged levels, which the game refuses to
+open, from unfinished ones, which can still be edited.
+
+## Sharing
+
+A level can be sent as a file or as text. The text is the marker `PuzzleFactory1:`
+followed by the JSON, compressed with zlib and encoded in URL-safe Base64 without
+padding. The game finds the marker anywhere in a message and ignores line breaks. See
+`crates/pf-game/src/share.rs`.
 
 ## Campaign index
 

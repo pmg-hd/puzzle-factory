@@ -67,6 +67,14 @@ impl Ui {
         }
     }
 
+    /// Lets the messages go that were already on screen, because they were
+    /// about something that is left behind. One of this frame stays.
+    pub fn retire_toasts(&mut self) {
+        for toast in self.toasts.iter_mut().filter(|t| t.y.is_some()) {
+            toast.left = 0.0;
+        }
+    }
+
     /// Keeps the toasts of this frame below `y`, for example under a tool bar.
     pub fn toasts_below(&mut self, y: f32) {
         self.toast_top = self.toast_top.max(y);

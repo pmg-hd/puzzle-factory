@@ -16,6 +16,7 @@ flate2 = "1"
 glam.workspace = true
 half = "2"
 image = { workspace = true, features = ["exr", "hdr"] }
+meshopt = "0.7"
 pf-scene.workspace = true
 rayon = "1"
 serde_json.workspace = true

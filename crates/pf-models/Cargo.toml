@@ -16,6 +16,7 @@ workspace = true
 bytemuck.workspace = true
 earcutr = "0.5"
 glam.workspace = true
+log.workspace = true
 pf-core.workspace = true
 pf-scene.workspace = true
 

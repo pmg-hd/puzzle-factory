@@ -2,17 +2,24 @@
 //!
 //! Everything is a JSON file in the folder that SDL recommends. Writing goes
 //! through a temporary file, because the process may end halfway, and reading
-//! accepts whatever is still usable.
+//! accepts whatever is still usable. What cannot be used at all is put aside
+//! instead of being overwritten. Another game may run in the same folder, so
+//! progress and settings are read again before they are written.
 
+use crate::graphics::Measured;
 use crate::i18n::Lang;
 use pf_core::{Level, LevelProblem, Machine};
 use pf_render::Quality;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::io;
+use std::fs::{File, TryLockError};
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::Duration;
 
 /// Where the window was, in the units of the desktop.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -25,23 +32,15 @@ pub struct Placement {
     pub maximized: bool,
 }
 
-/// [`Quality`] for the settings file.
+/// The quality of the graphics that the player asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Detail {
+    /// What the device can keep up with, see [`crate::graphics`].
+    Automatic,
     Low,
     Medium,
     High,
-}
-
-impl From<Detail> for Quality {
-    fn from(detail: Detail) -> Self {
-        match detail {
-            Detail::Low => Quality::Low,
-            Detail::Medium => Quality::Medium,
-            Detail::High => Quality::High,
-        }
-    }
 }
 
 impl From<Quality> for Detail {
@@ -62,6 +61,8 @@ pub struct Settings {
     pub music: f32,
     pub effects: f32,
     pub quality: Detail,
+    /// What the automatic choice of the quality came to.
+    pub measured: Option<Measured>,
     pub vsync: bool,
     pub render_scale: f32,
     pub fullscreen: bool,
@@ -82,7 +83,8 @@ impl Default for Settings {
             master: volumes.master,
             music: volumes.music,
             effects: volumes.sfx,
-            quality: render.quality.into(),
+            quality: Detail::Automatic,
+            measured: None,
             vsync: render.vsync,
             render_scale: render.render_scale,
             fullscreen: true,
@@ -110,14 +112,6 @@ impl Settings {
         fix(&mut self.render_scale, 0.5, 1.5, 1.0);
         fix(&mut self.ui_scale, 0.75, 1.5, 1.0);
         self
-    }
-
-    pub fn render(&self) -> pf_render::Settings {
-        pf_render::Settings {
-            quality: self.quality.into(),
-            vsync: self.vsync,
-            render_scale: self.render_scale,
-        }
     }
 
     pub fn volumes(&self) -> pf_audio::Volumes {
@@ -164,17 +158,27 @@ impl Progress {
     pub fn of(&self, level: &str) -> Achieved {
         self.levels.get(level).copied().unwrap_or_default()
     }
+
+    fn add(&mut self, other: Progress) {
+        for (level, achieved) in other.levels {
+            let best = self.of(&level).merge(achieved);
+            self.levels.insert(level, best);
+        }
+    }
+}
+
+type Object = Map<String, Value>;
+
+/// The fields of a value, with the numbers as they are written in a file.
+fn fields_of(value: &impl Serialize) -> Object {
+    let text = serde_json::to_string(value).unwrap_or_default();
+    serde_json::from_str(&text).unwrap_or_default()
 }
 
 /// Reads as much as possible: a field with an unusable value keeps its
 /// default without spoiling the others.
-fn read_tolerant<T: Serialize + DeserializeOwned + Default>(text: &str) -> T {
-    let default = T::default();
-    let (Ok(Value::Object(mut best)), Ok(Value::Object(saved))) =
-        (serde_json::to_value(&default), serde_json::from_str(text))
-    else {
-        return default;
-    };
+fn read_tolerant<T: Serialize + DeserializeOwned + Default>(saved: Object) -> T {
+    let mut best = fields_of(&T::default());
     for (key, value) in saved {
         let before = best.insert(key.clone(), value);
         if T::deserialize(&Value::Object(best.clone())).is_err() {
@@ -184,7 +188,22 @@ fn read_tolerant<T: Serialize + DeserializeOwned + Default>(text: &str) -> T {
             };
         }
     }
-    serde_json::from_value(Value::Object(best)).unwrap_or(default)
+    serde_json::from_value(Value::Object(best)).unwrap_or_default()
+}
+
+/// Virus scanners and backup tools on Windows keep files to themselves for a
+/// moment.
+fn patiently<T>(mut action: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    let mut retries = if cfg!(windows) { 5 } else { 0 };
+    loop {
+        match action() {
+            Err(error) if retries > 0 && error.kind() != io::ErrorKind::NotFound => {
+                retries -= 1;
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            done => return done,
+        }
+    }
 }
 
 pub fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -192,10 +211,20 @@ pub fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
         std::fs::create_dir_all(folder)?;
     }
     let mut draft = path.as_os_str().to_owned();
-    draft.push(".tmp");
+    // Two games may write at the same time.
+    draft.push(format!(".{}.tmp", std::process::id()));
     let draft = PathBuf::from(draft);
-    std::fs::write(&draft, bytes)?;
-    std::fs::rename(&draft, path)
+    let written = File::create(&draft)
+        .and_then(|mut file| {
+            file.write_all(bytes)?;
+            // Otherwise a power cut may leave the new name without its content.
+            file.sync_all()
+        })
+        .and_then(|()| patiently(|| std::fs::rename(&draft, path)));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&draft);
+    }
+    written
 }
 
 /// A name that is safe as a file name on every system.
@@ -214,6 +243,13 @@ fn file_name(name: &str) -> String {
     if safe.is_empty() { "_".into() } else { safe }
 }
 
+/// Tells names apart that look the same as file names (FNV-1a).
+fn checksum(text: &str) -> u32 {
+    text.bytes().fold(0x811c_9dc5, |hash, byte| {
+        (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
+    })
+}
+
 /// Work in the editor that was not saved when the program ended.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Unsaved {
@@ -223,69 +259,245 @@ pub struct Unsaved {
     pub level: Level,
 }
 
+/// The settings as this program knows them.
+#[derive(Clone, Debug, Default)]
+struct Known {
+    /// Those of the player, as far as they were saved.
+    saved: Object,
+    /// Those in use at the last time of saving. They differ from the others
+    /// by what the command line said.
+    used: Object,
+}
+
+/// The file with unsaved work that belongs to this program alone.
+#[derive(Debug)]
+struct Slot {
+    name: String,
+    /// Locked until the program ends.
+    _lock: File,
+}
+
 /// The save folder. Without one, as in screenshot mode, nothing is kept.
 #[derive(Clone, Debug, Default)]
 pub struct Store {
     folder: Option<PathBuf>,
+    known: RefCell<Known>,
+    slot: Option<Rc<Slot>>,
+    /// Why something could not be written, until somebody asks.
+    trouble: RefCell<Option<String>>,
 }
 
 impl Store {
     pub fn new(folder: Option<PathBuf>) -> Self {
-        Self { folder }
-    }
-
-    fn read(&self, name: &str) -> Option<String> {
-        std::fs::read_to_string(self.folder.as_ref()?.join(name)).ok()
-    }
-
-    fn write(&self, name: &str, value: &impl Serialize) {
-        let Some(folder) = &self.folder else { return };
-        let written = serde_json::to_vec_pretty(value)
-            .map_err(io::Error::other)
-            .and_then(|json| write_atomically(&folder.join(name), &json));
-        if let Err(error) = written {
-            log::warn!("{name} was not saved: {error}");
+        Self {
+            folder,
+            ..Self::default()
         }
+    }
+
+    /// Finds a file for unsaved work that no other running game uses, and
+    /// takes over what one that is gone has left.
+    pub fn claim(mut self) -> Self {
+        let Some(folder) = self.folder.clone() else {
+            return self;
+        };
+        let _ = std::fs::create_dir_all(&folder);
+        for number in 1..=9 {
+            let name = match number {
+                1 => UNSAVED.to_owned(),
+                n => format!("unsaved-{n}.json"),
+            };
+            let path = folder.join(&name);
+            if self.slot.is_some() && !path.exists() {
+                continue;
+            }
+            let Ok(lock) = File::create(path.with_extension("lock")) else {
+                continue;
+            };
+            // Where files cannot be locked, as on some phones, there is only
+            // one game anyway.
+            if matches!(lock.try_lock(), Err(TryLockError::WouldBlock)) {
+                continue;
+            }
+            match &self.slot {
+                None => self.slot = Some(Rc::new(Slot { name, _lock: lock })),
+                Some(own) => {
+                    let own = folder.join(&own.name);
+                    if !own.exists() {
+                        let _ = std::fs::rename(path, own);
+                    }
+                }
+            }
+        }
+        self
+    }
+
+    fn unsaved_name(&self) -> &str {
+        self.slot.as_ref().map_or(UNSAVED, |slot| &slot.name)
+    }
+
+    /// The text of a file, or `None` if there is no such file.
+    fn read(&self, name: &str) -> io::Result<Option<String>> {
+        let Some(folder) = &self.folder else {
+            return Ok(None);
+        };
+        match patiently(|| std::fs::read_to_string(folder.join(name))) {
+            Ok(text) => Ok(Some(text)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn read_object(&self, name: &str) -> io::Result<Option<Object>> {
+        let Some(text) = self.read(name)? else {
+            return Ok(None);
+        };
+        Ok(Some(serde_json::from_str(&text)?))
+    }
+
+    fn write(&self, name: &str, value: &impl Serialize) -> io::Result<()> {
+        let Some(folder) = &self.folder else {
+            return Ok(());
+        };
+        let path = folder.join(name);
+        let json = serde_json::to_vec_pretty(value)?;
+        // Most of the time nothing has changed.
+        if std::fs::read(&path).is_ok_and(|old| old == json) {
+            return Ok(());
+        }
+        write_atomically(&path, &json)
+    }
+
+    /// Keeps a file that cannot be used, before a new one takes its place.
+    fn put_aside(&self, name: &str, why: &io::Error) -> io::Result<()> {
+        let Some(folder) = &self.folder else {
+            return Ok(());
+        };
+        let path = folder.join(name);
+        let mut aside = path.with_extension("damaged");
+        for number in 2..10 {
+            if !aside.exists() {
+                break;
+            }
+            aside = path.with_extension(format!("damaged-{number}"));
+        }
+        log::warn!(
+            "{name} cannot be used and becomes {}: {why}",
+            aside.display()
+        );
+        patiently(|| std::fs::rename(&path, &aside))
+    }
+
+    /// Notes when something was not written. Returns whether it was.
+    fn check(&self, name: &str, written: io::Result<()>) -> bool {
+        if let Err(error) = &written {
+            log::warn!("{name} was not saved: {error}");
+            *self.trouble.borrow_mut() = Some(error.to_string());
+        }
+        written.is_ok()
+    }
+
+    /// Why something could not be written since the last time.
+    pub fn take_trouble(&self) -> Option<String> {
+        self.trouble.take()
     }
 
     pub fn settings(&self) -> Settings {
-        let text = self.read("settings.json").unwrap_or_default();
-        read_tolerant::<Settings>(&text).sanitised()
+        let saved = self.read_object(SETTINGS).unwrap_or_else(|error| {
+            log::warn!("{SETTINGS}: {error}");
+            None
+        });
+        let settings = read_tolerant::<Settings>(saved.unwrap_or_default()).sanitised();
+        let fields = fields_of(&settings);
+        *self.known.borrow_mut() = Known {
+            saved: fields.clone(),
+            used: fields,
+        };
+        settings
     }
 
+    /// Tells what the command line made of the settings. That is not saved.
+    pub fn use_settings(&self, settings: &Settings) {
+        self.known.borrow_mut().used = fields_of(settings);
+    }
+
+    /// Saves what the player has changed.
     pub fn save_settings(&self, settings: &Settings) {
-        self.write("settings.json", settings);
-    }
-
-    pub fn progress(&self) -> Progress {
-        // One damaged entry must not cost the others.
-        let text = self.read("progress.json").unwrap_or_default();
-        let saved: Value = serde_json::from_str(&text).unwrap_or_default();
-        let levels = saved.get("levels").and_then(Value::as_object);
-        let levels = levels
-            .into_iter()
-            .flatten()
-            .filter_map(|(id, value)| Some((id.clone(), Achieved::deserialize(value).ok()?)));
-        Progress {
-            levels: levels.collect(),
+        let used = fields_of(settings);
+        let mut known = self.known.borrow_mut();
+        let (found, ready) = match self.read_object(SETTINGS) {
+            Ok(found) => (found, Ok(())),
+            Err(error) => (None, self.put_aside(SETTINGS, &error)),
+        };
+        let mut saved = known.saved.clone();
+        saved.extend(found.unwrap_or_default());
+        for (key, value) in &used {
+            if known.used.get(key) != Some(value) {
+                saved.insert(key.clone(), value.clone());
+            }
+        }
+        let written = ready.and_then(|()| self.write(SETTINGS, &saved));
+        if self.check(SETTINGS, written) {
+            *known = Known { saved, used };
         }
     }
 
-    pub fn save_progress(&self, progress: &Progress) {
-        self.write("progress.json", progress);
+    fn saved_progress(&self) -> io::Result<Progress> {
+        let saved = self.read_object(PROGRESS)?.unwrap_or_default();
+        let levels = match saved.get("levels") {
+            None => return Ok(Progress::default()),
+            Some(Value::Object(levels)) => levels,
+            Some(_) => return Err(io::ErrorKind::InvalidData.into()),
+        };
+        // One damaged entry must not cost the others.
+        let levels = levels
+            .iter()
+            .filter_map(|(id, value)| Some((id.clone(), Achieved::deserialize(value).ok()?)));
+        Ok(Progress {
+            levels: levels.collect(),
+        })
+    }
+
+    pub fn progress(&self) -> Progress {
+        self.saved_progress().unwrap_or_else(|error| {
+            log::warn!("{PROGRESS}: {error}");
+            Progress::default()
+        })
+    }
+
+    /// Changes the progress and saves it, together with what is only in the
+    /// file: another game may have written there.
+    pub fn update_progress(&self, progress: &mut Progress, change: impl FnOnce(&mut Progress)) {
+        let ready = match self.saved_progress() {
+            Ok(saved) => {
+                progress.add(saved);
+                Ok(())
+            }
+            Err(error) => self.put_aside(PROGRESS, &error),
+        };
+        change(progress);
+        let written = ready.and_then(|()| self.write(PROGRESS, progress));
+        self.check(PROGRESS, written);
     }
 
     fn build_name(level: &str) -> String {
-        format!("machines/{}.json", file_name(level))
+        // Different levels must not end up with the same file.
+        let mut name = file_name(level);
+        if name != level {
+            name = format!("{name}-{:08x}", checksum(level));
+        }
+        format!("machines/{name}.json")
     }
 
     /// What the player had built in a level.
     pub fn build(&self, level: &str) -> Option<Machine> {
-        serde_json::from_str(&self.read(&Self::build_name(level))?).ok()
+        let text = self.read(&Self::build_name(level)).ok()??;
+        serde_json::from_str(&text).ok()
     }
 
     pub fn save_build(&self, level: &str, build: &Machine) {
-        self.write(&Self::build_name(level), build);
+        let name = Self::build_name(level);
+        self.check(&name, self.write(&name, build));
     }
 
     /// The levels made by the player as `(file name, level)`, sorted by name.
@@ -319,7 +531,10 @@ impl Store {
 
     /// An unused file name for a new level.
     pub fn new_level_name(&self, title: &str) -> String {
+        // Leaves space for a number, and for the prefix of `own_id`.
+        const LONGEST: usize = 60;
         let mut base = title_name(title);
+        base.truncate(LONGEST);
         if base.is_empty() {
             base = "level".into();
         }
@@ -333,9 +548,16 @@ impl Store {
             .unwrap_or(base)
     }
 
+    /// The names come from [`Store::own_levels`] or [`Store::new_level_name`].
+    /// Files that the player put there may be called anything, and have to be
+    /// found again under that very name.
     fn level_path(&self, name: &str) -> Option<PathBuf> {
-        let file = format!("{}.json", file_name(name));
-        Some(self.levels_folder()?.join(file))
+        let file = if name.is_empty() || name.contains(['/', '\\', ':']) {
+            file_name(name)
+        } else {
+            name.to_owned()
+        };
+        Some(self.levels_folder()?.join(format!("{file}.json")))
     }
 
     /// Where the levels of the player are.
@@ -383,19 +605,21 @@ impl Store {
     }
 
     /// Keeps a copy of what the editor holds, in case the program ends before
-    /// it is saved.
-    pub fn keep_unsaved(&self, unsaved: &Unsaved) {
-        self.write(UNSAVED, unsaved);
+    /// it is saved. Returns whether that worked.
+    pub fn keep_unsaved(&self, unsaved: &Unsaved) -> bool {
+        let name = self.unsaved_name();
+        self.check(name, self.write(name, unsaved))
     }
 
     pub fn forget_unsaved(&self) {
         if let Some(folder) = &self.folder {
-            let _ = std::fs::remove_file(folder.join(UNSAVED));
+            let _ = std::fs::remove_file(folder.join(self.unsaved_name()));
         }
     }
 
     pub fn unsaved(&self) -> Option<Unsaved> {
-        let unsaved: Unsaved = serde_json::from_str(&self.read(UNSAVED)?).ok()?;
+        let text = self.read(self.unsaved_name()).ok()??;
+        let unsaved: Unsaved = serde_json::from_str(&text).ok()?;
         let damaged = unsaved.level.validate().iter().any(LevelProblem::is_damage);
         (!damaged).then_some(unsaved)
     }
@@ -413,6 +637,8 @@ impl Store {
     }
 }
 
+const SETTINGS: &str = "settings.json";
+const PROGRESS: &str = "progress.json";
 const UNSAVED: &str = "unsaved.json";
 
 /// Name under which builds and progress of the player's own level are kept.
@@ -429,7 +655,20 @@ fn title_name(title: &str) -> String {
         .map(plain_letter)
         .collect();
     let name = file_name(&plain.replace(' ', "-"));
-    name.trim_matches('_').to_owned()
+    let name = name.trim_matches('_');
+    if is_device(name) {
+        return format!("level-{name}");
+    }
+    name.to_owned()
+}
+
+/// Names that Windows does not allow for files.
+fn is_device(name: &str) -> bool {
+    let port = |kind| {
+        name.strip_prefix(kind)
+            .is_some_and(|n| n.len() == 1 && n.as_bytes()[0].is_ascii_digit())
+    };
+    ["con", "prn", "aux", "nul"].contains(&name) || port("com") || port("lpt")
 }
 
 /// The letter without its accent.
@@ -482,6 +721,10 @@ mod tests {
             language: Some(Lang::Es),
             music: 0.25,
             quality: Detail::Low,
+            measured: Some(Measured {
+                device: "Some GPU".into(),
+                level: crate::graphics::Level::Least,
+            }),
             window: Some(Placement {
                 x: -5,
                 w: 900,
@@ -566,6 +809,62 @@ mod tests {
     }
 
     #[test]
+    fn long_titles_do_not_run_out_of_names() {
+        let store = Temporary::new("long");
+        let level = Level::empty("x".repeat(80), "");
+        let build = |id| Machine {
+            parts: vec![Placed::new(id, PartKind::Crate, 1.0, 2.0)],
+            links: Vec::new(),
+        };
+        let mut names = Vec::new();
+        for n in 1..=12 {
+            let name = store.0.new_level_name(&level.title);
+            store.0.save_level(&name, &level).unwrap();
+            store.0.save_build(&own_id(&name), &build(n));
+            names.push(name);
+        }
+        assert_eq!(store.0.own_levels().len(), 12);
+        for (name, n) in names.iter().zip(1..) {
+            assert_eq!(store.0.build(&own_id(name)), Some(build(n)));
+        }
+        let level = Level::empty("x".repeat(80), "Me");
+        store.0.keep_unsaved(&Unsaved { file: None, level });
+        assert!(store.0.adopt_unsaved().is_some());
+        assert_eq!(store.0.own_levels().len(), 13);
+    }
+
+    #[test]
+    fn files_of_any_name_stay_themselves() {
+        let store = Temporary::new("names");
+        let titles = |store: &Temporary| -> Vec<(String, String)> {
+            let levels = store.0.own_levels().into_iter();
+            levels.map(|(name, level)| (name, level.title)).collect()
+        };
+        std::fs::create_dir_all(store.0.levels_folder().unwrap()).unwrap();
+        let other = Level::empty("Precious", "");
+        store.put("levels/my_level.json", &other.to_json());
+        for name in ["my level", "Café (1)", "a.b"] {
+            let file = format!("levels/{name}.json");
+            store.put(&file, &Level::empty("Unwanted", "").to_json());
+            let mut level = Level::empty("Changed", "");
+            store.0.save_level(name, &level).unwrap();
+            assert!(titles(&store).contains(&(name.into(), "Changed".into())));
+            assert_eq!(titles(&store).len(), 2);
+            store.0.save_build(&own_id(name), &Machine::default());
+            assert_eq!(store.0.build(&own_id("my_level")), None);
+            level.title = "New name".into();
+            let new = store.0.rename_level(name, &level).unwrap();
+            assert_eq!(store.0.build(&own_id(&new)), Some(Machine::default()));
+            store.0.delete_level(&new);
+            assert_eq!(titles(&store), [("my_level".into(), "Precious".into())]);
+        }
+        // Nothing gets out of the folder.
+        let level = Level::empty("Outside", "");
+        store.0.save_level("../outside", &level).unwrap();
+        assert_eq!(titles(&store).len(), 2);
+    }
+
+    #[test]
     fn unsaved_work_is_found_again() {
         let store = Temporary::new("unsaved").0.clone();
         assert_eq!(store.unsaved(), None);
@@ -578,6 +877,135 @@ mod tests {
         assert_eq!(store.adopt_unsaved().as_deref(), Some("One"));
         assert_eq!(store.unsaved(), None);
         assert_eq!(store.own_levels(), [("one".to_owned(), unsaved.level)]);
+    }
+
+    #[test]
+    fn levels_are_not_named_like_devices() {
+        for (title, name) in [
+            ("Con", "level-con"),
+            ("LPT1", "level-lpt1"),
+            ("Comet", "comet"),
+        ] {
+            assert_eq!(title_name(title), name);
+        }
+    }
+
+    fn solved(store: &Store, progress: &mut Progress, level: &str) {
+        store.update_progress(progress, |p| {
+            let solved = Achieved {
+                solved: true,
+                ..Achieved::default()
+            };
+            p.levels.insert(level.to_owned(), solved);
+        });
+    }
+
+    #[test]
+    fn damaged_progress_is_put_aside() {
+        let store = Temporary::new("damaged");
+        let text = r#"{"levels":{"a":{"solved":true},"b":{"sol"#;
+        store.put("progress.json", text);
+        let mut progress = store.0.progress();
+        assert_eq!(progress, Progress::default());
+        solved(&store.0, &mut progress, "c");
+        assert_eq!(store.0.progress().levels.len(), 1);
+        let folder = store.0.folder.clone().unwrap();
+        let kept = |name: &str| std::fs::read_to_string(folder.join(name)).unwrap();
+        assert_eq!(kept("progress.damaged"), text);
+        store.put("progress.json", "");
+        solved(&store.0, &mut progress, "d");
+        assert_eq!(kept("progress.damaged"), text);
+        assert_eq!(kept("progress.damaged-2"), "");
+        assert_eq!(store.0.progress().levels.len(), 2);
+        store.put("settings.json", "\0\0\0");
+        store.0.save_settings(&store.0.settings());
+        assert_eq!(kept("settings.damaged"), "\0\0\0");
+    }
+
+    #[test]
+    fn two_games_add_to_the_same_progress() {
+        let first = Temporary::new("two");
+        let second = Store::new(first.0.folder.clone());
+        let (mut a, mut b) = (first.0.progress(), second.progress());
+        solved(&second, &mut b, "over_the_wall");
+        solved(&first.0, &mut a, "mind_the_gap");
+        assert_eq!(first.0.progress().levels.len(), 2);
+        // What is removed stays away.
+        first.0.update_progress(&mut a, |p| {
+            p.levels.remove("over_the_wall");
+        });
+        assert_eq!(first.0.progress().levels.len(), 1);
+    }
+
+    #[test]
+    fn two_games_keep_their_unsaved_work_apart() {
+        let temporary = Temporary::new("slots");
+        let folder = &temporary.0.folder;
+        let unsaved = |title: &str| Unsaved {
+            file: None,
+            level: Level::empty(title, ""),
+        };
+        let first = Store::new(folder.clone()).claim();
+        assert!(first.keep_unsaved(&unsaved("One")));
+        let second = Store::new(folder.clone()).claim();
+        assert_eq!(second.unsaved(), None);
+        assert!(second.keep_unsaved(&unsaved("Two")));
+        assert_eq!(first.unsaved(), Some(unsaved("One")));
+        first.forget_unsaved();
+        drop((first, second));
+        // Work of a game that is gone comes back.
+        let third = Store::new(folder.clone()).claim();
+        assert_eq!(third.unsaved(), Some(unsaved("Two")));
+    }
+
+    #[test]
+    fn the_command_line_does_not_change_the_settings() {
+        let temporary = Temporary::new("overrides");
+        let store = &temporary.0;
+        let players = Settings {
+            quality: Detail::High,
+            fullscreen: true,
+            music: 0.7,
+            ..Settings::default()
+        };
+        store.save_settings(&players);
+        let mut used = store.settings();
+        assert_eq!(used, players);
+        (used.quality, used.fullscreen) = (Detail::Low, false);
+        store.use_settings(&used);
+        used.music = 0.3;
+        store.save_settings(&used);
+        let music = Settings {
+            music: 0.3,
+            ..players
+        };
+        assert_eq!(Store::new(store.folder.clone()).settings(), music);
+        // The player's own changes count, there and back.
+        for quality in [Detail::Medium, Detail::Low] {
+            used.quality = quality;
+            store.save_settings(&used);
+            let read = Store::new(store.folder.clone()).settings();
+            assert_eq!((read.quality, read.fullscreen), (quality, true));
+        }
+    }
+
+    #[test]
+    fn failures_are_noticed_and_leave_nothing_behind() {
+        let temporary = Temporary::new("failures");
+        let folder = temporary.0.folder.clone().unwrap();
+        // A file cannot take the place of a folder.
+        std::fs::create_dir_all(folder.join("unsaved.json/x")).unwrap();
+        let unsaved = Unsaved {
+            file: None,
+            level: Level::empty("One", ""),
+        };
+        assert!(!temporary.0.keep_unsaved(&unsaved));
+        assert!(temporary.0.take_trouble().is_some());
+        assert_eq!(temporary.0.take_trouble(), None);
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
+        std::fs::remove_dir_all(folder.join("unsaved.json")).unwrap();
+        assert!(temporary.0.keep_unsaved(&unsaved));
+        assert_eq!(temporary.0.take_trouble(), None);
     }
 
     #[test]

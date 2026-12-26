@@ -98,7 +98,8 @@ pub fn panel(cx: &mut Context, area: Rect, draft: &mut Draft, custom: &mut bool)
             let label = rect.cut_left(58.0);
             let style = TextStyle::new(13.0).fit(0.75);
             ui.label(label.inset_xy(4.0, 0.0), t(id), style);
-            let text = tf("room.metres", &[("size", &format!("{}", *value))]);
+            let digits = if value.fract() == 0.0 { 0 } else { 2 };
+            let text = tf("room.metres", &[("size", &i18n::number(*value, digits))]);
             // The presets may be a little smaller than whole metres.
             Stepper::new(id, value, least.min(*value)..=most)
                 .value_text(text)
@@ -146,7 +147,7 @@ pub fn panel(cx: &mut Context, area: Rect, draft: &mut Draft, custom: &mut bool)
         }
         if own {
             let rect = column.cut_top(row);
-            let text = format!("{:.1}", room.gravity);
+            let text = i18n::number(room.gravity, 1);
             Slider::new("gravity", &mut room.gravity, 0.0..=STRONGEST)
                 .step(0.1)
                 .value_text(text)

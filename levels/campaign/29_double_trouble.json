@@ -8,7 +8,7 @@
     "es": {
       "title": "Doble problema",
       "objective": "Lleva la bola de bolos a la canasta.",
-      "hint": "Vienen dos bolas. Un interruptor de paleta se encendería y se apagaría; un botón se queda pulsado. Y fíjate hacia dónde gira el motor."
+      "hint": "Vienen dos bolas. Un interruptor de paleta se encendería y se apagaría; un botón se queda presionado. Y fíjate hacia dónde gira el motor."
     }
   },
   "room": { "width": 20, "height": 11.25, "theme": "night" },

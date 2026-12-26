@@ -41,9 +41,15 @@ pub use gears::teeth;
 
 use crate::model::{Library, Mesh, PartModel, Stage};
 use pf_core::PartKind;
+use pf_scene::AssetSource;
 
-/// Creates the model of a part.
-pub fn build(kind: PartKind, library: &mut Library) -> Box<dyn PartModel> {
+/// Creates the model of a part. The few that come from files look simpler
+/// without `assets`.
+pub fn build(
+    kind: PartKind,
+    library: &mut Library,
+    assets: Option<&dyn AssetSource>,
+) -> Box<dyn PartModel> {
     use PartKind::*;
     match kind {
         BowlingBall => Box::new(balls::bowling_ball(library)),
@@ -63,7 +69,7 @@ pub fn build(kind: PartKind, library: &mut Library) -> Box<dyn PartModel> {
         SmallGear => Box::new(gears::Gear::small(library)),
         LargeGear => Box::new(gears::Gear::large(library)),
         Motor => Box::new(motor::Motor::build(library)),
-        HamsterWheel => Box::new(hamster::HamsterWheel::build(library)),
+        HamsterWheel => Box::new(hamster::HamsterWheel::build(library, assets)),
         Windmill => Box::new(windmill::Windmill::build(library)),
         Generator => Box::new(generator::Generator::build(library)),
         Outlet => Box::new(electrics::Outlet::build(library)),
@@ -83,7 +89,7 @@ pub fn build(kind: PartKind, library: &mut Library) -> Box<dyn PartModel> {
         Bucket => Box::new(bucket::bucket(library)),
         Weight => Box::new(rigging::weight(library)),
         Scissors => Box::new(scissors::Scissors::build(library)),
-        BoxingGlove => Box::new(glove::BoxingGlove::build(library)),
+        BoxingGlove => Box::new(glove::BoxingGlove::build(library, assets)),
         Tacks => Box::new(tacks::tacks(library)),
         Domino => Box::new(crates::domino(library)),
         Crate => Box::new(crates::wooden_crate(library)),

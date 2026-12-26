@@ -1,9 +1,9 @@
 //! Who and what the game is made of.
 
-use super::{header, scrim};
+use super::{header, notices, scrim};
 use crate::game::{Context, Go, Screen};
-use crate::i18n::{t, tf};
-use pf_ui::{Rect, ScrollArea, TextStyle, Ui};
+use crate::i18n::{self, t, tf};
+use pf_ui::{Button, Icon, Rect, ScrollArea, TextStyle, Ui};
 
 #[derive(Default)]
 pub struct Credits;
@@ -15,7 +15,7 @@ impl Credits {
 }
 
 /// Translation key of the heading, and `(what, who and under which terms)`.
-/// Names and licences read the same in every language.
+/// Names and licences read the same in every language; anything else is a key.
 type Section = (&'static str, &'static [(&'static str, &'static str)]);
 
 const SECTIONS: &[Section] = &[
@@ -55,6 +55,7 @@ const SECTIONS: &[Section] = &[
                 "ambientCG",
                 "Photographed materials by Lennart Demes, ambientcg.com. CC0 1.0.",
             ),
+            ("Meshy", "credits.meshy"),
             (
                 "Poly Haven",
                 "Panorama \"Workshop\", polyhaven.com. CC0 1.0. Obtained from pmndrs/assets.",
@@ -89,7 +90,8 @@ const SECTIONS: &[Section] = &[
             (
                 "Rust",
                 "The Rust Project Developers, and the authors of sdl3-rs, glam, serde, lewton, \
-                 image, ab_glyph and the libraries they build on. MIT or Apache License 2.0.",
+                 swash, image and the libraries they build on. MIT, Apache License 2.0 and \
+                 similar terms.",
             ),
         ],
     ),
@@ -103,9 +105,19 @@ struct Styles {
 
 const GAP: f32 = 10.0;
 
-fn entry_height(ui: &mut Ui, styles: &Styles, name: &str, text: &str, columns: (f32, f32)) -> f32 {
+fn words(text: &'static str) -> &'static str {
+    if i18n::has(text) { t(text) } else { text }
+}
+
+fn entry_height(
+    ui: &mut Ui,
+    styles: &Styles,
+    name: &str,
+    text: &'static str,
+    columns: (f32, f32),
+) -> f32 {
     let name = ui.measure(name, &styles.name, columns.0).y;
-    let text = ui.measure(text, &styles.text, columns.1).y;
+    let text = ui.measure(words(text), &styles.text, columns.1).y;
     name.max(text) + GAP
 }
 
@@ -122,11 +134,16 @@ impl Screen for Credits {
             text: TextStyle::new(body).color(ui.theme.text_dim).wrap().top(),
         };
         let version = tf("title.version", &[("version", env!("CARGO_PKG_VERSION"))]);
-        let row = Rect {
-            y: area.y - 62.0,
-            h: 40.0,
+        let (height, gap) = if compact { (44.0, 8.0) } else { (52.0, 18.0) };
+        let mut row = Rect {
+            y: area.y - gap - height,
+            h: height,
             ..area
         };
+        let button = Button::secondary(t("notices.title")).icon(Icon::List);
+        let place = row.cut_right(button.width(ui, height));
+        let licences = button.show(ui, place).clicked;
+        row.cut_right(16.0);
         let dim = TextStyle::new(14.0).color(ui.theme.text_faint).right();
         ui.label(row, &version, dim);
         let width = area.w.min(860.0);
@@ -156,7 +173,7 @@ impl Screen for Credits {
                     ui.label(row.cut_left(columns.0), name, styles.name);
                     row.cut_left(14.0);
                     row.w = columns.1;
-                    ui.label(row, text, styles.text);
+                    ui.label(row, words(text), styles.text);
                 }
                 let line = rest.cut_top(14.0);
                 ui.separator(Rect {
@@ -169,6 +186,11 @@ impl Screen for Credits {
             let thanks = styles.name.centered();
             ui.label(rest.cut_top(60.0), t("credits.thanks"), thanks);
         });
-        if back { Go::Back } else { Go::Stay }
+        cx.core.mark("notices", place);
+        match (back, licences) {
+            (true, _) => Go::Back,
+            (_, true) => Go::Open(Box::<notices::Notices>::default()),
+            _ => Go::Stay,
+        }
     }
 }

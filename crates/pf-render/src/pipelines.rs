@@ -85,14 +85,24 @@ pub const ALL_SHADERS: [ShaderInfo; 21] = [
 pub struct Formats {
     /// Scene colour with alpha; guaranteed to be renderable and blendable.
     pub hdr: TextureFormat,
-    pub bloom: TextureFormat,
+    /// Half the size without alpha, or the same as `hdr` where the GPU cannot
+    /// draw to it.
+    pub compact: TextureFormat,
     pub depth: TextureFormat,
-    /// Guaranteed to be sampled with linear filtering, unlike 32-bit depth.
+    /// 16 bits if possible: small, and filtered by every GPU, which is not
+    /// certain for the others.
     pub shadow: TextureFormat,
     /// Linear depth and packed normal.
     pub prepass: TextureFormat,
     pub occlusion: TextureFormat,
     pub mask: TextureFormat,
+}
+
+/// What the lit passes draw to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ColorKind {
+    pub format: TextureFormat,
+    pub samples: SampleCount,
 }
 
 /// Loads compiled shaders in the format of the device.
@@ -346,8 +356,9 @@ impl ScenePipelines {
         loader: &ShaderLoader,
         formats: &Formats,
         quality: Quality,
-        samples: SampleCount,
+        target: ColorKind,
     ) -> Result<Self> {
+        let ColorKind { format, samples } = target;
         let device = loader.device;
         let mesh = loader.load(MESH_VERT)?;
         let surface = loader.load(match quality {
@@ -359,7 +370,7 @@ impl ScenePipelines {
         let glass = loader.load(GLASS_FRAG)?;
         let nothing = loader.load(DEPTH_FRAG)?;
         let spec = |fragment, blend, compare, write, cull| Spec {
-            color: Some((formats.hdr, blend)),
+            color: Some((format, blend)),
             depth: Some((formats.depth, compare, write)),
             samples,
             cull,
@@ -379,7 +390,7 @@ impl ScenePipelines {
             glass_front: spec(&glass, Premultiplied, Less, false, CullMode::Back)
                 .build_both(device)?,
             sprite: Spec {
-                color: Some((formats.hdr, Premultiplied)),
+                color: Some((format, Premultiplied)),
                 depth: Some((formats.depth, Less, false)),
                 samples,
                 ..Spec::new(&sprite_vertex, &sprite_fragment, Layout::Sprite)
@@ -442,8 +453,8 @@ impl SharedPipelines {
             .build(device)?,
             occlusion: filter(OCCLUSION_FRAG, formats.occlusion, Blend::Opaque)?,
             occlusion_blur: filter(OCCLUSION_BLUR_FRAG, formats.occlusion, Blend::Opaque)?,
-            bloom_down: filter(BLOOM_DOWN_FRAG, formats.bloom, Blend::Opaque)?,
-            bloom_up: filter(BLOOM_UP_FRAG, formats.bloom, Blend::Additive)?,
+            bloom_down: filter(BLOOM_DOWN_FRAG, formats.compact, Blend::Opaque)?,
+            bloom_up: filter(BLOOM_UP_FRAG, formats.compact, Blend::Additive)?,
         })
     }
 }

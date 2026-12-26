@@ -2,19 +2,21 @@
 
 use crate::assets::GameAssets;
 use crate::game::Game;
+use crate::graphics::{self, Automatic, FrameTime, Level, Measured};
 use crate::i18n::{self, t};
 use crate::input::{Frame, InputState};
 use crate::journal;
+use crate::options;
 pub use crate::options::Options;
 use crate::pictures;
-use crate::save::{Settings, Store};
+use crate::save::{Detail, Settings, Store};
 use crate::script::{Action, Place, Script};
 use crate::sound::Output;
 use crate::window::{ANDROID, Pace, Window, frame_limit, wants_fullscreen};
 use anyhow::{Context as _, Result, anyhow};
 use glam::vec2;
 use pf_models::Models;
-use pf_render::{Renderer, Splash};
+use pf_render::{Gpu, Renderer, Splash};
 use pf_scene::Color;
 use pf_ui::{ClipboardRequest, Fonts, Input, Insets, ProgressBar, Rect, TextStyle, Ui};
 use sdl3::event::{Event, WindowEvent};
@@ -48,7 +50,7 @@ fn watch_for_leaving(event: Event) {
 pub fn fatal(message: &str) {
     log::error!("fatal: {message}");
     // Nobody is there to close the message of an automated run.
-    if std::env::args().any(|a| a == "--shot" || a == "--script") {
+    if options::is_unattended(std::env::args_os()) {
         return;
     }
     let flag = sdl3::messagebox::MessageBoxFlag::ERROR;
@@ -68,6 +70,7 @@ pub fn run(options: Options) -> Result<(), String> {
 /// Settings of the player, with what the command line says on top.
 fn settings(options: &Options, store: &Store) -> Settings {
     let mut settings = store.settings();
+    let players = settings.clone();
     if let Some(quality) = options.quality {
         settings.quality = quality.into();
     }
@@ -77,6 +80,9 @@ fn settings(options: &Options, store: &Store) -> Settings {
     }
     if options.lang.is_some() {
         settings.language = options.lang;
+    }
+    if settings != players {
+        store.use_settings(&settings);
     }
     let shot = options.shot.is_some();
     let detected = || if shot { i18n::Lang::En } else { i18n::detect() };
@@ -124,7 +130,7 @@ pub(crate) fn play_script(
 fn headless(options: &Options) -> Result<()> {
     let start = Instant::now();
     // Nothing of the player is touched unless a folder is named.
-    let store = Store::new(options.data.clone());
+    let store = Store::new(options.data.clone()).claim();
     let settings = settings(options, &store);
     if std::env::var_os("SDL_VIDEODRIVER").is_none()
         && std::env::var_os("SDL_VIDEO_DRIVER").is_none()
@@ -133,8 +139,10 @@ fn headless(options: &Options) -> Result<()> {
     }
     let sdl = sdl3::init()?;
     let video = sdl.video()?;
-    let models = Models::build();
-    let mut renderer = Renderer::headless(&video, &GameAssets, models.meshes(), settings.render())?;
+    let models = Models::load(&GameAssets);
+    // The same on every machine: nothing is measured.
+    let graphics = graphics::render(&settings, Level::usual());
+    let mut renderer = Renderer::headless(&video, &GameAssets, models.meshes(), graphics)?;
     pictures::render_icons(&mut renderer, &models)?;
     let size = options.size.unwrap_or((1280, 720));
     let mut input = InputState::new(size, 1.0);
@@ -271,7 +279,7 @@ fn density(window: &sdl3::video::Window) -> f32 {
 fn windowed(options: &Options) -> Result<()> {
     let start = Instant::now();
     log::info!("{TITLE} {}", env!("CARGO_PKG_VERSION"));
-    let store = Store::new(options.data.clone().or_else(journal::folder));
+    let store = Store::new(options.data.clone().or_else(journal::folder)).claim();
     let settings = settings(options, &store);
     // SDL overrides the orientation of the Android manifest: without this, a
     // resizable window follows the phone into portrait.
@@ -307,7 +315,7 @@ fn windowed(options: &Options) -> Result<()> {
     let building = std::thread::Builder::new()
         .name("models".into())
         .stack_size(8 << 20)
-        .spawn(Models::build)?;
+        .spawn(|| Models::load(&GameAssets))?;
     let mut loading = Loading {
         ui: Ui::new(Fonts::load(&GameAssets)?),
         scale: interface(&window, settings.ui_scale),
@@ -345,7 +353,10 @@ fn windowed(options: &Options) -> Result<()> {
         &window.sdl,
         &GameAssets,
         models.meshes(),
-        settings.render(),
+        &|gpu| {
+            let automatic = Automatic::on(gpu, settings.measured.as_ref());
+            graphics::render(&settings, automatic.level())
+        },
         &mut |splash| {
             pump(&mut events);
             if !AWAY.load(Relaxed) {
@@ -359,19 +370,15 @@ fn windowed(options: &Options) -> Result<()> {
         start.elapsed().as_millis()
     );
     pictures::render_icons(&mut renderer, &models)?;
+    let automatic = Automatic::on(renderer.gpu(), settings.measured.as_ref());
     let mut game = Game::new(loading.ui, models, settings, store);
-    let output = match Output::open(&sdl) {
-        Ok(output) => {
-            game.core
-                .sound
-                .connect(output.handle(), &game.core.settings);
-            Some(output)
-        }
-        Err(error) => {
-            log::warn!("no sound: {error:#}");
-            None
-        }
-    };
+    game.core.automatic = automatic;
+    // Stays open without a device, to hear of one that is connected later.
+    let audio = sdl
+        .audio()
+        .inspect_err(|error| log::warn!("no sound: {error}"))
+        .ok();
+    let mut output = audio.as_ref().and_then(|a| open_sound(a, &mut game));
     game.open(options).map_err(|e| anyhow!(e))?;
     if let Some(file) = &options.file {
         game.receive(file);
@@ -393,11 +400,19 @@ fn windowed(options: &Options) -> Result<()> {
     let mut refresh = window.refresh_rate();
     let (mut frames, mut failures) = (0u32, 0u32);
     let mut applied = game.core.settings.clone();
+    let mut graphics = graphics::render(&applied, game.core.automatic.level());
     let mut active = true;
     // Frame after which the picture is certainly back on the screen.
     let mut returned = None;
     let mut times_away = TIMES_AWAY.load(Relaxed);
     let mut typing = false;
+    // Whether the window was closed although not everything could be saved.
+    let mut warned = false;
+    // Whether the last frame did not reach the graphics card, and with it the
+    // letters that were new. The ones of the loading screen may be missing.
+    let mut undrawn = true;
+    // Seconds that the last frame took before it was drawn.
+    let mut busy = 0.0;
     'main: loop {
         // Waiting comes first, so that the frame shows the latest input.
         pace.wait(frame_limit(applied.vsync, refresh, focused || ANDROID));
@@ -405,7 +420,17 @@ fn windowed(options: &Options) -> Result<()> {
             match &event {
                 // Android also ends a game that waits in the background; that
                 // one was saved on leaving.
-                Event::Quit { .. } => break 'main,
+                Event::Quit { .. } => {
+                    if ANDROID || game.save_for_closing() || warned {
+                        break 'main;
+                    }
+                    warned = true;
+                }
+                Event::AudioDeviceAdded {
+                    iscapture: false, ..
+                } if output.is_none() => {
+                    output = audio.as_ref().and_then(|a| open_sound(a, &mut game));
+                }
                 Event::KeyDown {
                     keycode,
                     keymod,
@@ -478,22 +503,39 @@ fn windowed(options: &Options) -> Result<()> {
 
         let dt = last.elapsed().as_secs_f32();
         last = Instant::now();
+        let time = FrameTime {
+            whole: dt,
+            other: busy,
+            refresh,
+        };
+        // Behind other windows the pace is slow on purpose.
+        let counts = !undrawn && (focused || ANDROID);
+        judge(&mut game, renderer.gpu(), time, counts);
         let shots = play_script(&mut script, &game, &mut input, options.touch)?;
         input.ui().scale = interface(&window, game.core.settings.ui_scale);
         input.ui().safe_area = options.insets.unwrap_or_else(|| safe_area(&window.sdl));
         let frame: Frame = input.take(dt.min(LONGEST_FRAME));
+        let visible = ANDROID || !window.sdl.is_minimized();
+        if visible && std::mem::take(&mut undrawn) {
+            game.ui.paint.fonts.invalidate_texture();
+        }
         if !game.update(&frame) {
             break;
         }
-        serve(&video, &window, &mut game, &mut input, &mut typing);
-        apply(
-            &mut applied,
-            &game.core.settings,
-            &mut window,
-            &mut renderer,
-        );
+        serve(&video, &window, &mut game, &mut input, &frame, &mut typing);
+        apply(&mut applied, &game.core.settings, &mut window);
+        let wanted = graphics::render(&applied, game.core.automatic.level());
+        if wanted != graphics {
+            graphics = wanted;
+            if let Err(error) = renderer.set_settings(wanted, &GameAssets) {
+                log::warn!("graphics settings: {error:#}");
+            }
+            game.core.automatic.pause();
+        }
+        busy = last.elapsed().as_secs_f32();
 
-        if !ANDROID && window.sdl.is_minimized() {
+        if !visible {
+            undrawn = true;
             std::thread::sleep(Duration::from_millis(30));
         } else if !AWAY.load(Relaxed) {
             let (w, h) = window.sdl.size_in_pixels();
@@ -501,6 +543,7 @@ fn windowed(options: &Options) -> Result<()> {
             match renderer.render(&scene, game.ui.output()) {
                 Ok(()) => failures = 0,
                 Err(error) => {
+                    undrawn = true;
                     failures += 1;
                     if failures.is_power_of_two() {
                         log::warn!("frame {frames} failed: {error:#}");
@@ -521,6 +564,8 @@ fn windowed(options: &Options) -> Result<()> {
                     .save(&path)
                     .with_context(|| path.display().to_string())?;
             }
+        } else {
+            undrawn = true;
         }
         frames += 1;
         if (frames <= 100 && frames % 20 == 0) || frames % 20_000 == 0 {
@@ -540,7 +585,8 @@ fn windowed(options: &Options) -> Result<()> {
         }
     }
     log::info!("ended after {frames} frames");
-    if !ANDROID {
+    // A size on the command line is not where the player puts the window.
+    if !ANDROID && options.size.is_none() {
         game.core.settings.window = Some(window.placement());
     }
     if active {
@@ -557,6 +603,7 @@ fn windowed(options: &Options) -> Result<()> {
             watch,
             event_system,
             output,
+            audio,
             game,
             renderer,
             window,
@@ -567,12 +614,22 @@ fn windowed(options: &Options) -> Result<()> {
     Ok(())
 }
 
+fn open_sound(audio: &sdl3::AudioSubsystem, game: &mut Game) -> Option<Output> {
+    let output = Output::open(audio)
+        .inspect_err(|error| log::warn!("no sound: {error:#}"))
+        .ok()?;
+    let core = &mut game.core;
+    core.sound.connect(output.handle(), &core.settings);
+    Some(output)
+}
+
 /// Clipboard and on-screen keyboard for the text fields.
 fn serve(
     video: &sdl3::VideoSubsystem,
     window: &Window,
     game: &mut Game,
     input: &mut InputState,
+    frame: &Frame,
     typing: &mut bool,
 ) {
     let requests: Vec<ClipboardRequest> = game.ui.drain_clipboard().collect();
@@ -601,7 +658,10 @@ fn serve(
                 (rect.h * scale).max(1.0) as u32,
             );
             text_input.set_rect(&window.sdl, area, 0);
-            if !*typing {
+            // The back button of Android hides the keyboard without telling.
+            // Another tap on the field brings it back.
+            let tapped = frame.ui.released && frame.ui.pointer.is_some_and(|p| rect.contains(p));
+            if !*typing || tapped {
                 text_input.start(&window.sdl);
                 *typing = true;
             }
@@ -614,15 +674,32 @@ fn serve(
     }
 }
 
-/// Carries changed settings to the window and the renderer.
-fn apply(applied: &mut Settings, wanted: &Settings, window: &mut Window, renderer: &mut Renderer) {
+/// Lowers the quality of the graphics if it is left to the game and the last
+/// frame was one too many that took too long.
+fn judge(game: &mut Game, gpu: &Gpu, time: FrameTime, counts: bool) {
+    let in_play = game.is_in_play();
+    let core = &mut game.core;
+    if core.settings.quality != Detail::Automatic || !counts || !in_play {
+        core.automatic.pause();
+        return;
+    }
+    let before = core.automatic.level();
+    let Some(level) = core.automatic.judge(time) else {
+        return;
+    };
+    let time = 1000.0 * time.whole;
+    log::info!("{time:.0} ms a frame: the quality goes from {before:?} to {level:?}");
+    core.settings.measured = Some(Measured {
+        device: gpu.name.clone(),
+        level,
+    });
+    core.store.save_settings(&core.settings);
+}
+
+/// Carries changed settings to the window.
+fn apply(applied: &mut Settings, wanted: &Settings, window: &mut Window) {
     if applied.fullscreen != wanted.fullscreen {
         window.set_fullscreen(wanted.fullscreen);
-    }
-    if applied.render() != wanted.render()
-        && let Err(error) = renderer.set_settings(wanted.render(), &GameAssets)
-    {
-        log::warn!("graphics settings: {error:#}");
     }
     applied.clone_from(wanted);
 }

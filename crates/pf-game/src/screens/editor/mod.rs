@@ -20,12 +20,13 @@ use super::{info_card, react, running, settings};
 use crate::board::history::History;
 use crate::board::{BoardEvent, Rules, Selection};
 use crate::game::{Context, Core, Go, Screen};
-use crate::i18n::{t, tf};
+use crate::i18n::{self, t, tf};
 use crate::input::{Key, KeyPress};
 use crate::pictures;
 use crate::save::Unsaved;
 use crate::stage::Stage;
 use check::Check;
+pub use draft::cut;
 use draft::{Draft, all_items};
 use files::Dialog;
 use glam::{Vec2, vec2};
@@ -115,6 +116,10 @@ impl Editor {
     pub fn new(core: &Core, file: Option<String>, level: Option<Level>, from_list: bool) -> Self {
         // Work of an earlier session must not be overwritten by this one.
         core.store.adopt_unsaved();
+        Self::open(core, file, level, from_list)
+    }
+
+    fn open(core: &Core, file: Option<String>, level: Option<Level>, from_list: bool) -> Self {
         let fresh = level.is_none() || file.is_some();
         let level = level
             .unwrap_or_else(|| Level::empty(t("editor.untitled"), core.settings.author.as_str()));
@@ -146,9 +151,10 @@ impl Editor {
 
     /// Goes on with work that was not saved.
     pub fn recover(core: &Core, unsaved: Unsaved) -> Self {
-        core.store.forget_unsaved();
-        let mut editor = Self::new(core, unsaved.file, Some(unsaved.level), false);
+        let mut editor = Self::open(core, unsaved.file, Some(unsaved.level), false);
         editor.saved = None;
+        // It stays where it was found until there is something newer.
+        editor.kept_draft = Some(editor.draft.clone());
         editor
     }
 
@@ -653,7 +659,8 @@ impl Editor {
             Mode::Build => {
                 events = board.overlay(ui, &Author);
                 board.buttons.iter().for_each(|b| cx.core.mark(b.0, b.1));
-                info_card(ui, board);
+                // The tools are at the left edge.
+                info_card(ui, board, view.inset_ltrb(58.0, 0.0, 0.0, 0.0));
                 self.tools(cx, view);
             }
             Mode::Goals => {
@@ -675,7 +682,7 @@ impl Editor {
         if let Some(run) = &mut self.stage.run {
             run.speed = self.speed;
             if events.contains(&SimEvent::Solved) {
-                let seconds = format!("{:.1}", run.sim().time());
+                let seconds = i18n::number(run.sim().time(), 1);
                 cx.core.sound.stinger(Stinger::GoalMet);
                 let text = tf("editor.test_solved", &[("seconds", &seconds)]);
                 cx.ui.toast(ToastKind::Success, text);
@@ -690,14 +697,23 @@ impl Editor {
     /// Writes unsaved work where it is found after a crash.
     fn keep(&mut self, core: &Core) {
         self.kept = 0.0;
-        if !self.is_changed() || self.kept_draft.as_ref() == Some(&self.draft) {
+        if !self.is_changed() {
+            // What was kept has been undone since.
+            if self.kept_draft.take().is_some() {
+                core.store.forget_unsaved();
+            }
             return;
         }
-        core.store.keep_unsaved(&Unsaved {
+        if self.kept_draft.as_ref() == Some(&self.draft) {
+            return;
+        }
+        let done = core.store.keep_unsaved(&Unsaved {
             file: self.file.clone(),
             level: self.draft.finished(),
         });
-        self.kept_draft = Some(self.draft.clone());
+        if done {
+            self.kept_draft = Some(self.draft.clone());
+        }
     }
 }
 

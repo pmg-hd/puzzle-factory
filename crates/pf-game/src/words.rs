@@ -2,6 +2,7 @@
 
 use crate::board::Refusal;
 use crate::i18n::{self, Lang, t, t_in, tf, tf_in};
+use crate::screens::tips::short;
 use crate::screens::{item_name, part_name};
 use crate::share::ShareError;
 use pf_core::level::{Countable, FORMAT_VERSION, PartProblem, TextField};
@@ -110,9 +111,10 @@ pub fn problem(problem: &LevelProblem) -> String {
             tf(field(*what), &[("max", &what.max_chars().to_string())])
         }
         LevelProblem::TooManyTranslations => t("problem.translations").to_owned(),
-        LevelProblem::TranslationTooLong(language) => {
-            tf("problem.long.translation", &[("language", language)])
-        }
+        LevelProblem::TranslationTooLong(language) => tf(
+            "problem.long.translation",
+            &[("language", &short(language))],
+        ),
         LevelProblem::BadRoomSize => t("problem.room").to_owned(),
         LevelProblem::BadGravity => t("problem.gravity").to_owned(),
         LevelProblem::TooMany { what, max, .. } => {

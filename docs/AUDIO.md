@@ -31,7 +31,8 @@ audio.stinger(Stinger::GoalMet);
 
 * `AudioEngine::new` reads the files and returns at once. Sounds are ready after
   a fraction of a second and a theme after a second or two; until then they are
-  simply not heard. `AudioHandle::preload` renders the next theme in advance.
+  simply not heard. `AudioHandle::preload` renders themes in advance as long as
+  there is room for them, and `AudioHandle::expect` the one that comes after the menu.
 * `fill` neither allocates nor waits: the inbox is only tried, never awaited,
   and finished themes are sent back to be freed by the loader. A test counts
   allocator calls to keep it that way.

@@ -8,7 +8,7 @@
     "es": {
       "title": "Cuidado con el hueco",
       "objective": "Lleva la bola de bolos a la canasta.",
-      "hint": "La tabla de la caja de piezas cabe justo en el hueco. ¡Después pulsa el botón de inicio!"
+      "hint": "La tabla de la caja de piezas cabe justo en el hueco. ¡Después toca el botón de inicio!"
     }
   },
   "room": { "width": 20, "height": 11.25, "theme": "workshop" },

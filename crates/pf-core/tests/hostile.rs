@@ -3,7 +3,7 @@
 
 use glam::Vec2;
 use pf_core::PartKind::{self, *};
-use pf_core::level::{Level, LevelError, MAX_JSON_BYTES, Room};
+use pf_core::level::{Level, LevelError, MAX_JSON_BYTES, MAX_PARTS, Room};
 use pf_core::{Goal, Link, LinkKind, Machine, PartId, Placed, Sim, SocketRef};
 use std::fmt::Write;
 use std::time::{Duration, Instant};
@@ -240,6 +240,21 @@ fn a_file_full_of_parts() {
         sim.step();
     }
     assert!(started.elapsed() < PATIENCE, "{:?}", started.elapsed());
+}
+
+#[test]
+fn a_heap_of_parts_has_a_readable_list_of_problems() {
+    let mut level = Level::empty("Heap", "x");
+    level.machine.parts = (1..=MAX_PARTS as u32)
+        .map(|id| Placed::new(id, PipeElbow, 5.0, 5.0))
+        .collect();
+    let problems = level.validate();
+    assert!(problems.iter().all(|p| !p.is_damage()));
+    let overlaps = problems
+        .iter()
+        .filter(|p| p.to_string().contains("overlaps"));
+    // The last one has nobody left to complain about.
+    assert_eq!(overlaps.count(), MAX_PARTS - 1);
 }
 
 #[test]

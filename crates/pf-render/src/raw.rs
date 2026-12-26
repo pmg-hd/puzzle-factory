@@ -83,6 +83,32 @@ pub fn driver_name(device: &Device) -> String {
         .into_owned()
 }
 
+/// Properties of the device that tell what it is, as the driver words them.
+pub fn device_words(device: &Device) -> [String; 2] {
+    use sys::gpu::{SDL_PROP_GPU_DEVICE_DRIVER_NAME_STRING, SDL_PROP_GPU_DEVICE_NAME_STRING};
+    [
+        SDL_PROP_GPU_DEVICE_NAME_STRING,
+        SDL_PROP_GPU_DEVICE_DRIVER_NAME_STRING,
+    ]
+    .map(|name| {
+        // SAFETY: the device is alive and owns the property group, which SDL
+        // answers with 0 if there is none; looking that up is allowed. `name`
+        // is a static NUL-terminated string, and so is the default.
+        let text = unsafe {
+            let group = sys::gpu::SDL_GetGPUDeviceProperties(device.raw());
+            sys::properties::SDL_GetStringProperty(group, name, c"".as_ptr())
+        };
+        if text.is_null() {
+            return String::new();
+        }
+        // SAFETY: checked for NULL above. The text is NUL-terminated, belongs
+        // to the property group and is copied before anything can change it.
+        unsafe { CStr::from_ptr(text) }
+            .to_string_lossy()
+            .into_owned()
+    })
+}
+
 pub fn supports_format(
     device: &Device,
     format: TextureFormat,

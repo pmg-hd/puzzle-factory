@@ -12,6 +12,7 @@ mod scanned;
 
 use crate::{fsutil, workspace_root};
 use anyhow::{Context, Result, bail};
+pub use maps::encode_png;
 use maps::{Maps, TEXTURE_SIZE};
 use pf_scene::TextureId;
 use scan::Scans;
@@ -62,17 +63,24 @@ pub fn run(raw_dir: &Path, only: Option<&str>, preview: Option<&Path>) -> Result
     Ok(())
 }
 
+const ATLASES: [TextureId; 3] = [TextureId::Props, TextureId::Props2, TextureId::Props3];
+
 fn select(only: Option<&str>) -> Result<Vec<TextureId>> {
+    // The atlases of the models come from `cargo xtask models`.
+    let mut known = TextureId::ALL.to_vec();
+    known.retain(|texture| !ATLASES.contains(texture));
     let Some(only) = only else {
-        return Ok(TextureId::ALL.to_vec());
+        return Ok(known);
     };
     only.split(',')
         .map(|name| {
-            TextureId::ALL
-                .into_iter()
+            known
+                .iter()
+                .copied()
                 .find(|texture| texture.name() == name)
                 .with_context(|| {
-                    let known = TextureId::ALL.map(TextureId::name).join(", ");
+                    let known: Vec<_> = known.iter().map(|texture| texture.name()).collect();
+                    let known = known.join(", ");
                     format!("unknown texture `{name}`; expected one of: {known}")
                 })
         })
@@ -98,6 +106,9 @@ fn build(texture: TextureId, scans: &Scans) -> Result<Maps> {
         TextureId::Rope => procedural::rope(),
         TextureId::Enamel => procedural::enamel(),
         TextureId::Wicker => procedural::wicker(),
+        TextureId::Props | TextureId::Props2 | TextureId::Props3 => {
+            bail!("this atlas is made by `cargo xtask models`")
+        }
     })
 }
 
@@ -148,7 +159,10 @@ mod tests {
 
     #[test]
     fn textures_are_selected_by_name() {
-        assert_eq!(select(None).unwrap().len(), TextureId::ALL.len());
+        assert_eq!(
+            select(None).unwrap().len(),
+            TextureId::ALL.len() - ATLASES.len()
+        );
         assert_eq!(
             select(Some("rope,smooth")).unwrap(),
             [TextureId::Rope, TextureId::Smooth]

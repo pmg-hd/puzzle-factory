@@ -3,6 +3,8 @@
 mod dist;
 mod environment;
 mod fsutil;
+mod licenses;
+mod models;
 mod shaders;
 mod textures;
 
@@ -18,6 +20,8 @@ Commands:
                               Build assets/textures from the downloaded scans.
                               --only rebuilds just the named textures and
                               --preview also writes 2x2 repeats for inspection
+  models <name.glb>...        Reduce detailed models to assets/models and pack the
+                              texture atlases they belong to
   environment <file.hdr|file.exr> [--rotate <degrees>] [--floor-chroma r,g,b]
               [--max-saturation <0..1>] [--preview <file.png>]
                               Prefilter an equirectangular HDR panorama into
@@ -25,6 +29,8 @@ Commands:
   dist-windows [--no-build]   Build and package the Windows x86_64 release
   dist-linux [--no-build]     Build and package the Linux release
   android-assets              Copy the game data into the Android project
+  licenses [--check]          Write docs/licenses/RUST_CRATES.md and NOTICES.txt.
+                              --check only tells whether they are up to date
   help                        Show this text
 
 See docs/ASSETS.md for where the source files come from.";
@@ -50,6 +56,11 @@ fn main() -> Result<()> {
                 args.option("--only"),
                 args.option("--preview").map(Path::new),
             )
+        }
+        "models" => {
+            let args = Arguments::parse(rest, &[], &[])?;
+            let sources: Vec<PathBuf> = args.positional.iter().map(PathBuf::from).collect();
+            models::run(&sources)
         }
         "environment" => {
             let args = Arguments::parse(
@@ -88,6 +99,13 @@ fn main() -> Result<()> {
         "android-assets" => {
             no_arguments(command, rest)?;
             dist::android_assets()
+        }
+        "licenses" => {
+            let args = Arguments::parse(rest, &[], &["--check"])?;
+            if !args.positional.is_empty() {
+                bail!("`licenses` takes only --check\n\n{USAGE}");
+            }
+            licenses::run(args.flag("--check"))
         }
         "help" | "--help" | "-h" => {
             println!("{USAGE}");

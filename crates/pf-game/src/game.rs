@@ -2,17 +2,20 @@
 //! they share, and how one gives way to the next.
 
 use crate::campaign::Campaign;
-use crate::i18n::{self, Lang, t};
+use crate::graphics::Automatic;
+use crate::i18n::{self, Lang, t, tf};
 use crate::input::{Frame, Key};
 use crate::options::{Options, StartScreen};
 use crate::pictures::Pictures;
 use crate::save::{Progress, Settings, Store};
-use crate::screens::{self, credits, editor, import, levels, my_levels, settings, title, workshop};
+use crate::screens::{
+    self, credits, editor, import, levels, my_levels, notices, settings, title, workshop,
+};
 use crate::share;
 use crate::sound::Sound;
 use crate::words;
 use glam::Vec2;
-use pf_audio::MusicState;
+use pf_audio::{MusicPhase, MusicState};
 use pf_core::level::MAX_JSON_BYTES;
 use pf_models::Models;
 use pf_scene::{Color, Scene};
@@ -23,6 +26,9 @@ use std::path::Path;
 /// Seconds that a screen takes to fade out and the next one to fade in.
 const FADE: f32 = 0.16;
 
+/// Seconds between complaints that nothing can be saved.
+const COMPLAIN_EVERY: f32 = 60.0;
+
 /// What all screens share.
 pub struct Core {
     pub settings: Settings,
@@ -31,6 +37,8 @@ pub struct Core {
     pub campaign: Campaign,
     pub sound: Sound,
     pub pictures: Pictures,
+    /// Quality of the graphics while the player leaves it to the game.
+    pub automatic: Automatic,
     /// Parts copied in the editor, to paste them into any level.
     pub copied: Option<editor::Copied>,
     /// Named places on the screen, for scripted tests.
@@ -42,6 +50,10 @@ pub struct Core {
 impl Core {
     pub fn language(&self) -> Lang {
         i18n::current()
+    }
+
+    pub fn change_progress(&mut self, change: impl FnOnce(&mut Progress)) {
+        self.store.update_progress(&mut self.progress, change);
     }
 
     /// Lets scripts find a control by name.
@@ -119,6 +131,8 @@ pub struct Game {
     /// How black the screen is.
     cover: f32,
     quit: bool,
+    /// Seconds until the player may hear again that nothing can be saved.
+    patience: f32,
 }
 
 impl Game {
@@ -133,6 +147,7 @@ impl Game {
                 campaign: Campaign::load(),
                 sound: Sound::default(),
                 pictures: Pictures::default(),
+                automatic: Automatic::default(),
                 copied: None,
                 anchors: HashMap::new(),
                 can_quit: !crate::window::ANDROID,
@@ -142,6 +157,7 @@ impl Game {
             pending: None,
             cover: 1.0,
             quit: false,
+            patience: 0.0,
         }
     }
 
@@ -158,6 +174,7 @@ impl Game {
             StartScreen::MyLevels => push(Box::new(my_levels::MyLevels::new(&self.core))),
             StartScreen::Settings => push(Box::new(settings::SettingsScreen::new())),
             StartScreen::Credits => push(Box::new(credits::Credits::new())),
+            StartScreen::Notices => push(Box::<notices::Notices>::default()),
             screen => {
                 let source = match &options.level {
                     None => workshop::Source::Campaign(0),
@@ -240,11 +257,35 @@ impl Game {
             screen.save(&mut self.core);
         }
         self.core.store.save_settings(&self.core.settings);
+        // It may not have worked when the level was solved.
+        self.core.change_progress(|_| {});
+    }
+
+    /// Saves before the window closes. Returns whether that worked; if not,
+    /// the player is told and can still do something about it.
+    pub fn save_for_closing(&mut self) -> bool {
+        self.core.store.take_trouble();
+        self.save();
+        let Some(error) = self.core.store.take_trouble() else {
+            return true;
+        };
+        self.patience = COMPLAIN_EVERY;
+        let text = tf("save.close_again", &[("error", &error)]);
+        self.ui.toast(ToastKind::Error, text);
+        false
     }
 
     /// One frame of the game. `false` once it is to end.
     pub fn update(&mut self, frame: &Frame) -> bool {
         let dt = frame.ui.dt;
+        self.patience -= dt;
+        if self.patience <= 0.0
+            && let Some(error) = self.core.store.take_trouble()
+        {
+            self.patience = COMPLAIN_EVERY;
+            let text = tf("save.failed", &[("error", &error)]);
+            self.ui.toast(ToastKind::Error, text);
+        }
         let leaving = self.pending.is_some();
         self.core.anchors.clear();
         // Nothing can be clicked twice while a screen fades out.
@@ -283,6 +324,9 @@ impl Game {
             core: &mut self.core,
         };
         let go = self.stack[top].show(&mut cx);
+        if !matches!(go, Go::Stay) {
+            self.ui.retire_toasts();
+        }
         if !leaving {
             match go {
                 Go::Stay => {}
@@ -312,6 +356,11 @@ impl Game {
         let music = self.stack.iter().rev().find_map(|s| s.music());
         if let Some(state) = music {
             self.core.sound.music(state);
+            if state.phase == MusicPhase::Menu
+                && let Some(next) = self.core.campaign.next_unsolved(&self.core.progress)
+            {
+                self.core.sound.expect(workshop::theme_of(next));
+            }
         }
         self.ui.end();
         let cues: Vec<_> = self.ui.drain_cues().collect();
@@ -351,9 +400,8 @@ impl Game {
             }
             Go::Quit => self.quit = true,
         }
-        if self.stack.last().is_some_and(|s| s.has_scene()) {
-            self.core.sound.hush();
-        }
+        // A machine behind another screen stands still.
+        self.core.sound.hush();
     }
 
     /// The 3D view of the current screen, or of the nearest one behind it.
@@ -368,6 +416,11 @@ impl Game {
     /// Renders what the interface is still waiting for.
     pub fn render_pictures(&mut self, renderer: &mut pf_render::Renderer) -> anyhow::Result<()> {
         self.core.pictures.render_next(renderer, &self.models)
+    }
+
+    /// Whether a machine fills the screen, with nothing loading meanwhile.
+    pub fn is_in_play(&self) -> bool {
+        self.is_settled() && self.stack.last().is_some_and(|s| s.has_scene())
     }
 
     pub fn is_settled(&self) -> bool {

@@ -43,7 +43,7 @@ impl Fuse {
                     b.material(materials::rope(0xD9CDA6));
                     b.sweep(
                         &lobes,
-                        &Path::open(points),
+                        &Path::open(points.iter().copied()),
                         SweepOptions {
                             twist: 26.0 * left,
                             caps: true,

@@ -2,7 +2,7 @@
 
 use super::draft::Draft;
 use crate::game::Context;
-use crate::i18n::{t, tf};
+use crate::i18n::{self, t, tf};
 use crate::screens::dialog_size;
 use crate::trial::{Outcome, Trial};
 use crate::words;
@@ -111,7 +111,7 @@ impl Check {
         let Some(trials) = &mut self.trials else {
             return lines;
         };
-        let seconds = |time: f32| format!("{time:.1}");
+        let seconds = |time: f32| i18n::number(time, 1);
         if let Some(trial) = &mut trials.solved {
             let progress = trial.progress();
             lines.push(match trial.outcome() {

@@ -11,6 +11,7 @@ pub mod board;
 pub mod campaign;
 pub mod effects;
 pub mod game;
+pub mod graphics;
 pub mod i18n;
 pub mod input;
 pub mod journal;

@@ -1,4 +1,4 @@
-//! Embeds the game data and the Windows resources, and sets the linker options
+//! Embeds the game data, the licences and the Windows resources, and sets the linker options
 //! that Android needs.
 
 use std::path::{Path, PathBuf};
@@ -19,6 +19,19 @@ fn walk(root: &Path, dir: &Path, prefix: &str, out: &mut Vec<(String, PathBuf)>)
             out.push((format!("{prefix}{name}"), path));
         }
     }
+}
+
+/// The licences of others require that their text comes with the program.
+fn pack_notices(workspace: &Path) {
+    let path = workspace.join("docs/licenses/NOTICES.txt");
+    println!("cargo:rerun-if-changed={}", path.display());
+    let text = fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("{}: {e}; run `cargo xtask licenses`", path.display()));
+    // Git may have changed the ends of the lines.
+    let text = text.replace('\r', "");
+    let packed = miniz_oxide::deflate::compress_to_vec_zlib(text.as_bytes(), 9);
+    let out = PathBuf::from(env::var("OUT_DIR").unwrap()).join("notices.z");
+    fs::write(out, packed).unwrap();
 }
 
 fn main() {
@@ -63,4 +76,5 @@ fn main() {
         writeln!(code, "    ({name:?}, include_bytes!({path:?})),").unwrap();
     }
     writeln!(code, "];").unwrap();
+    pack_notices(&workspace);
 }

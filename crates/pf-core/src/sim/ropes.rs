@@ -32,6 +32,8 @@ const SWEEPS: usize = 12;
 /// Share of the excess length removed per step and the speed limit for it.
 const CORRECTION: f32 = 0.15;
 const MAX_CORRECTION_SPEED: f32 = 1.5;
+/// Slack at which a rope lies too loosely on a wheel to turn it, in metres.
+const TIGHT_ENOUGH_TO_GRIP: f32 = 0.02;
 /// How close the end of a rope gets to the centre of a pulley.
 const STOP_DISTANCE: f32 = PULLEY_RADIUS + 0.12;
 
@@ -64,6 +66,8 @@ pub(super) struct Rope {
     was_slack: bool,
     /// Closest that the ends get to the pulley next to them.
     stops: [f32; 2],
+    /// How far the rope has run from its first end to its second.
+    fed: f32,
 }
 
 /// A slack rope was pulled tight with this speed.
@@ -87,6 +91,7 @@ impl Rope {
             alive: true,
             was_slack: false,
             stops: [STOP_DISTANCE; 2],
+            fed: 0.0,
         }
     }
 
@@ -95,6 +100,7 @@ impl Rope {
     pub fn tighten(&mut self, physics: &Physics) {
         self.update_route(physics);
         self.max_length = self.route.length;
+        self.fed = self.balance();
         for (i, guide) in [self.guides.first(), self.guides.last()]
             .into_iter()
             .enumerate()
@@ -117,6 +123,25 @@ impl Rope {
     pub fn update_route(&mut self, physics: &Physics) {
         let [a, b] = [0, 1].map(|i| self.end_pos(physics, i).unwrap_or_default());
         self.route = self.route.moved(a, &self.guides, b);
+    }
+
+    /// Half of how much longer the last free span is than the first one. Its
+    /// change is the length that ran over the wheels.
+    fn balance(&self) -> f32 {
+        let span = |s: Option<&[Vec2; 2]>| s.map_or(0.0, |[p, q]| p.distance(*q));
+        0.5 * (span(self.route.spans.last()) - span(self.route.spans.first()))
+    }
+
+    /// Angle that the wheels turned by on their sides of the rope since the
+    /// last call. A slack rope slides over them.
+    pub fn roll(&mut self) -> f32 {
+        let now = self.balance();
+        let run = now - std::mem::replace(&mut self.fed, now);
+        if self.alive && self.slack() < TIGHT_ENOUGH_TO_GRIP {
+            run / PULLEY_RADIUS
+        } else {
+            0.0
+        }
     }
 
     /// How much longer the rope is than its path; negative when stretched.

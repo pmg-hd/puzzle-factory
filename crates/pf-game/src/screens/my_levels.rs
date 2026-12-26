@@ -3,7 +3,7 @@
 use super::editor::Editor;
 use super::editor::files::{name_dialog, share_level};
 use super::import::{Import, is_usable};
-use super::levels::picture_tile;
+use super::levels::{Preview, picture_tile};
 use super::tips::{placeholder, short};
 use super::workshop::{Source, Workshop};
 use super::{dialog_size, header, scrim};
@@ -131,7 +131,7 @@ impl MyLevels {
         let cell = if compact { 210.0 } else { 270.0 };
         let columns = ((area.w + gap) / (cell + gap)).floor().max(1.0) as usize;
         let width = (area.w - gap * (columns - 1) as f32) / columns as f32;
-        let caption_height = if compact { 88.0 } else { 96.0 };
+        let caption_height = if compact { 93.0 } else { 101.0 };
         let height = (width - 12.0) * 9.0 / 16.0 + caption_height;
         let content = area.grid(columns, height, gap).height(self.items.len()) + 12.0;
         let core = &mut *cx.core;
@@ -146,10 +146,16 @@ impl MyLevels {
                     continue;
                 }
                 let id = own_id(&item.name);
-                let picture = core.pictures.get(&id, || {
-                    // What the player adds is not given away.
-                    (item.level.room.clone(), item.level.machine.clone())
-                });
+                let picture = if item.problem.as_ref().is_some_and(LevelProblem::is_damage) {
+                    // It may have any number of parts.
+                    Preview::Missing
+                } else {
+                    let ready = core.pictures.get(&id, || {
+                        // What the player adds is not given away.
+                        (item.level.room.clone(), item.level.machine.clone())
+                    });
+                    ready.into()
+                };
                 let (clicked, image, mut caption) =
                     picture_tile(ui, ("own level", index), rect, picture, true);
                 if clicked {
@@ -186,8 +192,8 @@ impl MyLevels {
                     .inset_xy(0.0, 1.0)
                     .row(6.0);
                 let size = buttons.rest().h;
+                caption.cut_bottom(5.0);
                 let mut title = caption.inset_xy(4.0, 0.0);
-                let text = item.level.text(i18n::current().code());
                 let style = TextStyle::new(15.0).bold();
                 if !item.level.author.trim().is_empty() {
                     let by = title.cut_bottom(title.h * 0.42);
@@ -195,7 +201,7 @@ impl MyLevels {
                     let author = short(&item.level.author);
                     ui.label(by, &tf("import.author", &[("author", &author)]), dim);
                 }
-                ui.label(title, &text.title, style);
+                ui.label(title, &title_of(&item.level), style);
                 ui.scope(index, |ui| {
                     let wide = buttons.rest().w - 2.0 * (size + 6.0);
                     let place = buttons.next(wide);
@@ -343,10 +349,13 @@ impl MyLevels {
         let old = own_id(&item.name);
         let done = cx.core.store.rename_level(&item.name, &level);
         if let Ok(name) = &done
-            && let Some(best) = cx.core.progress.levels.remove(&old)
+            && cx.core.progress.levels.contains_key(&old)
         {
-            cx.core.progress.levels.insert(own_id(name), best);
-            cx.core.store.save_progress(&cx.core.progress);
+            cx.core.change_progress(|p| {
+                if let Some(best) = p.levels.remove(&old) {
+                    p.levels.insert(own_id(name), best);
+                }
+            });
         }
         report(cx, done.map(drop));
         self.items = read(cx.core);
@@ -384,8 +393,10 @@ impl MyLevels {
                 let id = own_id(&item.name);
                 cx.core.store.delete_level(&item.name);
                 cx.core.pictures.forget(&id);
-                if cx.core.progress.levels.remove(&id).is_some() {
-                    cx.core.store.save_progress(&cx.core.progress);
+                if cx.core.progress.levels.contains_key(&id) {
+                    cx.core.change_progress(|p| {
+                        p.levels.remove(&id);
+                    });
                 }
                 None
             }
@@ -396,9 +407,9 @@ impl MyLevels {
     }
 }
 
-/// The title in the language of the player.
+/// The title in the language of the player, no longer than a title may be.
 pub fn title_of(level: &Level) -> String {
-    level.text(i18n::current().code()).title
+    super::editor::cut_title(&level.text(i18n::current().code()).title)
 }
 
 fn read(core: &Core) -> Vec<Item> {
@@ -473,7 +484,7 @@ impl Screen for MyLevels {
         let mut go = self.toolbar(cx, bar);
         area.cut_top(if compact { 12.0 } else { 18.0 });
         if self.items.is_empty() {
-            let place = area.center_fit(vec2(area.w.min(480.0), area.h));
+            let place = area.center_fit(vec2(area.w.min(400.0), area.h));
             placeholder(cx.ui, place, Icon::Wrench, t("my_levels.empty"));
         } else if let Some((index, action)) = self.cards(cx, area) {
             go = self.act(cx, index, action);

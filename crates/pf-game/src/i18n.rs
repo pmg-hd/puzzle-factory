@@ -89,6 +89,20 @@ pub fn tf_in(lang: Lang, key: &str, args: &[(&str, &str)]) -> String {
     })
 }
 
+/// A number with up to `decimals` digits after the decimal separator of the
+/// current language.
+pub fn number(value: f32, decimals: usize) -> String {
+    number_in(current(), value, decimals)
+}
+
+pub fn number_in(lang: Lang, value: f32, decimals: usize) -> String {
+    let text = format!("{value:.decimals$}");
+    match lang {
+        Lang::En => text,
+        Lang::Es => text.replace('.', ","),
+    }
+}
+
 /// Whether a text for a key put together at run time exists.
 pub fn has(key: &str) -> bool {
     TABLES[0].contains_key(key)
@@ -218,6 +232,13 @@ mod tests {
                 file.display()
             );
         }
+    }
+
+    #[test]
+    fn numbers_follow_the_language() {
+        assert_eq!(number_in(Lang::En, 7.25, 1), "7.2");
+        assert_eq!(number_in(Lang::Es, 11.25, 2), "11,25");
+        assert_eq!(number_in(Lang::Es, 8.0, 0), "8");
     }
 
     #[test]

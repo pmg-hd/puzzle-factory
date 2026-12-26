@@ -373,6 +373,7 @@ impl Sim {
             self.substep(&forces, &mut touches);
         }
         self.read_poses();
+        self.turn_pulleys();
         for touch in &touches {
             self.on_touch(touch);
         }
@@ -415,6 +416,22 @@ impl Sim {
             self.bounce_on_trampoline(touch);
         }
         touches.extend(new);
+    }
+
+    /// Lets the wheels follow the ropes that run over them. This is only for
+    /// show: the ropes themselves treat pulleys as frictionless.
+    fn turn_pulleys(&mut self) {
+        for rope in &mut self.ropes.ropes {
+            let angle = rope.roll();
+            let Some(link) = self.links[rope.link].as_ref().filter(|_| angle != 0.0) else {
+                continue;
+            };
+            // The same filter as in `add_rope` keeps wheels and guides in step.
+            let wheels = link.link.via.iter().filter_map(|s| self.index.get(&s.part));
+            for (&wheel, guide) in wheels.zip(&rope.guides) {
+                self.parts[wheel].spin += guide.side * angle;
+            }
+        }
     }
 
     /// Copies the poses out of the physics world. Bodies that got outside the

@@ -1,7 +1,7 @@
 //! Playing a level: completing the machine and setting it in motion.
 
 use super::bin::Bin;
-use super::tips::tip;
+use super::tips::tip_beside;
 use super::{bar_height, dialog_size, info_card, react, running, settings};
 use crate::board::BoardEvent;
 use crate::board::Rules;
@@ -15,7 +15,7 @@ use crate::stage::Stage;
 use glam::{Vec2, vec2};
 use pf_audio::{MusicPhase, MusicState, MusicTheme, Sfx};
 use pf_core::edit;
-use pf_core::{Goal, Level, Machine, PartId, SimEvent, StockKind};
+use pf_core::{Goal, Level, LinkKind, Machine, PartId, PartKind, SimEvent, StockKind};
 use pf_models::Models;
 use pf_scene::{Color, Scene};
 use pf_ui::{
@@ -30,6 +30,11 @@ pub enum Source {
     /// A level of the player with its file name, which is empty for a level
     /// that is not kept.
     Own(String, Box<Level>),
+}
+
+/// Music of a level of the campaign.
+pub fn theme_of(index: usize) -> MusicTheme {
+    MusicTheme::GAMEPLAY[index % MusicTheme::GAMEPLAY.len()]
 }
 
 /// The parts of the level stay where they are, and the bin is limited.
@@ -138,6 +143,8 @@ pub struct Workshop {
     rules: LevelRules,
     bin: Bin,
     speed: f32,
+    /// Whether a tip is shown.
+    reading: bool,
     hint_open: bool,
     hint_used: bool,
     /// Real time since the level was solved in this run.
@@ -168,14 +175,19 @@ impl Workshop {
             Some(saved) => rules.restore(&level, &saved),
             None => level.machine.clone(),
         };
+        let mut stage = Stage::new(level.room.clone(), machine);
+        // Not for what the player has built so far, so that a level always
+        // looks the same.
+        stage.decorate_for(&level.solved_machine());
         Some(Self {
-            stage: Stage::new(level.room.clone(), machine),
+            stage,
             source,
             level,
             id,
             rules,
             bin: Bin::default(),
             speed: 1.0,
+            reading: false,
             hint_open: false,
             hint_used: false,
             solved: None,
@@ -213,11 +225,10 @@ impl Workshop {
     }
 
     fn music_theme(&self) -> MusicTheme {
-        let index = match &self.source {
+        theme_of(match &self.source {
             Source::Campaign(index) => *index,
             Source::Own(name, _) => name.len(),
-        };
-        MusicTheme::GAMEPLAY[index % MusicTheme::GAMEPLAY.len()]
+        })
     }
 
     fn earn(&mut self, core: &mut Core) {
@@ -228,9 +239,11 @@ impl Workshop {
             unaided: !self.hint_used,
         };
         if !self.id.is_empty() {
-            let best = core.progress.of(&self.id).merge(self.earned);
-            core.progress.levels.insert(self.id.clone(), best);
-            core.store.save_progress(&core.progress);
+            let (id, earned) = (&self.id, self.earned);
+            core.change_progress(|p| {
+                let best = p.of(id).merge(earned);
+                p.levels.insert(id.clone(), best);
+            });
         }
     }
 
@@ -390,16 +403,21 @@ impl Workshop {
         let zoomed = !self.stage.board.camera.is_fitted();
         buttons.push(("fit", Icon::ZoomOut, "workshop.fit", zoomed));
         let text = self.level.text(i18n::current().code());
-        if !text.hint.is_empty() {
+        // The hint is only shown while building.
+        if !running && !text.hint.is_empty() {
             buttons.push(("hint", Icon::Hint, "workshop.hint", true));
         }
         let mut chosen = None;
         for (name, icon, tip, enabled) in buttons {
             let rect = row.cut_right(size);
             row.cut_right(6.0);
-            let button = IconButton::new(icon, t(tip))
+            // What is open needs no name, which would hide a part of it.
+            let is_open = name == "hint" && self.hint_open;
+            let id = ui.id(("top", name));
+            let button = IconButton::new(icon, if is_open { "" } else { t(tip) })
+                .id(id)
                 .enabled(enabled)
-                .selected(name == "hint" && self.hint_open);
+                .selected(is_open);
             if button.show(ui, rect).clicked {
                 chosen = Some(name);
             }
@@ -418,6 +436,11 @@ impl Workshop {
         ui.label(lines.cut_top(line), &title, heading);
         ui.label(lines, &text.objective, body);
 
+        if matches!(chosen, Some("undo" | "redo" | "hint")) {
+            // What a message says about the parts is no longer true, and the
+            // hint appears in the same place.
+            cx.ui.retire_toasts();
+        }
         match chosen {
             Some("settings") => go = Go::Open(Box::new(settings::SettingsScreen::new())),
             Some("undo") => self.undo_redo(cx.core, false),
@@ -432,7 +455,8 @@ impl Workshop {
             }
             Some("hint") => {
                 self.hint_open = !self.hint_open;
-                self.hint_used = true;
+                // The star cannot be lost once it was earned.
+                self.hint_used |= cx.core.progress.of(&self.id).unaided;
             }
             _ => {}
         }
@@ -482,29 +506,43 @@ impl Workshop {
         }
     }
 
-    /// Explains the two things that nobody can guess, until they were done.
-    fn tips(&self, cx: &mut Context, view: Rect, events: &[BoardEvent]) {
+    /// Explains the things that nobody can guess, until they were done.
+    /// Returns whether there is something to read.
+    fn tips(&self, cx: &mut Context, view: Rect, events: &[BoardEvent]) -> bool {
         for event in events {
             let done = match event {
                 BoardEvent::Placed(_) => "drag",
                 BoardEvent::Linked(_) => "link",
                 _ => continue,
             };
-            if !cx.core.settings.tips.contains(done) {
-                cx.core.settings.tips.insert(done.to_owned());
+            let links = &self.stage.board.machine.links;
+            let guided = done == "link" && links.last().is_some_and(|l| !l.via.is_empty());
+            for id in [Some(done), guided.then_some("pulley")]
+                .into_iter()
+                .flatten()
+            {
+                if !cx.core.settings.tips.contains(id) {
+                    cx.core.settings.tips.insert(id.to_owned());
+                }
             }
         }
-        if self.stage.board.is_dragging() {
-            return;
+        let board = &self.stage.board;
+        // One thing to read at a time, and nothing in the way of a part that is
+        // about to be put somewhere.
+        if self.hint_open || board.is_dragging() || board.armed().is_some() {
+            return false;
+        }
+        let hidden = |rect: Rect| board.hidden_by(rect);
+        let mut parts = board.machine.parts.iter();
+        if board.tool() == Some(LinkKind::Rope) && parts.any(|p| p.kind == PartKind::Pulley) {
+            return tip_beside(cx, view, "pulley", hidden);
         }
         let has = |link: bool| {
             let mut stock = self.rules.stock.iter();
             stock.any(|s| matches!(s.item, StockKind::Link(_)) == link)
         };
-        let shown = has(false) && tip(cx, view, "drag");
-        if !shown && has(true) {
-            tip(cx, view, "link");
-        }
+        has(false) && tip_beside(cx, view, "drag", hidden)
+            || has(true) && tip_beside(cx, view, "link", hidden)
     }
 
     fn hint(&mut self, cx: &mut Context, view: Rect) {
@@ -513,9 +551,17 @@ impl Workshop {
         }
         let ui = &mut *cx.ui;
         let text = self.level.text(i18n::current().code());
+        let asking = !self.hint_used;
+        let words = if asking {
+            t("workshop.hint_cost")
+        } else {
+            &text.hint
+        };
         let width = 380.0f32.min(view.w - 24.0);
-        let style = TextStyle::new(15.0).wrap();
-        let height = ui.measure(&text.hint, &style, width - 100.0).y + 34.0;
+        const BUTTON: f32 = 44.0;
+        let around = 36.0 + if asking { BUTTON + 8.0 } else { 0.0 };
+        let style = TextStyle::new(15.0).wrap().within(view.h - 24.0 - around);
+        let height = ui.measure(words, &style, width - 108.0).y + around;
         let rect = Rect::new(
             view.right() - width - 12.0,
             view.y + 12.0,
@@ -524,6 +570,16 @@ impl Workshop {
         );
         ui.panel(rect);
         let mut row = rect.inset(12.0);
+        if asking {
+            let show = Button::primary(t("workshop.hint_show")).icon(Icon::Hint);
+            let bottom = row.cut_bottom(BUTTON);
+            row.cut_bottom(8.0);
+            let place = bottom.place(pf_ui::Anchor::Right, vec2(show.width(ui, BUTTON), BUTTON));
+            cx.core.mark("hint:show", place);
+            if show.show(ui, place).clicked {
+                self.hint_used = true;
+            }
+        }
         let accent = ui.theme.accent;
         let icon = row.cut_left(30.0);
         ui.paint.icon(Icon::Hint, icon, 26.0, accent);
@@ -531,7 +587,7 @@ impl Workshop {
         let close = row.cut_right(36.0);
         let close = close.center_fit(Vec2::splat(36.0));
         row.cut_right(8.0);
-        ui.label(row, &text.hint, style);
+        ui.label(row, words, style);
         let button = IconButton::new(Icon::Close, t("common.close")).kind(ButtonKind::Ghost);
         if button.show(ui, close).clicked {
             self.hint_open = false;
@@ -549,6 +605,9 @@ impl Workshop {
             }
             _ => None,
         };
+        let finished = next.is_none()
+            && matches!(self.source, Source::Campaign(_))
+            && cx.core.campaign.next_unsolved(&cx.core.progress).is_none();
         let time = self.solved.unwrap_or_default() - APPLAUSE;
         let size = dialog_size(cx.ui, vec2(470.0, if compact { 372.0 } else { 440.0 }));
         let earned = self.earned;
@@ -572,6 +631,10 @@ impl Workshop {
                 let mut buttons = area.cut_bottom(if compact { 46.0 } else { 52.0 });
                 area.cut_bottom(10.0);
                 let body = TextStyle::new(if compact { 14.0 } else { 16.0 });
+                if finished {
+                    let style = body.bold().wrap().centered().color(ui.theme.accent_light);
+                    ui.label(area.cut_bottom(48.0), t("result.finished"), style);
+                }
                 let lines = [
                     (earned.solved, "result.solved"),
                     (earned.frugal, "result.frugal"),
@@ -595,6 +658,10 @@ impl Workshop {
                     ("result:levels", Icon::Grid, "result.levels"),
                     ("result:again", Icon::Wrench, "result.again"),
                 ] {
+                    // The big button does the same when nothing follows.
+                    if next.is_none() && name == "result:levels" {
+                        continue;
+                    }
                     let rect = buttons.cut_left(small);
                     buttons.cut_left(8.0);
                     marks.push((name, rect));
@@ -639,10 +706,14 @@ impl Workshop {
     }
 }
 
-/// A dashed outline whose dashes wander.
+/// A dashed outline whose dashes wander. Only what can be seen is drawn, so
+/// that the size does not matter.
 pub fn dashes(ui: &mut Ui, area: Rect, color: Color, offset: f32) {
     const DASH: f32 = 10.0;
     const PERIOD: f32 = 18.0;
+    let clip = ui.paint.clip();
+    // Lines beyond the edges stay beyond them.
+    let (lo, hi) = (clip.min() - 4.0, clip.max() + 4.0);
     let corners = [
         area.min(),
         vec2(area.right(), area.y),
@@ -650,10 +721,13 @@ pub fn dashes(ui: &mut Ui, area: Rect, color: Color, offset: f32) {
         vec2(area.x, area.bottom()),
     ];
     for side in 0..4 {
-        let (a, b) = (corners[side], corners[(side + 1) % 4]);
+        let (corner, b) = (corners[side], corners[(side + 1) % 4]);
+        let a = corner.max(lo).min(hi);
+        let b = b.max(lo).min(hi);
+        let skipped = corner.distance(a);
         let length = a.distance(b);
         let along = (b - a).normalize_or_zero();
-        let mut at = offset.rem_euclid(PERIOD) - PERIOD;
+        let mut at = (offset - skipped).rem_euclid(PERIOD) - PERIOD;
         while at < length {
             let (from, to) = (at.max(0.0), (at + DASH).min(length));
             if to > from {
@@ -717,7 +791,10 @@ impl Screen for Workshop {
             for (name, rect) in &self.stage.board.buttons {
                 cx.core.mark(*name, *rect);
             }
-            info_card(cx.ui, &mut self.stage.board);
+            // A tip leaves no room for more words on a phone.
+            if !(self.reading && cx.ui.is_compact()) {
+                info_card(cx.ui, &mut self.stage.board, view);
+            }
         }
         self.hint(cx, view);
         self.side_panel(cx, &layout);
@@ -746,7 +823,7 @@ impl Screen for Workshop {
                 go = Go::Back;
             }
             react(cx.ui, cx.core, &events);
-            self.tips(cx, view, &events);
+            self.reading = self.tips(cx, view, &events);
         }
         go
     }
@@ -789,7 +866,7 @@ impl Screen for Workshop {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pf_core::{Link, LinkKind, PartKind, Placed, SocketRef, StockItem};
+    use pf_core::{Link, Placed, SocketRef, StockItem};
 
     fn level() -> Level {
         let mut level = Level::empty("", "");
@@ -816,6 +893,29 @@ mod tests {
             a: SocketRef::new(1, 0),
             b: SocketRef::new(2, 0),
             via: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn outlines_of_any_size_are_drawn_quickly() {
+        let mut ui = Ui::new(pf_ui::Fonts::load(&crate::assets::GameAssets).unwrap());
+        let screen = Rect::new(0.0, 0.0, 1280.0, 720.0);
+        let mut drawn = |area: Rect| {
+            ui.begin(&pf_ui::Input {
+                screen: screen.size(),
+                scale: 1.0,
+                ..pf_ui::Input::default()
+            });
+            dashes(&mut ui, area, Color::WHITE, 30.0);
+            ui.end().quads.len()
+        };
+        let usual = drawn(screen.inset(100.0));
+        assert!(usual > 0);
+        let corner = Vec2::splat(200.0);
+        for far in [1e4, 1e9, 1e20, f32::MAX] {
+            let half = Rect::from_min_max(corner, Vec2::splat(far));
+            assert!((1..2 * usual).contains(&drawn(half)), "{far}");
+            drawn(Rect::from_min_max(Vec2::splat(-far), Vec2::splat(far)));
         }
     }
 

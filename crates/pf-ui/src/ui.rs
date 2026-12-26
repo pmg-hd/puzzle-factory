@@ -150,8 +150,11 @@ struct Press {
     start: Vec2,
     time: f64,
     gesture: Gesture,
-    /// A tooltip was shown for this press, so releasing must not click.
+    /// A tooltip was shown for this press or it went off by itself, so
+    /// releasing must not click.
     explained: bool,
+    /// How often it went off while it was held down.
+    repeats: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -176,6 +179,8 @@ const TOUCH_SLOP: f32 = 9.0;
 pub const MIN_TOUCH: f32 = 44.0;
 const LONG_PRESS: f64 = 0.38;
 const DOUBLE_CLICK: f64 = 0.35;
+/// Seconds between the repeats of a control that is held down.
+const REPEAT: f64 = 0.3;
 
 pub(crate) struct Tooltip {
     pub rect: Rect,
@@ -470,6 +475,7 @@ impl Ui {
             time: self.time,
             gesture,
             explained: false,
+            repeats: 0,
         });
     }
 
@@ -750,6 +756,23 @@ impl Ui {
         }
     }
 
+    /// Lets a control go off again and again while it is held down. Returns
+    /// which time this is, counted from 1, in the frames where that happens.
+    /// Releasing the control does not count as a click then.
+    pub fn repeat(&mut self, response: &Response) -> Option<u32> {
+        let time = self.time;
+        let press = self
+            .press
+            .as_mut()
+            .filter(|p| response.held && p.hit.is_some_and(|h| h.id == response.id))?;
+        if time - press.time < LONG_PRESS + REPEAT * f64::from(press.repeats) {
+            return None;
+        }
+        press.repeats += 1;
+        press.explained = true;
+        Some(press.repeats)
+    }
+
     /// Whether the press that ended in this frame was following the widget.
     pub(crate) fn capture_ended(&self, id: Id) -> bool {
         self.ended
@@ -1006,6 +1029,9 @@ impl Ui {
     /// it is held down with a finger. Holding it for the explanation does not
     /// trigger the control.
     pub fn tooltip(&mut self, response: &Response, text: &str) {
+        if text.is_empty() {
+            return;
+        }
         let id = response.id;
         let shown = if self.is_touch {
             let held = self.press.is_some_and(|p| {
@@ -1042,6 +1068,26 @@ mod tests {
 
     fn button(d: &mut Driver) -> Response {
         d.frame(|ui| Button::secondary("Go").show(ui, BUTTON))
+    }
+
+    #[test]
+    fn a_held_control_repeats_instead_of_clicking() {
+        for touch in [false, true] {
+            let mut d = Driver::new(touch);
+            d.input.dt = 0.05;
+            button(&mut d);
+            d.press(150.0, 120.0);
+            let mut times = Vec::new();
+            for _ in 0..21 {
+                times.extend(d.frame(|ui| {
+                    let response = Button::secondary("Go").show(ui, BUTTON);
+                    ui.repeat(&response)
+                }));
+            }
+            assert_eq!(times, [1, 2, 3], "touch: {touch}");
+            d.release();
+            assert!(!button(&mut d).clicked);
+        }
     }
 
     #[test]
@@ -1379,6 +1425,22 @@ mod tests {
             d.frame(|_| ());
         }
         assert!(d.ui.toasts.is_empty());
+    }
+
+    #[test]
+    fn toasts_do_not_follow_to_the_next_screen() {
+        let mut d = Driver::new(false);
+        d.frame(|ui| ui.toast(ToastKind::Warning, "Something is in the way"));
+        d.frame(|_| ());
+        // The way out was chosen together with a message about it.
+        d.frame(|ui| {
+            ui.toast(ToastKind::Success, "Level saved");
+            ui.retire_toasts();
+        });
+        for _ in 0..40 {
+            d.frame(|_| ());
+        }
+        assert_eq!(d.ui.toasts.len(), 1);
     }
 
     #[test]

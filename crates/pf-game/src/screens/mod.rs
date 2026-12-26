@@ -6,6 +6,7 @@ pub mod editor;
 pub mod import;
 pub mod levels;
 pub mod my_levels;
+pub mod notices;
 pub mod running;
 pub mod settings;
 pub mod tips;
@@ -20,7 +21,7 @@ use glam::{Vec2, vec2};
 use pf_audio::Stinger;
 use pf_core::{Level, LinkKind, PartKind, StockKind};
 use pf_scene::Color;
-use pf_ui::{Icon, IconButton, Rect, Sense, TextStyle, ToastKind, Ui};
+use pf_ui::{Anchor, Icon, IconButton, Rect, Sense, TextStyle, ToastKind, Ui};
 use std::path::Path;
 
 pub fn link_id(kind: LinkKind) -> &'static str {
@@ -105,9 +106,9 @@ pub fn header(cx: &mut Context, title: &str) -> (bool, Rect) {
     (back.clicked || cx.back_pressed(), area)
 }
 
-/// Explains the selected part in a corner of the board. On small screens it
-/// is only the name until it is touched, because it would hide too much.
-pub fn info_card(ui: &mut Ui, board: &mut Board) {
+/// Explains the selected part in the corner of `view` where that hides least.
+/// On small screens it is only the name until it is touched.
+pub fn info_card(ui: &mut Ui, board: &mut Board, view: Rect) {
     let Some(part) = board.selected_part().copied() else {
         return;
     };
@@ -115,7 +116,6 @@ pub fn info_card(ui: &mut Ui, board: &mut Board) {
         return;
     }
     let item = StockKind::Part(part.kind);
-    let view = board.camera.view();
     let compact = ui.is_compact();
     let (name, blurb) = (item_name(item), item_blurb(item));
     let title = TextStyle::new(if compact { 15.0 } else { 17.0 }).bold();
@@ -130,12 +130,14 @@ pub fn info_card(ui: &mut Ui, board: &mut Board) {
         let text_height = ui.measure(&blurb, &body, width - picture - 34.0).y;
         (width, (text_height + 44.0).max(picture + 20.0), picture)
     };
-    let mut rect = Rect::new(view.x + 12.0, view.bottom() - height - 12.0, width, height);
-    // Get out of the way of what it is about.
-    let at = board.camera.to_screen(part.pos);
-    if rect.expand(30.0).contains(at) {
-        rect.x = view.right() - width - 12.0;
-    }
+    let covered = |rect: Rect| board.hidden_by(rect);
+    let rect = calmest(
+        view.inset(12.0),
+        vec2(width, height),
+        // The upper right corner is for the hint.
+        &[Anchor::BottomLeft, Anchor::BottomRight, Anchor::TopLeft],
+        covered,
+    );
     let id = ui.id(("info", part.id));
     let appear = ui.animate_from(id, 0, 0.0, 1.0, 12.0);
     let response = ui.interact(id, rect, if compact { Sense::Click } else { Sense::Block });
@@ -148,7 +150,7 @@ pub fn info_card(ui: &mut Ui, board: &mut Board) {
         let mut inner = rect.inset(if folded { 6.0 } else { 10.0 });
         let icon = inner
             .cut_left(picture)
-            .place(pf_ui::Anchor::Left, Vec2::splat(picture));
+            .place(Anchor::Left, Vec2::splat(picture));
         ui.paint.thumbnail(icon, pictures::icon(item), Color::WHITE);
         let dim = ui.theme.text_dim;
         if folded {
@@ -165,7 +167,45 @@ pub fn info_card(ui: &mut Ui, board: &mut Board) {
     });
 }
 
+/// Where something of `size` hides least in `area`; the first of equally good
+/// places.
+pub fn calmest(area: Rect, size: Vec2, places: &[Anchor], hidden: impl Fn(Rect) -> f32) -> Rect {
+    let mut best = (f32::INFINITY, area);
+    for anchor in places {
+        let place = area.place(*anchor, size);
+        let cost = hidden(place);
+        if cost < best.0 {
+            best = (cost, place);
+        }
+    }
+    best.1
+}
+
 /// Logical size that fits a dialog on the screen.
 pub fn dialog_size(ui: &Ui, wanted: Vec2) -> Vec2 {
     wanted.min(ui.safe().size() - vec2(32.0, 24.0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_calmest_place_hides_least() {
+        let area = Rect::new(0.0, 0.0, 700.0, 300.0);
+        let size = vec2(200.0, 40.0);
+        let corner = |busy: &[Rect]| {
+            let covered = |r: Rect| busy.iter().filter(|b| b.intersects(r)).count() as f32;
+            let places = [Anchor::BottomLeft, Anchor::BottomRight, Anchor::TopLeft];
+            calmest(area, size, &places, covered).min()
+        };
+        let left = Rect::new(20.0, 280.0, 30.0, 10.0);
+        let right = Rect::new(600.0, 280.0, 30.0, 10.0);
+        assert_eq!(corner(&[]), vec2(0.0, 260.0));
+        assert_eq!(corner(&[left]), vec2(500.0, 260.0));
+        assert_eq!(corner(&[left, right]), Vec2::ZERO);
+        // Something has to be covered when all are busy.
+        let top = Rect::new(10.0, 10.0, 5.0, 5.0);
+        assert_eq!(corner(&[left, right, top]), vec2(0.0, 260.0));
+    }
 }

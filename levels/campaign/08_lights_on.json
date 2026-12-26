@@ -11,15 +11,15 @@
       "hint": "La bola debe caer sobre la paleta del interruptor. Conecta el enchufe al interruptor y el interruptor a la lámpara."
     }
   },
-  "room": { "width": 20, "height": 11.25, "theme": "workshop" },
+  "room": { "width": 17.5, "height": 9, "theme": "workshop" },
   "machine": {
     "parts": [
-      { "id": 1, "kind": "bowling_ball", "pos": [3, 6.72] },
-      { "id": 2, "kind": "wood_plank", "pos": [4.5, 5.75], "angle": -15, "length": 4 },
-      { "id": 3, "kind": "wood_plank", "pos": [8, 4.875] },
-      { "id": 4, "kind": "outlet", "pos": [7.5, 1.9] },
-      { "id": 5, "kind": "wood_plank", "pos": [16, 2.875] },
-      { "id": 6, "kind": "lamp", "pos": [16, 3.6] }
+      { "id": 1, "kind": "bowling_ball", "pos": [1.75, 6.72] },
+      { "id": 2, "kind": "wood_plank", "pos": [3.25, 5.75], "angle": -15, "length": 4 },
+      { "id": 3, "kind": "wood_plank", "pos": [6.75, 4.875] },
+      { "id": 4, "kind": "outlet", "pos": [6.25, 1.9] },
+      { "id": 5, "kind": "wood_plank", "pos": [14.75, 2.875] },
+      { "id": 6, "kind": "lamp", "pos": [14.75, 3.6] }
     ]
   },
   "stock": [
@@ -31,7 +31,7 @@
   ],
   "solution": {
     "parts": [
-      { "id": 101, "kind": "switch", "pos": [12.5, 0.5] }
+      { "id": 101, "kind": "switch", "pos": [11.25, 0.5] }
     ],
     "links": [
       { "kind": "wire", "a": { "part": 4 }, "b": { "part": 101 } },

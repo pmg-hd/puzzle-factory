@@ -97,9 +97,10 @@ impl Shell<'_> {
             Vec3::X
         };
         let v = normal.cross(u);
-        let n = self.steps + 1;
+        let steps = super::segments(self.steps, 6);
+        let n = steps + 1;
         let mut points = Vec::with_capacity(n * n * 2);
-        let angle = |i: usize| FRAC_PI_4 * (2.0 * i as f32 / self.steps as f32 - 1.0);
+        let angle = |i: usize| FRAC_PI_4 * (2.0 * i as f32 / steps as f32 - 1.0);
         for row in 0..n {
             for column in 0..n {
                 let uv = Vec2::new(angle(column), angle(row));

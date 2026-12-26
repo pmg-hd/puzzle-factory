@@ -2,9 +2,11 @@
 
 use super::Sim;
 use super::physics::Medium;
+use crate::level::LinkKind;
 use crate::part::PartKind;
 use crate::shape;
 use glam::Vec2;
+use std::collections::{BTreeMap, BTreeSet};
 
 const LAMP_REACH: f32 = 4.0;
 const FLASHLIGHT_REACH: f32 = 8.0;
@@ -24,7 +26,8 @@ pub struct LightBeam {
 }
 
 /// Light on its way from a lamp or flashlight. Kept for unlit lamps too, as
-/// their light may matter for whether they get power.
+/// their light may matter for whether they get power. Lamps that never matter
+/// are left out, see [`Sim::run_light`].
 pub(super) struct Ray {
     /// The lamp or flashlight.
     pub source: usize,
@@ -50,12 +53,47 @@ impl Sim {
         }
     }
 
-    /// Traces all light for the current positions.
+    /// Where each lamp gets its power from. Lamps with the same source are
+    /// always lit together, those without a wire never.
+    fn lamp_feeds(&self) -> BTreeMap<usize, usize> {
+        let mut feeds = BTreeMap::new();
+        for link in self.links.iter().flatten() {
+            let [from, to] = link.ends;
+            if link.alive
+                && link.link.kind == LinkKind::Wire
+                && self.parts[to].kind() == PartKind::Lamp
+            {
+                feeds
+                    .entry(to)
+                    // Two wires, in a damaged level: a case of its own.
+                    .and_modify(|feed| *feed = to)
+                    .or_insert(from);
+            }
+        }
+        feeds
+    }
+
+    /// Traces all light for the current positions. Looking from hundreds of
+    /// lamps at hundreds of panels takes longer than everything else in a step,
+    /// so a panel is only checked against one visible lamp of each feed.
     pub(super) fn run_light(&mut self) {
+        let feeds = self.lamp_feeds();
+        let targets: Vec<usize> = (0..self.parts.len())
+            .filter(|i| {
+                let kind = self.parts[*i].kind();
+                matches!(kind, PartKind::SolarPanel | PartKind::Magnifier)
+            })
+            .collect();
+        // Pairs of a feed and a panel it shines on.
+        let mut reached = BTreeSet::new();
         let mut rays = Vec::new();
         for source in 0..self.parts.len() {
             match self.parts[source].kind() {
-                PartKind::Lamp => self.trace_lamp(source, &mut rays),
+                PartKind::Lamp => {
+                    if let Some(feed) = feeds.get(&source) {
+                        self.trace_lamp(source, *feed, &targets, &mut reached, &mut rays);
+                    }
+                }
                 PartKind::Flashlight if self.parts[source].on => {
                     self.trace_flashlight(source, &mut rays);
                 }
@@ -71,18 +109,27 @@ impl Sim {
         self.rays = rays;
     }
 
-    fn trace_lamp(&self, lamp: usize, rays: &mut Vec<Ray>) {
+    fn trace_lamp(
+        &self,
+        lamp: usize,
+        feed: usize,
+        targets: &[usize],
+        reached: &mut BTreeSet<(usize, usize)>,
+        rays: &mut Vec<Ray>,
+    ) {
         let bulb = self.parts[lamp].point(shape::LAMP_BULB);
-        for (index, part) in self.parts.iter().enumerate() {
+        for &index in targets {
+            let part = &self.parts[index];
             let near = |reach: f32, target: Vec2| {
                 bulb.distance(target) <= reach
                     && self.clear(bulb, target, &[lamp, index], Medium::Light)
             };
             match part.kind() {
-                PartKind::SolarPanel => {
+                PartKind::SolarPanel if !reached.contains(&(feed, index)) => {
                     // Any visible corner of the panel will do.
                     let spots = [Vec2::ZERO, Vec2::new(-0.5, 0.3), Vec2::new(0.55, -0.15)];
                     if spots.iter().any(|spot| near(LAMP_REACH, part.point(*spot))) {
+                        reached.insert((feed, index));
                         rays.push(Ray {
                             source: lamp,
                             beam: None,
@@ -166,5 +213,62 @@ impl Sim {
                 _ => break,
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::level::{Link, LinkKind, Machine, Placed, Room, SocketRef};
+    use crate::part::PartId;
+
+    /// A row of lamps above a row of panels. `feed` tells which outlet or
+    /// switch, 1 or 2, each lamp is wired to.
+    fn hall(feed: impl Fn(u32) -> Option<u32>) -> Sim {
+        let mut parts = vec![
+            Placed::new(1, PartKind::Outlet, 1.0, 5.0),
+            // Has no power, so what is wired to it stays dark.
+            Placed::new(2, PartKind::Switch, 3.0, 5.0),
+        ];
+        let mut links = Vec::new();
+        for i in 0..8 {
+            let x = 1.0 + i as f32;
+            parts.push(Placed::new(10 + i, PartKind::Lamp, x, 3.0));
+            parts.push(Placed::new(20 + i, PartKind::SolarPanel, x, 1.0));
+            if let Some(from) = feed(i) {
+                links.push(Link {
+                    kind: LinkKind::Wire,
+                    // The first socket of a switch takes power in.
+                    a: SocketRef::new(from, u8::from(from == 2)),
+                    b: SocketRef::new(10 + i, 0),
+                    via: Vec::new(),
+                });
+            }
+        }
+        let mut sim = Sim::new(&Room::default(), &Machine { parts, links }, &[]);
+        for _ in 0..3 {
+            sim.step();
+        }
+        sim
+    }
+
+    fn lit(sim: &Sim) -> usize {
+        (20..28)
+            .filter(|id| sim.parts[sim.index[&PartId(*id)]].on)
+            .count()
+    }
+
+    #[test]
+    fn lamps_only_look_for_panels_when_it_matters() {
+        let dark = hall(|_| None);
+        assert_eq!((lit(&dark), dark.rays.len()), (0, 0));
+        let bright = hall(|_| Some(1));
+        assert_eq!((lit(&bright), bright.rays.len()), (8, 8));
+        // A dark lamp that is found first must not hide a lit one.
+        let mixed = hall(|i| Some(if i % 2 == 0 { 2 } else { 1 }));
+        assert_eq!(lit(&mixed), 8);
+        assert!((9..=16).contains(&mixed.rays.len()));
+        let off = hall(|_| Some(2));
+        assert_eq!((lit(&off), off.rays.len()), (0, 8));
     }
 }

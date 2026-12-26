@@ -31,6 +31,11 @@ impl<T: Clone + PartialEq> History<T> {
         }
     }
 
+    /// All that can be gone back to, for changes that are no step of their own.
+    pub fn steps_mut(&mut self) -> impl Iterator<Item = &mut T> {
+        self.past.iter_mut().chain(&mut self.future)
+    }
+
     pub fn can_undo(&self) -> bool {
         !self.past.is_empty()
     }

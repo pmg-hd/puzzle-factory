@@ -42,10 +42,17 @@ impl Editor {
     fn write(&mut self, core: &mut Core, title: Option<&str>, copy: bool) -> std::io::Result<()> {
         if let Some(title) = title {
             let title = super::draft::cut(title, Field::Title);
-            if title != title_of(&self.draft.level) {
+            let before = title_of(&self.draft.level);
+            if title != before {
                 self.draft.level.rename(title.clone());
-                // This is no change of its own that could be undone.
-                self.settled.level.rename(title);
+                // This is no change of its own that could be undone, so the
+                // steps before it must not bring the old name back.
+                self.settled.level.rename(title.clone());
+                for step in self.history.steps_mut() {
+                    if title_of(&step.level) == before {
+                        step.level.rename(title.clone());
+                    }
+                }
             }
         }
         let level = self.draft.finished();
@@ -57,8 +64,11 @@ impl Editor {
         core.store.forget_unsaved();
         core.pictures.forget(&own_id(&name));
         // Stars were earned with another level.
-        if core.progress.levels.remove(&own_id(&name)).is_some() {
-            core.store.save_progress(&core.progress);
+        let id = own_id(&name);
+        if core.progress.levels.contains_key(&id) {
+            core.change_progress(|p| {
+                p.levels.remove(&id);
+            });
         }
         if !level.author.trim().is_empty() {
             core.settings.author.clone_from(&level.author);

@@ -8,7 +8,7 @@
     "es": {
       "title": "Con mano ligera",
       "objective": "Haz sonar la campana.",
-      "hint": "El globo mantiene el cubo lejos del guante. Un rayo de luz concentrado cambiaría eso."
+      "hint": "El globo mantiene el balde lejos del guante. Un rayo de luz concentrado cambiaría eso."
     }
   },
   "room": { "width": 20, "height": 11.25, "theme": "night" },

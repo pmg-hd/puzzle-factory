@@ -66,7 +66,7 @@ fn main() -> Result<()> {
     std::fs::create_dir_all(&out)?;
 
     let start = std::time::Instant::now();
-    let models = Models::build();
+    let models = Models::load(&DirAssets::new(ASSETS));
     let triangles: usize = models.meshes().iter().map(|m| m.indices.len() / 3).sum();
     println!(
         "{} meshes, {triangles} triangles in {:.0?}",
@@ -159,7 +159,7 @@ fn portrait(models: &Models, kind: PartKind, options: &Options) -> Result<Scene>
         ..Room::default()
     };
     let first = out.instances.len();
-    models.emit_room(&room, &mut out);
+    models.emit_room(&room, &[], &mut out);
     for instance in &mut out.instances[first..] {
         instance.transform =
             Mat4::from_translation(Vec3::new(-13.0, -4.0, 0.0)) * instance.transform;
@@ -362,7 +362,7 @@ fn machine(
     scene.shadow_center = vec2(room.width, room.height) * 0.5;
     scene.shadow_extent = vec2(room.width, room.height) + 2.0;
     let mut out = Emit::new(&mut scene, time);
-    models.emit_room(&room, &mut out);
+    models.emit_room(&room, &[], &mut out);
     models.emit_parts(&parts, &mut out);
     for link in links.iter().filter(|_| !all) {
         models.emit_link(link, &mut out);

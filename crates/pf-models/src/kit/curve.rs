@@ -57,6 +57,7 @@ impl Curve {
 
     /// Like [`Self::new`] with `quality` arc steps per quarter turn.
     pub fn with_quality(corners: &[(f32, f32, f32)], closed: bool, quality: usize) -> Self {
+        let quality = super::segments(quality, 1);
         let n = corners.len();
         let pos = |i: usize| Vec2::new(corners[i % n].0, corners[i % n].1);
         let mut points = Vec::new();
@@ -109,6 +110,7 @@ impl Curve {
     }
 
     pub fn ellipse(rx: f32, ry: f32, segments: usize) -> Self {
+        let segments = super::segments(segments, 6);
         let points = (0..segments)
             .map(|i| {
                 let d = Vec2::from_angle(TAU * i as f32 / segments as f32);
@@ -129,6 +131,7 @@ impl Curve {
     /// Rectangle centred on the origin with rounded corners.
     pub fn rect(width: f32, height: f32, radius: f32) -> Self {
         let (x, y) = (width * 0.5, height * 0.5);
+        let radius = super::rounding(radius);
         Self::polygon(&[
             (-x, -y, radius),
             (x, -y, radius),
@@ -140,6 +143,7 @@ impl Curve {
     /// Smooth curve through the given points (Catmull-Rom), each span divided
     /// into `steps` segments.
     pub fn smooth(through: &[(f32, f32)], closed: bool, steps: usize) -> Self {
+        let steps = super::segments(steps, 2);
         let n = through.len();
         let get = |i: isize| {
             let i = if closed {

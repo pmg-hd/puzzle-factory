@@ -11,7 +11,8 @@ use std::hash::Hash;
 impl Ui {
     /// Raised tile that can be clicked; draw the content on top of it. The
     /// first value is the response, the second the area for the content, which
-    /// moves a little when the tile is pressed.
+    /// moves a little when the tile is pressed. One that is not `enabled` looks
+    /// that way but still reports clicks, so that the owner can say why.
     pub fn tile(
         &mut self,
         key: impl Hash,
@@ -20,9 +21,8 @@ impl Ui {
         enabled: bool,
     ) -> (Response, Rect) {
         let id = self.claim(key);
-        let sense = if enabled { Sense::Click } else { Sense::Hover };
-        let response = self.interact(id, rect, sense);
-        if response.clicked {
+        let response = self.interact(id, rect, Sense::Click);
+        if response.clicked && enabled {
             self.cue(SoundCue::Click);
         }
         let face = self.tile_body(&response, selected, enabled);

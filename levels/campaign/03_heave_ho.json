@@ -11,12 +11,12 @@
       "hint": "Algo pesado tiene que caer en el extremo levantado del balancín."
     }
   },
-  "room": { "width": 20, "height": 11.25, "theme": "workshop" },
+  "room": { "width": 14.5, "height": 8.75, "theme": "workshop" },
   "machine": {
     "parts": [
-      { "id": 1, "kind": "brick_wall", "pos": [10, 0.25], "length": 4 },
-      { "id": 2, "kind": "seesaw", "pos": [10, 1] },
-      { "id": 3, "kind": "basketball", "pos": [8.5, 1.6] }
+      { "id": 1, "kind": "brick_wall", "pos": [7, 0.25], "length": 4 },
+      { "id": 2, "kind": "seesaw", "pos": [7, 1] },
+      { "id": 3, "kind": "basketball", "pos": [5.5, 1.6] }
     ]
   },
   "stock": [
@@ -24,11 +24,11 @@
     { "item": { "part": "tennis_ball" }, "count": 1 }
   ],
   "goals": [
-    { "type": "reach", "part": 3, "min": [8.5, 4], "max": [13, 8] }
+    { "type": "reach", "part": 3, "min": [5.5, 4], "max": [10, 8] }
   ],
   "solution": {
     "parts": [
-      { "id": 101, "kind": "bowling_ball", "pos": [11.75, 6.42] }
+      { "id": 101, "kind": "bowling_ball", "pos": [8.75, 6.42] }
     ]
   }
 }

@@ -1,6 +1,7 @@
 //! Particles, flashes and camera shake that accompany what the machine does.
 
 use glam::{Vec2, Vec3, Vec4, vec3};
+use pf_core::PartId;
 use pf_core::part::PartKind;
 use pf_core::sim::MaterialClass;
 use pf_core::{Machine, PartView, SimEvent};
@@ -30,6 +31,17 @@ struct Speck {
     seed: f32,
 }
 
+impl Speck {
+    fn advance(&mut self, dt: f32) {
+        self.age += dt;
+        self.velocity.y -= self.gravity * dt;
+        self.velocity *= (-self.drag * dt).exp();
+        self.pos += self.velocity * dt;
+        self.rotation += self.spin * dt;
+        self.size += self.growth * dt;
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Flash {
     pos: Vec3,
@@ -39,6 +51,23 @@ struct Flash {
     life: f32,
 }
 
+/// The smoke behind a burning rocket.
+#[derive(Clone, Copy, Debug)]
+struct Trail {
+    part: PartId,
+    /// Where the nozzle was at the last frame.
+    nozzle: Vec2,
+    /// Puffs that are due, not yet a whole one.
+    due: f32,
+}
+
+/// Metres between the puffs of a trail, which are at least twice as large.
+const PUFF_GAP: f32 = 0.11;
+/// Puffs per second of a rocket that something holds back.
+const PUFF_RATE: f32 = 18.0;
+/// Puffs per frame, however far a rocket came.
+const MOST_PUFFS: f32 = 40.0;
+
 #[derive(Clone, Debug)]
 pub struct Effects {
     specks: Vec<Speck>,
@@ -47,8 +76,7 @@ pub struct Effects {
     trauma: f32,
     clock: f32,
     random: u32,
-    /// Time since the last puff of rocket smoke.
-    trail: f32,
+    trails: Vec<Trail>,
 }
 
 impl Default for Effects {
@@ -59,7 +87,7 @@ impl Default for Effects {
             trauma: 0.0,
             clock: 0.0,
             random: 0x2f6e_2b1d,
-            trail: 0.0,
+            trails: Vec::new(),
         }
     }
 }
@@ -77,6 +105,7 @@ impl Effects {
     pub fn clear(&mut self) {
         self.specks.clear();
         self.flashes.clear();
+        self.trails.clear();
         self.trauma = 0.0;
     }
 
@@ -374,20 +403,39 @@ impl Effects {
         }
     }
 
-    /// Trails of what moves under its own power.
+    /// Trails of what moves under its own power. A fast rocket gets as many
+    /// puffs as its way is long, so that the trail has no gaps.
     pub fn follow(&mut self, parts: &[PartView], dt: f32) {
-        self.trail += dt;
-        if self.trail < 1.0 / 40.0 {
-            return;
-        }
-        self.trail = 0.0;
+        let before = std::mem::take(&mut self.trails);
         for view in parts {
-            if view.kind == PartKind::Rocket && view.burning && view.pose >= 1.0 {
-                let down = Vec2::from_angle(view.angle - TAU / 4.0);
-                let nozzle = view.pos + down * 0.75;
-                self.smoke(nozzle, 1, 0.5, 0.28, 0.6);
-                self.sparks(nozzle, 1, 1.5, vec3(1.0, 0.6, 0.2));
+            if view.kind != PartKind::Rocket || !view.burning || view.pose < 1.0 {
+                continue;
             }
+            let down = Vec2::from_angle(view.angle - TAU / 4.0);
+            let nozzle = view.pos + down * 0.75;
+            let last = before.iter().find(|t| t.part == view.id);
+            let (from, left) = last.map_or((nozzle, 0.0), |t| (t.nozzle, t.due));
+            let fresh = from.distance(nozzle) / PUFF_GAP + PUFF_RATE * dt;
+            let due = (left + fresh).min(MOST_PUFFS);
+            for n in 1..=due as usize {
+                // Those that were due first are the closest to the old place.
+                let way = ((n as f32 - left) / fresh.max(1e-6)).clamp(0.0, 1.0);
+                let at = from.lerp(nozzle, way);
+                let first = self.specks.len();
+                self.smoke(at, 1, 0.5, 0.28, 0.6);
+                if n % 2 == 0 {
+                    self.sparks(at, 1, 1.5, vec3(1.0, 0.6, 0.2));
+                }
+                // They are already as old as they would be.
+                for speck in self.specks.iter_mut().skip(first) {
+                    speck.advance((1.0 - way) * dt);
+                }
+            }
+            self.trails.push(Trail {
+                part: view.id,
+                nozzle,
+                due: due.fract(),
+            });
         }
     }
 
@@ -399,12 +447,7 @@ impl Effects {
         }
         self.flashes.retain(|f| f.left > 0.0);
         for speck in &mut self.specks {
-            speck.age += dt;
-            speck.velocity.y -= speck.gravity * dt;
-            speck.velocity *= (-speck.drag * dt).exp();
-            speck.pos += speck.velocity * dt;
-            speck.rotation += speck.spin * dt;
-            speck.size += speck.growth * dt;
+            speck.advance(dt);
             // Chips come to rest on the floor.
             if speck.kind == ParticleKind::Debris && speck.pos.y < 0.03 && speck.velocity.y < 0.0 {
                 speck.pos.y = 0.03;
@@ -456,7 +499,7 @@ impl Effects {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pf_core::PartId;
+    use pf_core::Placed;
 
     #[test]
     fn effects_end_by_themselves() {
@@ -480,6 +523,55 @@ mod tests {
         }
         assert!(effects.is_idle());
         assert_eq!(effects.shake_offset(), Vec2::ZERO);
+    }
+
+    #[test]
+    fn rocket_trails_have_no_gaps_at_any_speed_and_frame_rate() {
+        let machine = Machine {
+            parts: vec![Placed::new(1, PartKind::Rocket, 2.0, 2.0)],
+            links: Vec::new(),
+        };
+        let rest = pf_core::sim::rest_views(&machine).0[0];
+        for (speed, fps) in [(2.0, 60.0), (14.0, 60.0), (14.0, 20.0), (40.0, 30.0)] {
+            let mut effects = Effects::default();
+            let dt = 1.0 / fps;
+            for frame in 0..(0.5 * fps) as usize {
+                let view = PartView {
+                    burning: true,
+                    pose: 1.0,
+                    pos: rest.pos + Vec2::Y * speed * dt * frame as f32,
+                    ..rest
+                };
+                effects.follow(&[view], dt);
+            }
+            let smoke = effects.specks.iter();
+            let smoke = smoke.filter(|s| s.kind == ParticleKind::Smoke);
+            let mut heights: Vec<f32> = smoke.map(|s| s.pos.y).collect();
+            heights.sort_by(f32::total_cmp);
+            let gap = heights.windows(2).map(|w| w[1] - w[0]).fold(0.0, f32::max);
+            assert!(gap < 0.22, "{gap} m at {speed} m/s and {fps} fps");
+            assert!(effects.specks.len() < MOST / 2);
+        }
+    }
+
+    #[test]
+    fn a_rocket_that_is_held_back_smokes_too() {
+        let machine = Machine {
+            parts: vec![Placed::new(1, PartKind::Rocket, 2.0, 2.0)],
+            links: Vec::new(),
+        };
+        let view = PartView {
+            burning: true,
+            pose: 1.0,
+            ..pf_core::sim::rest_views(&machine).0[0]
+        };
+        let mut effects = Effects::default();
+        for _ in 0..60 {
+            effects.follow(&[view], 1.0 / 60.0);
+        }
+        assert!((15..60).contains(&effects.specks.len()));
+        effects.follow(&[], 1.0 / 60.0);
+        assert!(effects.trails.is_empty());
     }
 
     #[test]

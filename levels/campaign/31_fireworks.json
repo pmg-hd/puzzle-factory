@@ -11,20 +11,20 @@
       "hint": "Una sola explosión basta para encender todas las mechas, si ocurre en el centro."
     }
   },
-  "room": { "width": 20, "height": 11.25, "theme": "night" },
+  "room": { "width": 17, "height": 9.25, "theme": "night" },
   "machine": {
     "parts": [
-      { "id": 1, "kind": "steel_ball", "pos": [3.25, 6.21] },
-      { "id": 2, "kind": "wood_plank", "pos": [4.75, 5.4], "angle": -15, "length": 4 },
-      { "id": 3, "kind": "flashlight", "pos": [9, 1.75] },
-      { "id": 4, "kind": "wood_plank", "pos": [8.75, 1.375], "length": 2 },
-      { "id": 5, "kind": "rocket", "pos": [12.4, 3.2] },
-      { "id": 6, "kind": "steel_beam", "pos": [12.4, 2.35], "length": 1 },
-      { "id": 7, "kind": "rocket", "pos": [14.5, 3.2] },
-      { "id": 8, "kind": "steel_beam", "pos": [14.5, 2.35], "length": 1 },
-      { "id": 9, "kind": "rocket", "pos": [16.6, 3.2] },
-      { "id": 10, "kind": "steel_beam", "pos": [16.6, 2.35], "length": 1 },
-      { "id": 11, "kind": "steel_beam", "pos": [14.5, 0.6], "length": 6 }
+      { "id": 1, "kind": "steel_ball", "pos": [1.5, 6.21] },
+      { "id": 2, "kind": "wood_plank", "pos": [3, 5.4], "angle": -15, "length": 4 },
+      { "id": 3, "kind": "flashlight", "pos": [7.25, 1.75] },
+      { "id": 4, "kind": "wood_plank", "pos": [7, 1.375], "length": 2 },
+      { "id": 5, "kind": "rocket", "pos": [10.65, 3.2] },
+      { "id": 6, "kind": "steel_beam", "pos": [10.65, 2.35], "length": 1 },
+      { "id": 7, "kind": "rocket", "pos": [12.75, 3.2] },
+      { "id": 8, "kind": "steel_beam", "pos": [12.75, 2.35], "length": 1 },
+      { "id": 9, "kind": "rocket", "pos": [14.85, 3.2] },
+      { "id": 10, "kind": "steel_beam", "pos": [14.85, 2.35], "length": 1 },
+      { "id": 11, "kind": "steel_beam", "pos": [12.75, 0.6], "length": 6 }
     ]
   },
   "stock": [
@@ -38,8 +38,8 @@
   ],
   "solution": {
     "parts": [
-      { "id": 101, "kind": "dynamite", "pos": [14.5, 1.2] },
-      { "id": 102, "kind": "magnifier", "pos": [12.25, 1.45] }
+      { "id": 101, "kind": "dynamite", "pos": [12.75, 1.2] },
+      { "id": 102, "kind": "magnifier", "pos": [10.5, 1.45] }
     ]
   }
 }

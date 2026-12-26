@@ -87,6 +87,33 @@ fn heavy_side_goes_down_over_pulleys() {
 }
 
 #[test]
+fn pulleys_turn_with_the_rope() {
+    let mut b = Builder::new();
+    let weight = b.add(Weight, 5.0, 3.0);
+    // The rope turns right over the first wheel and left below the second.
+    let over = b.add(Pulley, 5.35, 6.0);
+    let under = b.add(Pulley, 6.9, 4.6);
+    let last = b.add(Pulley, 8.4, 6.0);
+    let bucket = b.add(Bucket, 8.75, 3.0);
+    b.rope(weight, bucket, &[over, under, last]);
+    let mut run = b.run();
+    let start = run.pos(weight).y;
+    run.each(1.0, |_| {});
+    let fallen = start - run.pos(weight).y;
+    assert!(fallen > 0.3, "{fallen}");
+    let spin = |id| run.part(id).spin;
+    // The weight on the left pulls the first wheel counter-clockwise.
+    let expected = fallen / pf_core::shape::PULLEY_RADIUS;
+    for (id, sign) in [(over, 1.0), (under, -1.0), (last, 1.0)] {
+        let turned = spin(id) * sign;
+        assert!(
+            (turned - expected).abs() < 0.1 * expected,
+            "{turned} instead of {expected}"
+        );
+    }
+}
+
+#[test]
 fn bucket_carries_a_bowling_ball_and_lifts_a_weight_when_fuller() {
     let mut b = Builder::new();
     let bucket = b.add(Bucket, 5.0, 3.0);

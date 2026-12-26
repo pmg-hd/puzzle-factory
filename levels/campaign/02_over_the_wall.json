@@ -11,14 +11,14 @@
       "hint": "Fíjate dónde cae la bola y pon el trampolín justo ahí."
     }
   },
-  "room": { "width": 20, "height": 11.25, "theme": "workshop" },
+  "room": { "width": 17.5, "height": 10, "theme": "workshop" },
   "machine": {
     "parts": [
-      { "id": 1, "kind": "bowling_ball", "pos": [3.25, 8.98] },
-      { "id": 2, "kind": "wood_plank", "pos": [4.75, 8], "angle": -15, "length": 4 },
-      { "id": 3, "kind": "brick_wall", "pos": [13.5, 2.5], "angle": 90, "length": 5 },
-      { "id": 4, "kind": "basket", "pos": [16.75, 0.55] },
-      { "id": 5, "kind": "brick_wall", "pos": [17.75, 2], "angle": 90, "length": 4 }
+      { "id": 1, "kind": "bowling_ball", "pos": [1.75, 8.98] },
+      { "id": 2, "kind": "wood_plank", "pos": [3.25, 8], "angle": -15, "length": 4 },
+      { "id": 3, "kind": "brick_wall", "pos": [12, 2.5], "angle": 90, "length": 5 },
+      { "id": 4, "kind": "basket", "pos": [15.25, 0.55] },
+      { "id": 5, "kind": "brick_wall", "pos": [16.25, 2], "angle": 90, "length": 4 }
     ]
   },
   "stock": [
@@ -29,7 +29,7 @@
   ],
   "solution": {
     "parts": [
-      { "id": 101, "kind": "trampoline", "pos": [10.5, 0.25] }
+      { "id": 101, "kind": "trampoline", "pos": [9, 0.25] }
     ]
   }
 }

@@ -2,7 +2,7 @@
 
 use crate::draw_list::MeshInfo;
 use crate::environment::{self, EnvironmentMap};
-use crate::pipelines::Formats;
+use crate::pipelines::{ColorKind, Formats};
 use crate::settings::{OcclusionQuality, Quality};
 use crate::{raw, textures};
 use anyhow::{Context, Result, ensure};
@@ -406,7 +406,7 @@ pub enum ViewKind {
 /// Size-dependent render targets of one view.
 pub struct Targets {
     pub size: (u32, u32),
-    pub samples: SampleCount,
+    pub kind: ColorKind,
     /// Resolved scene colour.
     pub color: Texture2d,
     pub color_multisampled: Option<Texture2d>,
@@ -421,10 +421,11 @@ impl Targets {
         device: &Device,
         formats: &Formats,
         quality: Quality,
-        samples: SampleCount,
+        color: ColorKind,
         size: (u32, u32),
         kind: ViewKind,
     ) -> Result<Self> {
+        let samples = color.samples;
         let sampled = TextureUsage::COLOR_TARGET | TextureUsage::SAMPLER;
         let target =
             |size, format, usage, samples| texture_2d(device, size, format, usage, 1, samples);
@@ -434,7 +435,7 @@ impl Targets {
         } else {
             Some(target(
                 size,
-                formats.hdr,
+                color.format,
                 TextureUsage::COLOR_TARGET,
                 samples,
             )?)
@@ -466,14 +467,14 @@ impl Targets {
             for level in bloom_sizes(size, quality) {
                 bloom.push(BloomLevel {
                     size: level,
-                    texture: target(level, formats.bloom, sampled, single)?,
+                    texture: target(level, formats.compact, sampled, single)?,
                 });
             }
         }
         Ok(Self {
             size,
-            samples,
-            color: target(size, formats.hdr, sampled, single)?,
+            kind: color,
+            color: target(size, color.format, sampled, single)?,
             color_multisampled,
             depth: target(
                 size,

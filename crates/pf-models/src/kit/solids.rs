@@ -2,6 +2,7 @@
 
 use super::curve::{Curve, Shape};
 use super::mesh::MeshBuilder;
+use super::segments;
 use glam::{Vec2, Vec3};
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, TAU};
 
@@ -45,9 +46,12 @@ impl MeshBuilder {
     /// segments per half edge: 1 is right for small items, 2 for large ones.
     pub fn rounded_box(&mut self, size: Vec3, radius: f32, steps: usize) {
         let half = size * 0.5;
+        if super::rounding(radius) == 0.0 {
+            return self.sharp_box(half);
+        }
         let radius = radius.min(half.min_element() * 0.999).max(1e-4);
         let inner = half - radius;
-        let steps = steps.max(1);
+        let steps = segments(steps, 1).max(1);
         // Angle and side (-1 or 1) of every grid line across a face.
         let lines: Vec<(f32, f32)> = (0..=steps)
             .map(|i| (-FRAC_PI_4 * (1.0 - i as f32 / steps as f32), -1.0))
@@ -77,6 +81,22 @@ impl MeshBuilder {
         }
     }
 
+    fn sharp_box(&mut self, half: Vec3) {
+        for normal in [Vec3::X, Vec3::Y, Vec3::Z] {
+            let u = Vec3::new(normal.z, normal.x, normal.y);
+            for side in [-1.0f32, 1.0] {
+                let normal = normal * side;
+                let v = normal.cross(u);
+                self.grid(2, 2, |row, column| {
+                    let flat = Vec2::new(column as f32 * 2.0 - 1.0, row as f32 * 2.0 - 1.0)
+                        * Vec2::new(half.dot(u.abs()), half.dot(v.abs()));
+                    let p = normal * half.dot(normal.abs()) + u * flat.x + v * flat.y;
+                    (p, normal, flat)
+                });
+            }
+        }
+    }
+
     /// Surface of revolution around `z`. The profile gives `(radius, z)` from
     /// back to front with the outside on its right.
     pub fn lathe(&mut self, profile: &Curve, segments: usize) {
@@ -85,6 +105,7 @@ impl MeshBuilder {
 
     /// Part of a surface of revolution between two angles, without end caps.
     pub fn lathe_arc(&mut self, profile: &Curve, segments: usize, from: f32, to: f32) {
+        let segments = super::segments(segments, 6);
         let lengths = profile.arc_lengths();
         let reference = profile.points.iter().fold(0.0f32, |r, p| r.max(p.pos.x));
         let n = profile.points.len();
@@ -167,6 +188,7 @@ impl MeshBuilder {
 
     /// Spherical cap standing on `z = 0`.
     pub fn dome(&mut self, radius: f32, height: f32, rings: usize, segments: usize) {
+        let rings = super::segments(rings, 1);
         let ball = (radius * radius + height * height) / (2.0 * height);
         let start = (radius / ball).clamp(-1.0, 1.0).asin();
         let start = if height > radius {
@@ -203,6 +225,7 @@ impl MeshBuilder {
 
     /// Sphere made of six bent square grids, which texture evenly.
     pub fn sphere(&mut self, radius: f32, steps: usize) {
+        let steps = segments(steps, 2);
         let faces = [
             Vec3::X,
             Vec3::NEG_X,
@@ -229,6 +252,7 @@ impl MeshBuilder {
 
     /// Cylinder along `z` with hemispherical ends; `length` includes them.
     pub fn capsule(&mut self, radius: f32, length: f32, rings: usize, segments: usize) {
+        let rings = super::segments(rings, 2);
         let straight = (length * 0.5 - radius).max(0.0);
         let arc = |i: usize, base: f32, z: f32| {
             let a = base + FRAC_PI_2 * i as f32 / rings as f32;
@@ -261,8 +285,12 @@ impl MeshBuilder {
     /// edges. Rounded corners need a radius of at least the bevel.
     pub fn extrude(&mut self, shape: &Shape, options: Extrude) {
         let half = options.depth * 0.5;
-        let bevel = options.bevel.min(half).max(0.0);
-        let steps = if bevel > 0.0 { options.steps.max(1) } else { 0 };
+        let bevel = super::rounding(options.bevel).min(half).max(0.0);
+        let steps = if bevel > 0.0 {
+            segments(options.steps, 1).max(1)
+        } else {
+            0
+        };
         // Cross-section of the edge: inset, z and how far the normal leans
         // towards the viewer, from back to front.
         let mut section: Vec<(f32, f32, f32)> = Vec::new();

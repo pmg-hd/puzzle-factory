@@ -8,7 +8,7 @@
     "es": {
       "title": "Lo que baja",
       "objective": "Lleva la bola de bolos a la canasta.",
-      "hint": "La bola de acero puede subir el otro cubo hasta la rueda de hámster. Solo le falta algo en lo que caer."
+      "hint": "La bola de acero puede subir el otro balde hasta la rueda de hámster. Solo le falta algo en lo que caer."
     }
   },
   "room": { "width": 20, "height": 11.25, "theme": "loft" },

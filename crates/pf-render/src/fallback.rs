@@ -186,6 +186,12 @@ fn sample(id: TextureId, uv: Vec2) -> Texel {
                 roughness: 0.7,
             }
         }
+        // Without the atlas nobody knows what is where in it.
+        TextureId::Props | TextureId::Props2 | TextureId::Props3 => Texel {
+            color: vec3(0.30, 0.25, 0.20),
+            height: 0.0,
+            roughness: 0.7,
+        },
     }
 }
 
