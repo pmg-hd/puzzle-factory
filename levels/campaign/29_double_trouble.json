@@ -1,0 +1,55 @@
+{
+  "format": 1,
+  "title": "Double Trouble",
+  "author": "Pablo Medina",
+  "objective": "Get the bowling ball into the basket.",
+  "hint": "Two balls are on their way. A paddle switch would go on and off again; a button stays down. And mind which way the motor turns.",
+  "translations": {
+    "es": {
+      "title": "Doble problema",
+      "objective": "Lleva la bola de bolos a la canasta.",
+      "hint": "Vienen dos bolas. Un interruptor de paleta se encendería y se apagaría; un botón se queda pulsado. Y fíjate hacia dónde gira el motor."
+    }
+  },
+  "room": { "width": 20, "height": 11.25, "theme": "night" },
+  "machine": {
+    "parts": [
+      { "id": 1, "kind": "steel_ball", "pos": [18.5, 6.54] },
+      { "id": 2, "kind": "steel_ball", "pos": [14, 9] },
+      { "id": 3, "kind": "wood_plank", "pos": [15.25, 8.25], "angle": -15, "length": 4 },
+      { "id": 4, "kind": "wood_plank", "pos": [17.9, 5.9], "angle": 15, "length": 4 },
+      { "id": 5, "kind": "brick_wall", "pos": [10, 1.25], "angle": 90, "length": 2.5 },
+      { "id": 6, "kind": "brick_wall", "pos": [11.25, 0.25], "length": 2 },
+      { "id": 7, "kind": "brick_wall", "pos": [14.25, 0.25], "length": 2 },
+      { "id": 8, "kind": "ramp", "pos": [11.25, 1], "flip": true },
+      { "id": 9, "kind": "ramp", "pos": [14.25, 1] },
+      { "id": 10, "kind": "outlet", "pos": [18, 1.9] },
+      { "id": 11, "kind": "wood_plank", "pos": [8.5, 2.875] },
+      { "id": 12, "kind": "conveyor", "pos": [7.5, 6.55], "length": 6 },
+      { "id": 13, "kind": "bowling_ball", "pos": [9.75, 7.27] },
+      { "id": 14, "kind": "basket", "pos": [3, 0.55] },
+      { "id": 15, "kind": "brick_wall", "pos": [2, 2], "angle": 90, "length": 4 }
+    ]
+  },
+  "stock": [
+    { "item": { "part": "motor" }, "count": 1 },
+    { "item": { "part": "switch" }, "count": 1 },
+    { "item": { "part": "button" }, "count": 1 },
+    { "item": { "link": "belt" }, "count": 1 },
+    { "item": { "link": "wire" }, "count": 2 }
+  ],
+  "goals": [
+    { "type": "inside", "part": 13, "container": 14 }
+  ],
+  "solution": {
+    "parts": [
+      { "id": 101, "kind": "button", "pos": [12.75, 0.2] },
+      { "id": 102, "kind": "motor", "pos": [8.25, 3.5], "flip": true }
+    ],
+    "links": [
+      { "kind": "wire", "a": { "part": 10 }, "b": { "part": 101 } },
+      { "kind": "wire", "a": { "part": 101, "socket": 1 }, "b": { "part": 102, "socket": 1 } },
+      { "kind": "belt", "a": { "part": 102 }, "b": { "part": 12 } }
+    ]
+  }
+}

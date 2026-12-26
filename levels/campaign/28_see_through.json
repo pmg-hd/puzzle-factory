@@ -1,0 +1,50 @@
+{
+  "format": 1,
+  "title": "See-Through",
+  "author": "Pablo Medina",
+  "objective": "Light the lamp and get the steel ball into the basket.",
+  "hint": "The ball has to cross the gap, but the light has to cross it too.",
+  "translations": {
+    "es": {
+      "title": "A la vista",
+      "objective": "Enciende la lámpara y lleva la bola de acero a la canasta.",
+      "hint": "La bola tiene que cruzar el hueco, pero la luz también."
+    }
+  },
+  "room": { "width": 20, "height": 11.25, "theme": "night" },
+  "machine": {
+    "parts": [
+      { "id": 1, "kind": "steel_ball", "pos": [1.25, 7.81] },
+      { "id": 2, "kind": "wood_plank", "pos": [2.75, 7], "angle": -15, "length": 4 },
+      { "id": 3, "kind": "wood_plank", "pos": [6.5, 6.125], "length": 4 },
+      { "id": 4, "kind": "wood_plank", "pos": [12.5, 5.625], "length": 4 },
+      { "id": 5, "kind": "basket", "pos": [17.25, 0.55] },
+      { "id": 6, "kind": "brick_wall", "pos": [18.25, 1.5], "angle": 90, "length": 3 },
+      { "id": 7, "kind": "flashlight", "pos": [9.5, 9], "angle": -90 },
+      { "id": 8, "kind": "wood_plank", "pos": [12.75, 10], "angle": 15, "length": 4 },
+      { "id": 9, "kind": "tennis_ball", "pos": [14.25, 10.75] },
+      { "id": 10, "kind": "wood_plank", "pos": [9.5, 0.875], "length": 2 },
+      { "id": 11, "kind": "lamp", "pos": [5, 1.6] },
+      { "id": 12, "kind": "wood_plank", "pos": [5, 0.875], "length": 2 }
+    ]
+  },
+  "stock": [
+    { "item": { "part": "wood_plank" }, "count": 1 },
+    { "item": { "part": "pipe" }, "count": 1 },
+    { "item": { "part": "solar_panel" }, "count": 1 },
+    { "item": { "link": "wire" }, "count": 1 }
+  ],
+  "goals": [
+    { "type": "activate", "part": 11 },
+    { "type": "inside", "part": 1, "container": 5 }
+  ],
+  "solution": {
+    "parts": [
+      { "id": 101, "kind": "pipe", "pos": [9.5, 6.6] },
+      { "id": 102, "kind": "solar_panel", "pos": [9.5, 1.4] }
+    ],
+    "links": [
+      { "kind": "wire", "a": { "part": 102 }, "b": { "part": 11 } }
+    ]
+  }
+}

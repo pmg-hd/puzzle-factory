@@ -1,0 +1,47 @@
+{
+  "format": 1,
+  "title": "Light Touch",
+  "author": "Pablo Medina",
+  "objective": "Ring the bell.",
+  "hint": "The balloon keeps the bucket off the glove. A focused beam of light would change that.",
+  "translations": {
+    "es": {
+      "title": "Con mano ligera",
+      "objective": "Haz sonar la campana.",
+      "hint": "El globo mantiene el cubo lejos del guante. Un rayo de luz concentrado cambiaría eso."
+    }
+  },
+  "room": { "width": 20, "height": 11.25, "theme": "night" },
+  "machine": {
+    "parts": [
+      { "id": 1, "kind": "steel_ball", "pos": [1.25, 9.21] },
+      { "id": 2, "kind": "wood_plank", "pos": [2.75, 8.4], "angle": -15, "length": 4 },
+      { "id": 3, "kind": "flashlight", "pos": [7, 5.75] },
+      { "id": 4, "kind": "wood_plank", "pos": [6.75, 5.375], "length": 2 },
+      { "id": 5, "kind": "wood_plank", "pos": [9.5, 4.625], "length": 2 },
+      { "id": 6, "kind": "brick_wall", "pos": [10.25, 5], "length": 0.5 },
+      { "id": 7, "kind": "steel_beam", "pos": [12, 6.65], "length": 3 },
+      { "id": 8, "kind": "balloon", "pos": [12, 5.94] },
+      { "id": 9, "kind": "bucket", "pos": [12, 3.3] },
+      { "id": 10, "kind": "brick_wall", "pos": [13, 0.25], "length": 5 },
+      { "id": 11, "kind": "bowling_ball", "pos": [13.75, 0.92] },
+      { "id": 12, "kind": "bell", "pos": [18.5, 0.5] }
+    ],
+    "links": [
+      { "kind": "rope", "a": { "part": 8 }, "b": { "part": 9 } }
+    ]
+  },
+  "stock": [
+    { "item": { "part": "magnifier" }, "count": 1 },
+    { "item": { "part": "boxing_glove" }, "count": 1 }
+  ],
+  "goals": [
+    { "type": "activate", "part": 12 }
+  ],
+  "solution": {
+    "parts": [
+      { "id": 101, "kind": "magnifier", "pos": [9.5, 5.45] },
+      { "id": 102, "kind": "boxing_glove", "pos": [12.25, 0.9] }
+    ]
+  }
+}

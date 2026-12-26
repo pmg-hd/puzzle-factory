@@ -1,0 +1,43 @@
+{
+  "format": 1,
+  "title": "Liftoff",
+  "author": "Pablo Medina",
+  "objective": "Get the bowling ball into the basket.",
+  "hint": "The rocket flies where it points, and it bursts when it hits something. Its fuse is at the tail.",
+  "translations": {
+    "es": {
+      "title": "Despegue",
+      "objective": "Lleva la bola de bolos a la canasta.",
+      "hint": "El cohete vuela hacia donde apunta y estalla al chocar. Su mecha está en la cola."
+    }
+  },
+  "room": { "width": 20, "height": 11.25, "theme": "factory" },
+  "machine": {
+    "parts": [
+      { "id": 1, "kind": "steel_ball", "pos": [1.25, 9.21] },
+      { "id": 2, "kind": "wood_plank", "pos": [2.75, 8.4], "angle": -15, "length": 4 },
+      { "id": 3, "kind": "flashlight", "pos": [7, 4.75] },
+      { "id": 4, "kind": "wood_plank", "pos": [6.25, 4.375], "length": 3 },
+      { "id": 5, "kind": "wood_plank", "pos": [10.25, 3.625], "length": 3 },
+      { "id": 6, "kind": "steel_beam", "pos": [12.75, 4.35], "length": 3 },
+      { "id": 7, "kind": "steel_beam", "pos": [18.25, 4.4], "angle": 15, "length": 3 },
+      { "id": 8, "kind": "brick_wall", "pos": [16.5, 4.75], "angle": 90, "length": 2.5 },
+      { "id": 9, "kind": "bowling_ball", "pos": [17.25, 4.75] },
+      { "id": 10, "kind": "basket", "pos": [15, 0.55] },
+      { "id": 11, "kind": "brick_wall", "pos": [14, 1], "angle": 90, "length": 2 }
+    ]
+  },
+  "stock": [
+    { "item": { "part": "magnifier" }, "count": 1 },
+    { "item": { "part": "rocket" }, "count": 1 }
+  ],
+  "goals": [
+    { "type": "inside", "part": 9, "container": 10 }
+  ],
+  "solution": {
+    "parts": [
+      { "id": 101, "kind": "magnifier", "pos": [10, 4.45] },
+      { "id": 102, "kind": "rocket", "pos": [12.75, 4.75], "angle": -90 }
+    ]
+  }
+}

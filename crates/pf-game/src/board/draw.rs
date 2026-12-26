@@ -17,6 +17,9 @@ const BUTTON_TOUCH: f32 = 50.0;
 impl Board {
     /// The machine with whatever is being dragged at its new place.
     fn shown(&self) -> Machine {
+        if let Some(moved) = self.with_group_moved() {
+            return moved;
+        }
         let mut machine = self.machine.clone();
         match &self.drag {
             Some(Drag::Part(drag)) => {
@@ -53,7 +56,14 @@ impl Board {
             out.overlay = match carried {
                 Some((id, true)) if id == view.id => Overlay::GhostValid,
                 Some((id, false)) if id == view.id => Overlay::GhostInvalid,
-                _ if self.selection == selected => Overlay::Selected,
+                _ if self.is_in_group(view.id) => match &self.moving {
+                    Some(moving) if moving.fits.is_ok() => Overlay::GhostValid,
+                    Some(_) => Overlay::GhostInvalid,
+                    None => Overlay::Selected,
+                },
+                _ if self.selection == selected || self.lit.contains(&Selection::Part(view.id)) => {
+                    Overlay::Selected
+                }
                 _ if self.hover == selected => Overlay::Hover,
                 _ => Overlay::None,
             };
@@ -63,7 +73,8 @@ impl Board {
         }
         for (index, view) in &link_views {
             let this = Some(Selection::Link(*index));
-            out.overlay = if self.selection == this {
+            let lit = self.lit.contains(&Selection::Link(*index));
+            out.overlay = if self.selection == this || lit {
                 Overlay::Selected
             } else if self.hover == this {
                 Overlay::Hover
@@ -84,6 +95,7 @@ impl Board {
     /// Draws helpers and the buttons next to the selected part. Panels drawn
     /// later lie on top of them.
     pub fn overlay(&mut self, ui: &mut Ui, rules: &dyn Rules) -> Vec<BoardEvent> {
+        self.buttons.clear();
         let mut events = Vec::new();
         let view = self.camera.view();
         ui.clipped(view, |ui| {
@@ -91,6 +103,7 @@ impl Board {
             self.draw_sockets(ui);
             self.draw_handles(ui, rules);
             self.draw_lock(ui);
+            self.draw_marquee(ui);
         });
         if self.drag.is_none() && self.tool.is_none() && self.armed.is_none() {
             self.draw_buttons(ui, rules, &mut events);
@@ -124,6 +137,15 @@ impl Board {
                 ui.paint.icon(Icon::Trash, badge, 18.0, Color::WHITE);
             }
         });
+    }
+
+    fn draw_marquee(&self, ui: &mut Ui) {
+        let Some(marquee) = &self.marquee else { return };
+        let (a, b) = (marquee.from, marquee.to);
+        let rect = self.camera.rect(a.min(b), a.max(b));
+        let color = ui.theme.accent;
+        ui.paint.rect(rect, 3.0, color.alpha(0.12));
+        ui.paint.border(rect, 3.0, 1.5, color.alpha(0.9));
     }
 
     fn draw_grid(&self, ui: &mut Ui) {
@@ -255,24 +277,39 @@ impl Board {
 
     /// Screen area of the selection.
     fn selection_rect(&self) -> Option<Rect> {
+        if !self.group.is_empty() {
+            let parts = self.selected_machine().parts;
+            let (lo, hi) = super::group::bounds(&parts)?;
+            return Some(self.camera.rect(lo, hi));
+        }
         match self.selection? {
             Selection::Part(id) => {
                 let (lo, hi) = edit::bounds(self.machine.part(id)?);
                 Some(self.camera.rect(lo, hi))
             }
             Selection::Link(index) => {
-                let (_, views) = pf_core::sim::rest_views(&self.machine);
-                let (_, view) = views.iter().find(|(i, _)| *i == index)?;
-                let middle = match view.points[..] {
-                    [a, b] => (a + b) * 0.5,
-                    _ => *view.points.get(view.points.len() / 2)?,
-                };
+                let (_, middle) = self.link_middles().into_iter().find(|(i, _)| *i == index)?;
                 Some(Rect::from_center(
                     self.camera.to_screen(middle),
                     Vec2::splat(12.0),
                 ))
             }
         }
+    }
+
+    /// World positions halfway along the links, with their indices.
+    pub fn link_middles(&self) -> Vec<(usize, Vec2)> {
+        let (_, views) = pf_core::sim::rest_views(&self.machine);
+        views
+            .iter()
+            .filter_map(|(index, view)| {
+                let middle = match view.points[..] {
+                    [a, b] => (a + b) * 0.5,
+                    _ => *view.points.get(view.points.len() / 2)?,
+                };
+                Some((*index, middle))
+            })
+            .collect()
     }
 
     fn draw_buttons(&mut self, ui: &mut Ui, rules: &dyn Rules, events: &mut Vec<BoardEvent>) {
@@ -284,6 +321,8 @@ impl Board {
             Left,
             Right,
             Flip,
+            Copy,
+            Toggle,
             Delete,
         }
         let mut actions = Vec::new();
@@ -307,13 +346,23 @@ impl Board {
             Some(Selection::Link(index)) if !rules.link_editable(index) => return,
             _ => {}
         }
+        if rules.authoring() {
+            if !matches!(self.selection, Some(Selection::Link(_))) {
+                actions.push((Do::Copy, Icon::Duplicate, "board.copy"));
+            }
+            actions.push((Do::Toggle, Icon::Hand, "board.toggle"));
+        }
         actions.push((Do::Delete, Icon::Trash, "board.delete"));
 
         let size = if self.touch { BUTTON_TOUCH } else { BUTTON };
         let gap = 8.0;
         let width = actions.len() as f32 * (size + gap) - gap;
         let clear = 26.0;
-        let view = self.camera.view().inset(8.0);
+        let mut view = self.camera.view().inset(8.0);
+        if rules.authoring() {
+            // The editor has buttons of its own at the left edge.
+            view.cut_left(58.0);
+        }
         let mut bar = Rect::new(
             area.center().x - width * 0.5,
             area.y - clear - size,
@@ -337,7 +386,9 @@ impl Board {
                     _ => ButtonKind::Secondary,
                 };
                 let button = IconButton::new(icon, t(key)).kind(kind);
-                if button.show(ui, row.next(size)).clicked {
+                let rect = row.next(size);
+                self.buttons.push((key, rect));
+                if button.show(ui, rect).clicked {
                     chosen = Some(action);
                 }
             }
@@ -346,6 +397,8 @@ impl Board {
             Some(Do::Left) => self.turn(1.0, rules),
             Some(Do::Right) => self.turn(-1.0, rules),
             Some(Do::Flip) => self.flip(rules),
+            Some(Do::Copy) => Some(BoardEvent::WantsCopy),
+            Some(Do::Toggle) => Some(BoardEvent::WantsToggle),
             Some(Do::Delete) => self.delete(rules),
             None => None,
         });
@@ -355,7 +408,7 @@ impl Board {
         match self.selection {
             Some(Selection::Part(id)) => id.0.into(),
             Some(Selection::Link(index)) => (1 << 40) + index as u64,
-            None => 0,
+            None => self.group.iter().map(|id| u64::from(id.0)).sum::<u64>() | 1 << 41,
         }
     }
 }

@@ -1,0 +1,53 @@
+{
+  "format": 1,
+  "title": "Assembly Line",
+  "author": "Pablo Medina",
+  "objective": "Send the crate down all three conveyors and into the basket.",
+  "hint": "The conveyor in the middle has to run the other way. Gears that touch turn in opposite directions.",
+  "translations": {
+    "es": {
+      "title": "Línea de montaje",
+      "objective": "Haz pasar la caja por las tres cintas hasta la canasta.",
+      "hint": "La cinta del medio tiene que ir al revés. Los engranajes que se tocan giran en sentidos opuestos."
+    }
+  },
+  "room": { "width": 20, "height": 11.25, "theme": "factory" },
+  "machine": {
+    "parts": [
+      { "id": 1, "kind": "conveyor", "pos": [7, 8.3], "length": 5 },
+      { "id": 2, "kind": "crate", "pos": [5.5, 9] },
+      { "id": 3, "kind": "conveyor", "pos": [8.5, 5.8], "length": 5 },
+      { "id": 4, "kind": "conveyor", "pos": [7, 3.3], "length": 5 },
+      { "id": 5, "kind": "brick_wall", "pos": [10.75, 7.75], "angle": 90, "length": 3 },
+      { "id": 6, "kind": "brick_wall", "pos": [4.25, 5.25], "angle": 90, "length": 3 },
+      { "id": 7, "kind": "steel_beam", "pos": [12, 1.9], "angle": -15, "length": 5 },
+      { "id": 8, "kind": "basket", "pos": [15.75, 0.55] },
+      { "id": 9, "kind": "brick_wall", "pos": [16.75, 1], "angle": 90, "length": 2 },
+      { "id": 10, "kind": "outlet", "pos": [14.5, 6.4] },
+      { "id": 11, "kind": "motor", "pos": [11.9, 6.5] },
+      { "id": 12, "kind": "wood_plank", "pos": [12.25, 5.875], "length": 2 }
+    ],
+    "links": [
+      { "kind": "wire", "a": { "part": 10 }, "b": { "part": 11, "socket": 1 } }
+    ]
+  },
+  "stock": [
+    { "item": { "part": "small_gear" }, "count": 2 },
+    { "item": { "link": "belt" }, "count": 4 }
+  ],
+  "goals": [
+    { "type": "inside", "part": 2, "container": 8 }
+  ],
+  "solution": {
+    "parts": [
+      { "id": 101, "kind": "small_gear", "pos": [12.5, 4.45] },
+      { "id": 102, "kind": "small_gear", "pos": [11.7, 4.8623] }
+    ],
+    "links": [
+      { "kind": "belt", "a": { "part": 11 }, "b": { "part": 1 } },
+      { "kind": "belt", "a": { "part": 11 }, "b": { "part": 101 } },
+      { "kind": "belt", "a": { "part": 102 }, "b": { "part": 3 } },
+      { "kind": "belt", "a": { "part": 101 }, "b": { "part": 4 } }
+    ]
+  }
+}

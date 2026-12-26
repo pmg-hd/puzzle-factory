@@ -3,25 +3,25 @@
   "title": "Burning Rope",
   "author": "Pablo Medina",
   "objective": "Ring the bell.",
-  "hint": "The rope holds the weight. A candle flame burns right through ropes.",
+  "hint": "The rope holds the counterweight. A candle flame burns right through ropes.",
   "translations": {
     "es": {
       "title": "Cuerda en llamas",
       "objective": "Haz sonar la campana.",
-      "hint": "La cuerda sostiene la pesa. La llama de una vela quema las cuerdas."
+      "hint": "La cuerda sostiene el contrapeso. La llama de una vela quema las cuerdas."
     }
   },
   "room": { "width": 20, "height": 11.25, "theme": "workshop" },
   "machine": {
     "parts": [
-      { "id": 1, "kind": "wood_plank", "pos": [7, 6.875], "length": 6 },
-      { "id": 2, "kind": "hook", "pos": [3.5, 7.95] },
-      { "id": 3, "kind": "pulley", "pos": [11.4, 7.6] },
-      { "id": 4, "kind": "weight", "pos": [11.75, 5.4] },
-      { "id": 5, "kind": "brick_wall", "pos": [10, 0.25], "length": 4 },
-      { "id": 6, "kind": "seesaw", "pos": [10, 1] },
-      { "id": 7, "kind": "basketball", "pos": [8.5, 1.6] },
-      { "id": 8, "kind": "bell", "pos": [9.25, 6.25] }
+      { "id": 1, "kind": "wood_plank", "pos": [9.25, 6.875], "length": 6 },
+      { "id": 2, "kind": "hook", "pos": [5.75, 7.95] },
+      { "id": 3, "kind": "pulley", "pos": [13.65, 7.6] },
+      { "id": 4, "kind": "weight", "pos": [14, 5.4] },
+      { "id": 5, "kind": "brick_wall", "pos": [12.25, 0.25], "length": 4 },
+      { "id": 6, "kind": "seesaw", "pos": [12.25, 1] },
+      { "id": 7, "kind": "basketball", "pos": [10.75, 1.6] },
+      { "id": 8, "kind": "bell", "pos": [11.5, 6.25] }
     ],
     "links": [
       { "kind": "rope", "a": { "part": 2 }, "b": { "part": 4 }, "via": [{ "part": 3 }] }
@@ -35,7 +35,7 @@
   ],
   "solution": {
     "parts": [
-      { "id": 101, "kind": "candle", "pos": [7, 7.45] }
+      { "id": 101, "kind": "candle", "pos": [9.25, 7.45] }
     ]
   }
 }

@@ -27,10 +27,6 @@ const CHAPTERS: [(&str, Theme); 4] = [
 ];
 const LEVELS_PER_CHAPTER: usize = 8;
 
-/// Solution parts that may be more sensitive to their position than others,
-/// with the reason.
-const RELAXED: &[(&str, u32, &str)] = &[];
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Index {
@@ -105,7 +101,7 @@ fn nudged(level: &Level, machine: &Machine, id: PartId, offset: Vec2) -> Option<
 
 /// Everything that is wrong with how the level plays.
 fn check_play(name: &str, level: &Level, log: &mut String) -> Vec<String> {
-    let mut problems = level.validate();
+    let mut problems: Vec<String> = level.validate().iter().map(ToString::to_string).collect();
     if !problems.is_empty() {
         return problems;
     }
@@ -152,8 +148,7 @@ fn check_play(name: &str, level: &Level, log: &mut String) -> Vec<String> {
             let _ = write!(log, "  {label} {result}");
         }
         let _ = writeln!(log, "  {what}");
-        let relaxed = RELAXED.iter().any(|r| (r.0, r.1) == (name, part.id.0));
-        if solved * 2 < tried && !relaxed {
+        if solved * 2 < tried {
             problems.push(format!(
                 "{what} works in only {solved} of {tried} places nearby"
             ));

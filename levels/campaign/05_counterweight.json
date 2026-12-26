@@ -3,12 +3,12 @@
   "title": "Counterweight",
   "author": "Pablo Medina",
   "objective": "Lift the tennis ball in the bucket up to the marked area.",
-  "hint": "Hang the weight on the other side: tie a rope from the bucket over both pulleys to the weight.",
+  "hint": "Hang the counterweight on the other side: tie a rope from the bucket over both pulleys to it.",
   "translations": {
     "es": {
       "title": "Contrapeso",
       "objective": "Sube la pelota de tenis del cubo hasta la zona marcada.",
-      "hint": "Cuelga la pesa del otro lado: ata una cuerda del cubo a la pesa pasando por las dos poleas."
+      "hint": "Cuelga el contrapeso al otro lado: ata una cuerda del cubo al contrapeso pasando por las dos poleas."
     }
   },
   "room": { "width": 20, "height": 11.25, "theme": "workshop" },

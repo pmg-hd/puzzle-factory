@@ -1,17 +1,19 @@
 //! The first screen: a machine at work behind the menu.
 
-use super::{bar_height, credits, editor, levels, my_levels, settings, workshop};
+use super::tips::short;
+use super::{bar_height, credits, dialog_size, editor, levels, my_levels, settings, workshop};
 use crate::assets;
 use crate::game::{Context, Core, Go, Screen};
 use crate::i18n::{t, tf};
 use crate::input::Key;
+use crate::save::Unsaved;
 use crate::stage::Stage;
 use glam::{Vec2, Vec3, vec2, vec3};
 use pf_audio::{MusicPhase, MusicState, MusicTheme};
 use pf_core::Level;
 use pf_models::Models;
 use pf_scene::{Camera, Color, Scene};
-use pf_ui::{Button, Icon, IconButton, Rect, TextStyle, Ui};
+use pf_ui::{Button, Icon, IconButton, Modal, Rect, TextStyle, Ui};
 
 /// Seconds after which the machine starts over.
 const ROUND: f32 = 26.0;
@@ -23,6 +25,9 @@ pub struct Title {
     /// Time since the machine started.
     age: f32,
     clock: f32,
+    /// Work in the editor that was cut off, until the player decided.
+    unsaved: Option<Unsaved>,
+    asked: bool,
 }
 
 impl Title {
@@ -41,6 +46,63 @@ impl Title {
             level,
             age: 0.0,
             clock: 0.0,
+            unsaved: None,
+            asked: false,
+        }
+    }
+
+    /// Offers to go on with what was not saved when the game ended.
+    fn recover(&mut self, cx: &mut Context) -> Go {
+        if !std::mem::replace(&mut self.asked, true) {
+            self.unsaved = cx.core.store.unsaved();
+        }
+        let Some(unsaved) = &self.unsaved else {
+            return Go::Stay;
+        };
+        let text = tf(
+            "editor.recover_text",
+            &[("title", &short(&my_levels::title_of(&unsaved.level)))],
+        );
+        let compact = cx.ui.is_compact();
+        let size = dialog_size(cx.ui, vec2(500.0, if compact { 210.0 } else { 240.0 }));
+        let mut marks = Vec::new();
+        let answer =
+            Modal::new("recover", size)
+                .title(t("editor.recover"))
+                .show(cx.ui, |ui, mut area| {
+                    let row = area.cut_bottom(48.0);
+                    area.cut_bottom(8.0);
+                    let style = TextStyle::new(if compact { 15.0 } else { 16.0 });
+                    ui.label(area, &text, style.wrap().centered());
+                    let mut answer = None;
+                    let buttons = [
+                        ("later", Button::secondary(t("editor.recover_later"))),
+                        ("continue", Button::primary(t("editor.recover_continue"))),
+                    ];
+                    for (rect, (name, button)) in row.columns(2, 12.0).zip(buttons) {
+                        marks.push((name, rect));
+                        if button.show(ui, rect).clicked {
+                            answer = Some(name == "continue");
+                        }
+                    }
+                    answer
+                });
+        for (name, rect) in marks {
+            cx.core.mark(name, rect);
+        }
+        let closed = answer.dismissed || cx.back_pressed();
+        match answer.inner.or(closed.then_some(false)) {
+            None => Go::Stay,
+            Some(false) => {
+                // Nothing is thrown away without being asked to.
+                cx.core.store.adopt_unsaved();
+                self.unsaved = None;
+                Go::Stay
+            }
+            Some(true) => match self.unsaved.take() {
+                Some(unsaved) => Go::Open(Box::new(editor::Editor::recover(cx.core, unsaved))),
+                None => Go::Stay,
+            },
         }
     }
 
@@ -70,9 +132,16 @@ impl Title {
         let second = t("title.logo_2");
         let theme = &ui.theme;
         let (light, accent, dark) = (theme.accent_light, theme.accent, theme.accent_dark);
-        // A pair of gears behind the first word.
-        let gear = size * 1.25;
-        let at = vec2(area.right() - gear * 0.15, area.y + size * 0.62);
+        let style = TextStyle::new(size).display().tracking(0.02);
+        let width = ui.measure(first, &style, f32::INFINITY).x;
+        // The words may be wider than the menu below.
+        let area = Rect {
+            w: area.w.max(width) + 4.0 * size,
+            ..area
+        };
+        // A pair of gears after the first word.
+        let gear = size * 1.15;
+        let at = vec2(area.x + width + gear * 0.62, area.y + size * 0.50);
         for (offset, scale, turn) in [
             (Vec2::ZERO, 1.0, clock * 0.35),
             (vec2(gear * 0.62, gear * 0.52), 0.72, -clock * 0.49 + 0.35),
@@ -91,7 +160,6 @@ impl Title {
             (second, light, accent),
         ] {
             let row = rows.cut_top(size);
-            let style = TextStyle::new(size).display().tracking(0.02);
             for (offset, alpha) in [(size * 0.09, 0.25), (size * 0.045, 0.6)] {
                 let shadow = style.color(Color::BLACK.alpha(alpha));
                 ui.label(row.translate(vec2(offset * 0.5, offset)), text, shadow);
@@ -173,7 +241,8 @@ impl Screen for Title {
                 chosen = Some(*name);
             }
         }
-        if cx.frame.pressed(Key::Enter) {
+        let asking = self.unsaved.is_some() || !self.asked;
+        if cx.frame.pressed(Key::Enter) && !asking {
             chosen = Some("play");
         }
 
@@ -193,14 +262,9 @@ impl Screen for Title {
             }
             cx.core.mark(name, rect);
         }
-        let version = tf("title.version", &[("version", env!("CARGO_PKG_VERSION"))]);
-        let style = TextStyle::new(12.0).color(Color::WHITE.alpha(0.45)).right();
-        ui.label(
-            corner.place(pf_ui::Anchor::BottomRight, vec2(300.0, 18.0)),
-            &version,
-            style,
-        );
-
+        if asking {
+            return self.recover(cx);
+        }
         match chosen {
             Some("play") => {
                 // Straight to where the player left off.
@@ -212,7 +276,7 @@ impl Screen for Title {
             }
             Some("levels") => Go::Open(Box::new(levels::Levels::new(cx.core))),
             Some("my-levels") => Go::Open(Box::new(my_levels::MyLevels::new(cx.core))),
-            Some("editor") => Go::Open(Box::new(editor::Editor::new(cx.core, None, None))),
+            Some("editor") => Go::Open(Box::new(editor::Editor::new(cx.core, None, None, false))),
             Some("settings") => Go::Open(Box::new(settings::SettingsScreen::new())),
             Some("credits") => Go::Open(Box::new(credits::Credits::new())),
             Some("quit") => Go::Quit,
@@ -253,10 +317,5 @@ impl Screen for Title {
             intensity: 0.4,
             progress: 0.0,
         })
-    }
-
-    fn resume(&mut self, _core: &mut Core) {
-        self.age = 0.0;
-        self.stage.start(&[]);
     }
 }

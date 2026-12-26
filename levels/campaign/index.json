@@ -43,7 +43,16 @@
         "es": "La fábrica"
       },
       "theme": "factory",
-      "levels": []
+      "levels": [
+        "17_winds_of_change",
+        "18_solar_shift",
+        "19_blast_open",
+        "20_direct_hit",
+        "21_sorting_office",
+        "22_assembly_line",
+        "23_liftoff",
+        "24_full_shift"
+      ]
     },
     {
       "id": "night",
@@ -52,7 +61,16 @@
         "es": "Turno de noche"
       },
       "theme": "night",
-      "levels": []
+      "levels": [
+        "25_night_light",
+        "26_light_touch",
+        "27_slippery_slope",
+        "28_see_through",
+        "29_double_trouble",
+        "30_lean_on_me",
+        "31_fireworks",
+        "32_grand_finale"
+      ]
     }
   ]
 }

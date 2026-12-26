@@ -1,14 +1,16 @@
 //! Playing a level: completing the machine and setting it in motion.
 
 use super::bin::Bin;
-use super::{bar_height, dialog_size, goal_text, info_card, react, settings};
+use super::tips::tip;
+use super::{bar_height, dialog_size, info_card, react, running, settings};
+use crate::board::BoardEvent;
 use crate::board::Rules;
 use crate::campaign;
 use crate::game::{Context, Core, Go, Screen};
 use crate::i18n::{self, t};
 use crate::input::Key;
 use crate::pictures;
-use crate::save::Achieved;
+use crate::save::{Achieved, own_id};
 use crate::stage::Stage;
 use glam::{Vec2, vec2};
 use pf_audio::{MusicPhase, MusicState, MusicTheme, Sfx};
@@ -17,8 +19,7 @@ use pf_core::{Goal, Level, Machine, PartId, SimEvent, StockKind};
 use pf_models::Models;
 use pf_scene::{Color, Scene};
 use pf_ui::{
-    Button, ButtonKind, Icon, IconButton, Modal, Rect, ScrollArea, StarRating, TextStyle,
-    ToastKind, Ui,
+    Button, ButtonKind, Icon, IconButton, Modal, Rect, StarRating, TextStyle, ToastKind, Ui,
 };
 
 /// Where a level comes from.
@@ -157,7 +158,7 @@ impl Workshop {
                 (entry.id.clone(), entry.level.clone())
             }
             Source::Own(name, level) if name.is_empty() => (String::new(), (**level).clone()),
-            Source::Own(name, level) => (format!("own-{name}"), (**level).clone()),
+            Source::Own(name, level) => (own_id(name), (**level).clone()),
         };
         let rules = LevelRules::new(&level);
         let saved = Some(&id)
@@ -226,7 +227,7 @@ impl Workshop {
             frugal: added.parts.len() + added.links.len() <= campaign::par(&self.level),
             unaided: !self.hint_used,
         };
-        if matches!(self.source, Source::Campaign(_)) {
+        if !self.id.is_empty() {
             let best = core.progress.of(&self.id).merge(self.earned);
             core.progress.levels.insert(self.id.clone(), best);
             core.store.save_progress(&core.progress);
@@ -283,7 +284,9 @@ impl Workshop {
         let camera = &self.stage.board.camera;
         let view = camera.view();
         let (a, b) = (camera.to_world(view.min()), camera.to_world(view.max()));
-        self.stage.effects.confetti(a.min(b), a.max(b), count);
+        let (lo, hi) = (a.min(b), a.max(b));
+        self.stage.effects.poppers(lo, hi, count);
+        self.stage.effects.confetti(lo, hi, count / 2);
     }
 
     /// Where something about a goal is best shown.
@@ -453,7 +456,11 @@ impl Workshop {
                 self.stop(cx.core);
                 return;
             }
-            self.running_panel(cx, area);
+            let quiet = self.still > STILL && self.solved.is_none();
+            if let Some(run) = &self.stage.run {
+                let goals = (&self.level.goals[..], &self.level.machine);
+                running::panel(cx, area, run, goals, &mut self.speed, quiet);
+            }
         } else {
             let play = Button::primary(t("workshop.start"))
                 .icon(Icon::Play)
@@ -475,74 +482,29 @@ impl Workshop {
         }
     }
 
-    /// Goals and speed while the machine runs.
-    fn running_panel(&mut self, cx: &mut Context, mut area: Rect) {
-        let ui = &mut *cx.ui;
-        let compact = ui.is_compact();
-        let Some(run) = &self.stage.run else { return };
-        let mut speeds = area.cut_bottom(if compact { 40.0 } else { 46.0 });
-        area.cut_bottom(10.0);
-        let label = speeds.cut_left(if compact { 32.0 } else { 38.0 });
-        let dim = ui.theme.text_dim;
-        ui.paint.icon(Icon::FastForward, label, 22.0, dim);
-        for (rect, speed) in speeds.columns(3, 6.0).zip([1.0, 2.0, 4.0]) {
-            let text = format!("{speed}x");
-            let button = Button::secondary(&text)
-                .id(ui.id(("speed", speed as u32)))
-                .selected(self.speed == speed);
-            if button.show(ui, rect).clicked {
-                self.speed = speed;
+    /// Explains the two things that nobody can guess, until they were done.
+    fn tips(&self, cx: &mut Context, view: Rect, events: &[BoardEvent]) {
+        for event in events {
+            let done = match event {
+                BoardEvent::Placed(_) => "drag",
+                BoardEvent::Linked(_) => "link",
+                _ => continue,
+            };
+            if !cx.core.settings.tips.contains(done) {
+                cx.core.settings.tips.insert(done.to_owned());
             }
-            cx.core.mark(format!("speed:{speed}"), rect);
         }
-        ui.section(area.cut_top(24.0), t("workshop.goals"));
-        area.cut_top(8.0);
-        let quiet = self.still > STILL && self.solved.is_none();
-        if quiet {
-            let note = area.cut_bottom(if compact { 58.0 } else { 70.0 });
-            let style = TextStyle::new(13.0).color(ui.theme.warning);
-            ui.label(note, t("workshop.still"), style.wrap().centered());
+        if self.stage.board.is_dragging() {
+            return;
         }
-        let style = TextStyle::new(if compact { 13.0 } else { 14.5 }).wrap();
-        let goals: Vec<(String, pf_core::sim::GoalProgress)> = self
-            .level
-            .goals
-            .iter()
-            .zip(run.goals())
-            .map(|(goal, progress)| {
-                let mut text = goal_text(goal, &self.level.machine);
-                if let Goal::Collect { count, .. } = goal {
-                    text = format!("{text} ({}/{count})", progress.count.min(*count));
-                }
-                (text, *progress)
-            })
-            .collect();
-        let width = area.w - 34.0;
-        let heights: Vec<f32> = goals
-            .iter()
-            .map(|(text, _)| ui.measure(text, &style, width).y.max(26.0) + 10.0)
-            .collect();
-        let content = heights.iter().sum();
-        ScrollArea::vertical("goals", content).show(ui, area, |ui, mut rest| {
-            for (index, ((text, progress), height)) in goals.iter().zip(&heights).enumerate() {
-                let mut row = rest.cut_top(*height);
-                row.cut_bottom(10.0);
-                let id = ui.id(("goal", index));
-                let done = ui.animate(id, 0, f32::from(progress.met), 10.0);
-                let mark = row.cut_left(26.0);
-                let center = vec2(mark.center().x, mark.center().y);
-                let (faint, success) = (ui.theme.text_faint, ui.theme.success);
-                ui.paint.ring(center, 11.0, 2.0, faint);
-                if done > 0.01 {
-                    ui.paint.circle(center, 12.0 * done, success);
-                    let check = Rect::from_center(center, Vec2::splat(24.0));
-                    ui.paint.icon(Icon::Check, check, 17.0 * done, Color::WHITE);
-                }
-                row.cut_left(8.0);
-                let color = if progress.met { success } else { ui.theme.text };
-                ui.label(row, text, style.color(color));
-            }
-        });
+        let has = |link: bool| {
+            let mut stock = self.rules.stock.iter();
+            stock.any(|s| matches!(s.item, StockKind::Link(_)) == link)
+        };
+        let shown = has(false) && tip(cx, view, "drag");
+        if !shown && has(true) {
+            tip(cx, view, "link");
+        }
     }
 
     fn hint(&mut self, cx: &mut Context, view: Rect) {
@@ -714,9 +676,13 @@ pub struct Layout {
 
 impl Layout {
     pub fn new(ui: &Ui) -> Self {
+        Self::with_panel(ui, if ui.is_compact() { 206.0 } else { 244.0 })
+    }
+
+    pub fn with_panel(ui: &Ui, width: f32) -> Self {
         let mut view = ui.safe();
         let bar = view.cut_top(bar_height(ui));
-        let panel = view.cut_right(if ui.is_compact() { 206.0 } else { 244.0 });
+        let panel = view.cut_right(width);
         Self {
             screen: ui.screen(),
             bar,
@@ -748,7 +714,10 @@ impl Screen for Workshop {
         let mut events = Vec::new();
         if !running {
             events = self.stage.board.overlay(cx.ui, &self.rules);
-            info_card(cx.ui, &self.stage.board);
+            for (name, rect) in &self.stage.board.buttons {
+                cx.core.mark(*name, *rect);
+            }
+            info_card(cx.ui, &mut self.stage.board);
         }
         self.hint(cx, view);
         self.side_panel(cx, &layout);
@@ -777,6 +746,7 @@ impl Screen for Workshop {
                 go = Go::Back;
             }
             react(cx.ui, cx.core, &events);
+            self.tips(cx, view, &events);
         }
         go
     }

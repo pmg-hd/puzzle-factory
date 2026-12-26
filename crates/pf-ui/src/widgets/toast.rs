@@ -58,7 +58,9 @@ impl Ui {
             y: None,
         });
         let waiting = self.toasts.iter().filter(|t| t.left > 0.0).count();
-        if waiting > MAX_TOASTS
+        // A pile would cover half of a phone.
+        let most = if self.is_compact() { 1 } else { MAX_TOASTS };
+        if waiting > most
             && let Some(oldest) = self.toasts.iter_mut().find(|t| t.left > 0.0)
         {
             oldest.left = 0.0;

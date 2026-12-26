@@ -320,6 +320,36 @@ impl Effects {
         }
     }
 
+    /// Paper shot up from the lower corners of an area.
+    pub fn poppers(&mut self, lo: Vec2, hi: Vec2, count: usize) {
+        let size = hi - lo;
+        for i in 0..count {
+            let left = i % 2 == 0;
+            let pos = Vec2::new(if left { lo.x } else { hi.x }, lo.y);
+            let side = if left { 1.0 } else { -1.0 };
+            let velocity = vec3(
+                side * self.between(0.15, 1.3) * size.x,
+                self.between(0.9, 2.6) * size.y,
+                self.between(-0.5, 1.0),
+            );
+            let (life, size) = (self.between(2.5, 4.5), self.between(0.11, 0.2));
+            let spin = self.between(-7.0, 7.0);
+            let pick = (self.chance() * CONFETTI.len() as f32) as usize;
+            let speck = self.speck(ParticleKind::Debris, pos);
+            self.add(Speck {
+                pos: pos.extend(1.0),
+                velocity,
+                life,
+                size,
+                spin,
+                color: CONFETTI[pick.min(CONFETTI.len() - 1)],
+                gravity: 6.0,
+                drag: 2.2,
+                ..speck
+            });
+        }
+    }
+
     /// Paper rain over an area given by its corners.
     pub fn confetti(&mut self, lo: Vec2, hi: Vec2, count: usize) {
         for _ in 0..count {

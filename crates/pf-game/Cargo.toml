@@ -25,6 +25,8 @@ workspace = true
 anyhow.workspace = true
 glam.workspace = true
 log.workspace = true
+# Levels as text for the clipboard.
+miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
 pf-audio.workspace = true
 pf-core.workspace = true
 pf-models.workspace = true
@@ -34,6 +36,9 @@ pf-ui.workspace = true
 sdl3 = { workspace = true }
 serde.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+image.workspace = true
 
 [build-dependencies]
 # The icon and version of the Windows executable.

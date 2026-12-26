@@ -1,0 +1,51 @@
+{
+  "format": 1,
+  "title": "Full Shift",
+  "author": "Pablo Medina",
+  "objective": "Ring the bell.",
+  "hint": "Follow the chain: the hamster drives the generator, the generator feeds the fan, and the ball has to land on the glove.",
+  "translations": {
+    "es": {
+      "title": "Jornada completa",
+      "objective": "Haz sonar la campana.",
+      "hint": "Sigue la cadena: el hámster mueve el generador, el generador alimenta el ventilador y el balón debe caer sobre el guante."
+    }
+  },
+  "room": { "width": 20, "height": 11.25, "theme": "factory" },
+  "machine": {
+    "parts": [
+      { "id": 1, "kind": "bowling_ball", "pos": [1.25, 10.23] },
+      { "id": 2, "kind": "wood_plank", "pos": [2.75, 9.25], "angle": -15, "length": 4 },
+      { "id": 3, "kind": "hamster_wheel", "pos": [6.5, 6.4] },
+      { "id": 4, "kind": "wood_plank", "pos": [6.5, 5.375], "length": 2 },
+      { "id": 5, "kind": "generator", "pos": [4, 2] },
+      { "id": 6, "kind": "wood_plank", "pos": [4, 1.375], "length": 2 },
+      { "id": 7, "kind": "wood_plank", "pos": [10.5, 5.875], "length": 2 },
+      { "id": 8, "kind": "wood_plank", "pos": [12.75, 6.375], "length": 2.5 },
+      { "id": 9, "kind": "basketball", "pos": [12.5, 6.9] },
+      { "id": 10, "kind": "brick_wall", "pos": [15.5, 5.75], "angle": 90, "length": 4 },
+      { "id": 11, "kind": "wood_plank", "pos": [15.75, 1.875], "length": 6 },
+      { "id": 12, "kind": "steel_ball", "pos": [15.25, 2.25] },
+      { "id": 13, "kind": "bell", "pos": [18.25, 2.5] }
+    ]
+  },
+  "stock": [
+    { "item": { "part": "fan" }, "count": 1 },
+    { "item": { "part": "boxing_glove" }, "count": 1 },
+    { "item": { "link": "belt" }, "count": 1 },
+    { "item": { "link": "wire" }, "count": 1 }
+  ],
+  "goals": [
+    { "type": "activate", "part": 13 }
+  ],
+  "solution": {
+    "parts": [
+      { "id": 101, "kind": "fan", "pos": [10.5, 6.75] },
+      { "id": 102, "kind": "boxing_glove", "pos": [13.5, 2.4] }
+    ],
+    "links": [
+      { "kind": "belt", "a": { "part": 3 }, "b": { "part": 5 } },
+      { "kind": "wire", "a": { "part": 5, "socket": 1 }, "b": { "part": 101 } }
+    ]
+  }
+}

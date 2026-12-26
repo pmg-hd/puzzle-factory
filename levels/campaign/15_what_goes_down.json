@@ -2,12 +2,12 @@
   "format": 1,
   "title": "What Goes Down",
   "author": "Pablo Medina",
-  "objective": "Ring the bell.",
+  "objective": "Get the bowling ball into the basket.",
   "hint": "The steel ball can pull the other bucket up against the hamster wheel. It just needs something to land in.",
   "translations": {
     "es": {
       "title": "Lo que baja",
-      "objective": "Haz sonar la campana.",
+      "objective": "Lleva la bola de bolos a la canasta.",
       "hint": "La bola de acero puede subir el otro cubo hasta la rueda de hámster. Solo le falta algo en lo que caer."
     }
   },
@@ -26,13 +26,15 @@
       { "id": 10, "kind": "brick_wall", "pos": [10.5, 0.25], "length": 1.5 },
       { "id": 11, "kind": "hamster_wheel", "pos": [11.35, 5.9] },
       { "id": 12, "kind": "wood_plank", "pos": [12.35, 4.875], "length": 2.5 },
-      { "id": 13, "kind": "conveyor", "pos": [16, 5.3], "length": 3 },
-      { "id": 14, "kind": "bowling_ball", "pos": [15.5, 6.03] },
-      { "id": 15, "kind": "bell", "pos": [18.5, 1] },
-      { "id": 16, "kind": "brick_wall", "pos": [18.5, 0.25], "length": 1.5 }
+      { "id": 13, "kind": "wood_plank", "pos": [12, 7.125], "length": 2.5 },
+      { "id": 14, "kind": "conveyor", "pos": [16, 5.3], "length": 3 },
+      { "id": 15, "kind": "bowling_ball", "pos": [15.5, 6.03] },
+      { "id": 16, "kind": "basket", "pos": [18.5, 1.05] },
+      { "id": 17, "kind": "brick_wall", "pos": [18.5, 0.25], "length": 2 },
+      { "id": 18, "kind": "brick_wall", "pos": [19.5, 2], "angle": 90, "length": 3 }
     ],
     "links": [
-      { "kind": "belt", "a": { "part": 11 }, "b": { "part": 13 } }
+      { "kind": "belt", "a": { "part": 11 }, "b": { "part": 14 } }
     ]
   },
   "stock": [
@@ -40,7 +42,7 @@
     { "item": { "link": "rope" }, "count": 1 }
   ],
   "goals": [
-    { "type": "activate", "part": 15 }
+    { "type": "inside", "part": 15, "container": 16 }
   ],
   "solution": {
     "parts": [

@@ -22,7 +22,7 @@ $other = Start-Process notepad -PassThru
 Start-Sleep 2
 foreach ($mode in "--windowed", "--fullscreen") {
     Remove-Item $log -ErrorAction SilentlyContinue
-    $game = Start-Process $Exe -ArgumentList $mode, "--quality", "lowest", "--warp", "5" -PassThru
+    $game = Start-Process $Exe -ArgumentList $mode, "--quality", "low", "--level", "1" -PassThru
     $null = $game.Handle
     function Check($what) {
         $game.Refresh()

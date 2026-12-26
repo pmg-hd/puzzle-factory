@@ -242,13 +242,15 @@ pub struct Pace {
     next: Instant,
 }
 
-impl Pace {
-    pub fn new() -> Self {
+impl Default for Pace {
+    fn default() -> Self {
         Self {
             next: Instant::now(),
         }
     }
+}
 
+impl Pace {
     pub fn wait(&mut self, fps: f32) {
         let now = Instant::now();
         if fps <= 0.0 {

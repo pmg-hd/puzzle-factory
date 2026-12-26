@@ -20,9 +20,12 @@ pub mod runner;
 pub mod save;
 pub mod screens;
 pub mod script;
+pub mod share;
 pub mod sound;
 pub mod stage;
+pub mod trial;
 pub mod window;
+pub mod words;
 
 /// Entry point called by SDL's activity on Android.
 #[cfg(target_os = "android")]

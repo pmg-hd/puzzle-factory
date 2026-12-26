@@ -48,6 +48,16 @@ pub enum ClipboardRequest {
     Paste,
 }
 
+/// Tooltips of the buttons that widgets bring along, in the language of the
+/// user. Empty ones are not shown.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Words {
+    /// Closes a dialog.
+    pub close: String,
+    /// Empties a text field.
+    pub clear: String,
+}
+
 /// Which gestures a widget reacts to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sense {
@@ -181,6 +191,8 @@ pub(crate) struct Tooltip {
 pub struct Ui {
     pub paint: Painter,
     pub theme: Theme,
+    /// Names of the few buttons that widgets bring along.
+    pub words: Words,
 
     pub(crate) input: Input,
     scale: f32,
@@ -246,6 +258,7 @@ impl Ui {
         Self {
             paint: Painter::new(fonts),
             theme,
+            words: Words::default(),
             input: Input::default(),
             scale: 1.0,
             screen: Rect::default(),
@@ -877,6 +890,17 @@ impl Ui {
     /// Sounds to play for this frame.
     pub fn drain_cues(&mut self) -> std::vec::Drain<'_, SoundCue> {
         self.cues.drain(..)
+    }
+
+    /// Puts text into the clipboard.
+    pub fn copy(&mut self, text: impl Into<String>) {
+        self.clipboard.push(ClipboardRequest::Copy(text.into()));
+    }
+
+    /// Asks for the contents of the clipboard, which arrive as
+    /// [`Input::paste`] of a later frame.
+    pub fn request_paste(&mut self) {
+        self.clipboard.push(ClipboardRequest::Paste);
     }
 
     pub fn drain_clipboard(&mut self) -> std::vec::Drain<'_, ClipboardRequest> {

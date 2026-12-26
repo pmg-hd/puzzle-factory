@@ -62,12 +62,10 @@ impl BoardCamera {
         if (self.screen, self.view) == (screen, view) || view.is_empty() || screen.is_empty() {
             return;
         }
-        let first = self.screen != screen;
         (self.screen, self.view) = (screen, view);
         self.clamp();
-        if first {
-            self.jump();
-        }
+        // Only a change of the window leads here, which is no time to glide.
+        self.jump();
     }
 
     pub fn view(&self) -> Rect {

@@ -137,6 +137,24 @@ fn an_armed_part_goes_where_the_user_clicks() {
 }
 
 #[test]
+fn an_armed_part_is_placed_by_a_short_tap() {
+    let mut hand = Hand::new(Vec::new());
+    hand.input.is_touch = true;
+    hand.board.arm(Some(PartKind::Bell));
+    let mut events = Vec::new();
+    for (pressed, released) in [(false, false), (true, false), (false, false), (false, true)] {
+        hand.at(vec2(6.0, 4.0));
+        (hand.input.pressed, hand.input.released) = (pressed, released);
+        hand.input.down = (hand.input.down || pressed) && !released;
+        events.extend(hand.step(&Free));
+    }
+    assert!(
+        events.contains(&BoardEvent::Placed(PartKind::Bell)),
+        "{events:?}"
+    );
+}
+
+#[test]
 fn turning_skips_angles_that_do_not_fit() {
     // The plank lies between floor and ceiling of a narrow gap.
     let mut hand = Hand::new(vec![
@@ -246,4 +264,128 @@ fn angles_stay_normal() {
     assert_eq!(normal_angle(195.0), -165.0);
     assert_eq!(normal_angle(-180.0), 180.0);
     assert_eq!(normal_angle(360.0), 0.0);
+}
+
+/// On a phone the floor is close to the edge of the screen, and the part hangs
+/// above the finger.
+#[test]
+fn a_finger_puts_parts_on_the_floor_and_does_not_hide_them() {
+    let phone = Rect::new(0.0, 0.0, 960.0, 432.0);
+    for from_the_bin in [true, false] {
+        let mut hand = Hand::new(vec![crate_at(1, 5.0, 5.0)]);
+        hand.board.camera.layout(phone, phone);
+        hand.input.is_touch = true;
+        hand.at(vec2(5.0, 5.0));
+        if from_the_bin {
+            hand.board.change(|m| m.parts.clear());
+            hand.board.arm(Some(PartKind::Crate));
+        }
+        (hand.input.pressed, hand.input.down) = (true, true);
+        hand.step(&Free);
+        for _ in 0..40 {
+            hand.at(vec2(8.0, 5.0));
+            hand.step(&Free);
+        }
+        let Some(Drag::Part(drag)) = &hand.board.drag else {
+            panic!("nothing is carried");
+        };
+        let finger = hand.board.camera.to_screen(vec2(8.0, 5.0));
+        let part = hand.board.camera.to_screen(drag.part.pos);
+        assert!(finger.y - part.y > 30.0, "hidden: {part} at {finger}");
+
+        for _ in 0..40 {
+            hand.input.pointer = Some(vec2(480.0, phone.bottom() - 12.0));
+            hand.step(&Free);
+        }
+        (hand.input.released, hand.input.down) = (true, false);
+        hand.step(&Free);
+        let part = &hand.board.machine.parts[0];
+        let bottom = edit::bounds(part).0.y;
+        assert!(bottom.abs() < GRID, "{bottom} m above the floor");
+    }
+}
+
+struct Author;
+
+impl Rules for Author {
+    fn authoring(&self) -> bool {
+        true
+    }
+}
+
+fn author(parts: Vec<Placed>) -> Hand {
+    let mut hand = Hand::new(parts);
+    hand.board.multi = true;
+    hand
+}
+
+#[test]
+fn a_frame_selects_parts_that_then_move_together() {
+    let mut hand = author(vec![
+        crate_at(1, 3.0, 3.0),
+        crate_at(2, 5.0, 3.0),
+        crate_at(3, 9.0, 3.0),
+    ]);
+    hand.board.selecting = true;
+    hand.drag(vec2(1.5, 5.0), vec2(6.5, 1.0), &Author);
+    assert_eq!(hand.board.selected_parts(), [PartId(1), PartId(2)]);
+    hand.board.selecting = false;
+    hand.drag(vec2(5.0, 3.0), vec2(6.0, 5.0), &Author);
+    let at = |board: &Board, id| board.machine.part(PartId(id)).unwrap().pos;
+    assert_eq!(at(&hand.board, 1), vec2(4.0, 5.0));
+    assert_eq!(at(&hand.board, 2), vec2(6.0, 5.0));
+    // Into the third crate: nothing moves, not even the part that could.
+    hand.drag(vec2(6.0, 5.0), vec2(9.0, 3.0), &Author);
+    assert_eq!(at(&hand.board, 1), vec2(4.0, 5.0));
+    assert_eq!(at(&hand.board, 2), vec2(6.0, 5.0));
+    // One step of undo for all of them.
+    assert!(hand.board.undo());
+    assert_eq!(at(&hand.board, 1), vec2(3.0, 3.0));
+    assert_eq!(at(&hand.board, 2), vec2(5.0, 3.0));
+}
+
+#[test]
+fn copies_find_a_free_place_and_keep_inner_links() {
+    let rope = |a, b| Link {
+        kind: LinkKind::Rope,
+        a: SocketRef::new(a, 0),
+        b: SocketRef::new(b, 0),
+        via: Vec::new(),
+    };
+    let mut hand = author(vec![
+        Placed::new(1, PartKind::Hook, 3.0, 9.0),
+        Placed::new(2, PartKind::Bucket, 3.0, 6.0),
+        Placed::new(3, PartKind::Hook, 6.0, 9.0),
+        Placed::new(4, PartKind::Bucket, 6.0, 6.0),
+    ]);
+    hand.board.machine.links = vec![rope(1, 2), rope(3, 4)];
+    // The bucket on its own takes no rope along.
+    hand.board.select_parts(vec![PartId(2)]);
+    assert!(hand.board.selected_machine().links.is_empty());
+    hand.board.select_parts(vec![PartId(1), PartId(2)]);
+    let copied = hand.board.selected_machine();
+    assert_eq!((copied.parts.len(), copied.links.len()), (2, 1));
+    let ids = hand.board.insert(&copied, None).unwrap();
+    assert_eq!(ids.len(), 2);
+    assert_eq!(hand.board.machine.links.len(), 3);
+    for part in &hand.board.machine.parts {
+        assert_eq!(hand.board.check(part), Ok(()), "{part:?}");
+    }
+    // What was put in is selected, to be moved on.
+    let new: Vec<PartId> = ids.iter().map(|(_, new)| *new).collect();
+    assert_eq!(hand.board.selected_parts(), new);
+}
+
+#[test]
+fn there_is_an_end_to_copying() {
+    let mut hand = author(vec![crate_at(1, 3.0, 3.0)]);
+    for _ in 0..2000 {
+        hand.board.select_all();
+        let copied = hand.board.selected_machine();
+        if hand.board.insert(&copied, None).is_err() {
+            assert!(hand.board.machine.parts.len() <= MAX_PARTS);
+            return;
+        }
+    }
+    panic!("the room is never full");
 }

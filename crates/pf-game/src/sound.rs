@@ -221,6 +221,7 @@ impl Sound {
                 self.play_with(Sfx::UiPlace, Play::gain(0.8).pitched(1.3));
             }
             BoardEvent::Refused(_) => self.play(Sfx::UiInvalid),
+            BoardEvent::WantsCopy | BoardEvent::WantsToggle => {}
         }
     }
 

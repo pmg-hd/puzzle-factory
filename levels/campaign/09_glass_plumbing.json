@@ -14,15 +14,15 @@
   "room": { "width": 20, "height": 11.25, "theme": "loft" },
   "machine": {
     "parts": [
-      { "id": 1, "kind": "steel_ball", "pos": [0.6, 9.35] },
-      { "id": 2, "kind": "wood_plank", "pos": [2, 8.1], "angle": -30, "length": 4 },
-      { "id": 3, "kind": "pipe", "pos": [6.25, 7.5], "length": 4 },
-      { "id": 4, "kind": "pipe", "pos": [9.25, 4.5], "angle": 90, "length": 4 },
-      { "id": 5, "kind": "pipe", "pos": [12.25, 1.5], "length": 4 },
-      { "id": 6, "kind": "brick_wall", "pos": [12.25, 0.25], "angle": 90, "length": 0.5 },
-      { "id": 7, "kind": "brick_wall", "pos": [12.25, 5.25], "angle": 90, "length": 6 },
-      { "id": 8, "kind": "basket", "pos": [15.1, 0.55] },
-      { "id": 9, "kind": "brick_wall", "pos": [16.1, 1.25], "angle": 90, "length": 2.5 }
+      { "id": 1, "kind": "steel_ball", "pos": [2.1, 9.35] },
+      { "id": 2, "kind": "wood_plank", "pos": [3.5, 8.1], "angle": -30, "length": 4 },
+      { "id": 3, "kind": "pipe", "pos": [7.75, 7.5], "length": 4 },
+      { "id": 4, "kind": "pipe", "pos": [10.75, 4], "angle": 90, "length": 3 },
+      { "id": 5, "kind": "pipe", "pos": [13.75, 1.5], "length": 4 },
+      { "id": 6, "kind": "brick_wall", "pos": [13.75, 0.25], "angle": 90, "length": 0.5 },
+      { "id": 7, "kind": "brick_wall", "pos": [13.75, 5.25], "angle": 90, "length": 6 },
+      { "id": 8, "kind": "basket", "pos": [16.6, 0.55] },
+      { "id": 9, "kind": "brick_wall", "pos": [17.6, 1.25], "angle": 90, "length": 2.5 }
     ]
   },
   "stock": [
@@ -34,8 +34,8 @@
   ],
   "solution": {
     "parts": [
-      { "id": 101, "kind": "pipe_elbow", "pos": [9.05, 7.3] },
-      { "id": 102, "kind": "pipe_elbow", "pos": [9.45, 1.7], "angle": 180 }
+      { "id": 101, "kind": "pipe_elbow", "pos": [10.55, 7.3] },
+      { "id": 102, "kind": "pipe_elbow", "pos": [10.95, 1.7], "angle": 180 }
     ]
   }
 }

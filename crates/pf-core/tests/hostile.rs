@@ -16,7 +16,7 @@ fn level(machine: &str, goals: &str) -> String {
 }
 
 /// Does everything the game does with a level.
-fn play(level: &Level) -> Vec<String> {
+fn play(level: &Level) -> Vec<pf_core::LevelProblem> {
     let problems = level.validate();
     let machine = level.solved_machine();
     pf_core::sim::rest_views(&machine);

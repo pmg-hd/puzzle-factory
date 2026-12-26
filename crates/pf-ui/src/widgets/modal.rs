@@ -94,7 +94,8 @@ impl<'a, K: Hash> Modal<'a, K> {
                     }
                     if self.dismissable {
                         let close = Rect::new(rect.right() - 52.0, rect.y + 8.0, 44.0, 44.0);
-                        let button = IconButton::new(Icon::Close, "Close").kind(ButtonKind::Ghost);
+                        let name = ui.words.close.clone();
+                        let button = IconButton::new(Icon::Close, &name).kind(ButtonKind::Ghost);
                         dismissed |= button.show(ui, close).clicked;
                     }
                     f(ui, body)

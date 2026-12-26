@@ -224,12 +224,9 @@ mod tests {
     #[test]
     fn chapters_follow_the_themes() {
         let campaign = Campaign::arrange(files(5), None);
-        let names: Vec<&str> = campaign.chapters.iter().map(|c| c.name.text()).collect();
-        assert_eq!(
-            names,
-            ["Workshop", "Loft", "Factory"]
-                .map(|name| i18n::t(&format!("theme.{}", name.to_lowercase())))
-        );
+        let names: Vec<&Name> = campaign.chapters.iter().map(|c| &c.name).collect();
+        let key = |id: &str| Name::Key(format!("theme.{id}"));
+        assert_eq!(names, [&key("workshop"), &key("loft"), &key("factory")]);
         assert_eq!(campaign.chapters[1].levels, 2..4);
         assert_eq!(campaign.entries[0].id, "level-1");
     }

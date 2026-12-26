@@ -6,6 +6,7 @@
 
 pub mod camera;
 mod draw;
+pub mod group;
 pub mod history;
 pub mod links;
 
@@ -16,9 +17,9 @@ use glam::{Vec2, vec2};
 use history::History;
 use links::{Draft, Reached};
 use pf_core::edit::{self, GRID, LinkProblem, PlacementProblem};
-use pf_core::level::Room;
+use pf_core::level::{MAX_LINKS, MAX_PARTS, Room};
 use pf_core::{LinkKind, Machine, PartId, PartKind, Placed, SocketRef, StockKind};
-use pf_ui::Ui;
+use pf_ui::{Rect, Ui};
 
 /// What the user may do with the machine.
 pub trait Rules {
@@ -34,6 +35,12 @@ pub trait Rules {
     /// How many more of an item can be added; `None` is any number.
     fn remaining(&self, _machine: &Machine, _item: StockKind) -> Option<u32> {
         None
+    }
+
+    /// Whether the machine is made for others: copies of parts can be made,
+    /// and parts left for the player to add.
+    fn authoring(&self) -> bool {
+        false
     }
 }
 
@@ -63,6 +70,10 @@ pub enum Refusal {
     CannotTurn,
     CannotFlip,
     NoneLeft,
+    /// The machine has as many parts or links as a level can have.
+    TooMany,
+    /// There is no free place for copies.
+    NoRoomForCopy,
 }
 
 impl Refusal {
@@ -77,6 +88,8 @@ impl Refusal {
             Refusal::CannotTurn => "refusal.cannot_turn",
             Refusal::CannotFlip => "refusal.cannot_flip",
             Refusal::NoneLeft => "refusal.none_left",
+            Refusal::TooMany => "refusal.too_many",
+            Refusal::NoRoomForCopy => "refusal.no_room_for_copy",
             Refusal::Link(problem) => match problem {
                 LinkProblem::Missing => "refusal.link_missing",
                 LinkProblem::WrongSocket => "refusal.link_wrong_socket",
@@ -111,6 +124,11 @@ pub enum BoardEvent {
     Removed,
     Linked(LinkKind),
     Refused(Refusal),
+    /// The user wants a copy of what is selected. Up to the owner.
+    WantsCopy,
+    /// The user wants to leave what is selected to the player, or to take it
+    /// back. Up to the owner.
+    WantsToggle,
 }
 
 /// A part on its way.
@@ -142,6 +160,10 @@ struct HandleDrag {
 enum Drag {
     Part(PartDrag),
     Handle(HandleDrag),
+    /// Several parts at once; see [`Board::moving`].
+    Group,
+    /// Selects what is inside a frame.
+    Marquee,
     View,
 }
 
@@ -151,6 +173,8 @@ struct Press {
     start: Vec2,
     last: Vec2,
     target: Option<Selection>,
+    /// Adds to what is selected instead of replacing it.
+    add: bool,
 }
 
 pub struct Board {
@@ -159,6 +183,21 @@ pub struct Board {
     pub camera: BoardCamera,
     history: History<Machine>,
     selection: Option<Selection>,
+    /// Allows selecting several parts at once.
+    pub multi: bool,
+    /// Taps and drags select, for touch screens without a shift key.
+    pub selecting: bool,
+    /// Two or more selected parts; `selection` is empty then.
+    group: Vec<PartId>,
+    moving: Option<group::GroupDrag>,
+    marquee: Option<group::Marquee>,
+    /// What is outlined besides the selection.
+    pub lit: Vec<Selection>,
+    /// The buttons of the last frame, for scripts.
+    pub buttons: Vec<(&'static str, Rect)>,
+    /// Whether the explanation of the selected part is unfolded on a small
+    /// screen.
+    pub info_open: bool,
     hover: Option<Selection>,
     drag: Option<Drag>,
     press: Option<Press>,
@@ -209,6 +248,14 @@ impl Board {
             room,
             history: History::default(),
             selection: None,
+            multi: false,
+            selecting: false,
+            group: Vec::new(),
+            moving: None,
+            marquee: None,
+            lit: Vec::new(),
+            buttons: Vec::new(),
+            info_open: false,
             hover: None,
             drag: None,
             press: None,
@@ -229,6 +276,7 @@ impl Board {
 
     pub fn select(&mut self, selection: Option<Selection>) {
         self.selection = selection;
+        self.group.clear();
     }
 
     pub fn selected_part(&self) -> Option<&Placed> {
@@ -247,7 +295,10 @@ impl Board {
     }
 
     pub fn is_dragging(&self) -> bool {
-        matches!(self.drag, Some(Drag::Part(_) | Drag::Handle(_)))
+        matches!(
+            self.drag,
+            Some(Drag::Part(_) | Drag::Handle(_) | Drag::Group)
+        )
     }
 
     pub fn tool(&self) -> Option<LinkKind> {
@@ -259,7 +310,7 @@ impl Board {
         self.stop();
         self.tool = tool;
         if tool.is_some() {
-            self.selection = None;
+            self.select(None);
         }
     }
 
@@ -272,8 +323,16 @@ impl Board {
         self.stop();
         self.armed = kind;
         if kind.is_some() {
-            self.selection = None;
+            self.select(None);
         }
+    }
+
+    /// Outlines what the mouse is on, for modes in which things are pointed at.
+    pub fn point_at(&mut self, at: Option<Vec2>, wanted: impl Fn(Selection) -> bool) {
+        self.hover = at
+            .filter(|_| !self.touch)
+            .and_then(|at| self.target_at(at))
+            .filter(|target| wanted(*target));
     }
 
     /// Whether a rope, belt or wire has been started.
@@ -283,6 +342,7 @@ impl Board {
 
     /// Ends whatever is going on without changing the machine.
     pub fn stop(&mut self) {
+        self.let_go();
         self.drag = None;
         self.press = None;
         self.armed = None;
@@ -295,6 +355,7 @@ impl Board {
     /// nothing to leave.
     pub fn back(&mut self) -> bool {
         if self.is_dragging() {
+            self.let_go();
             self.drag = None;
             self.press = None;
         } else if self.draft.is_some() {
@@ -302,8 +363,10 @@ impl Board {
             self.aimed = None;
         } else if self.tool.is_some() || self.armed.is_some() {
             self.stop();
-        } else if self.selection.is_some() {
-            self.selection = None;
+        } else if self.selection.is_some() || !self.group.is_empty() {
+            self.select(None);
+        } else if self.selecting {
+            self.selecting = false;
         } else {
             return false;
         }
@@ -353,6 +416,18 @@ impl Board {
         if !exists {
             self.selection = None;
         }
+        let mut ids = std::mem::take(&mut self.group);
+        if !ids.is_empty() {
+            ids.retain(|id| self.machine.part(*id).is_some());
+            self.select_parts(ids);
+        }
+    }
+
+    /// Replaces the machine by another version of it, such as an earlier one.
+    pub fn set_machine(&mut self, machine: Machine) {
+        self.stop();
+        self.machine = machine;
+        self.forget_missing();
     }
 
     /// Whether a part, new or already in the machine, can be where it is.
@@ -365,22 +440,12 @@ impl Board {
         if let Some(part) = moved.part_mut(placed.id) {
             *part = *placed;
         }
-        let reaches = moved
-            .links
-            .iter()
-            .filter(|l| l.touches(placed.id))
-            .all(|link| {
-                let max = match link.kind {
-                    LinkKind::Belt => edit::MAX_BELT_LENGTH,
-                    _ => edit::MAX_LINE_LENGTH,
-                };
-                edit::link_length(&moved, link).is_some_and(|length| length <= max)
-            });
-        if reaches {
-            Ok(())
-        } else {
-            Err(Refusal::LinkTooLong)
-        }
+        links_reach(&moved, &[placed.id])
+    }
+
+    /// Whether the machine has room for another part.
+    fn has_space(&self) -> bool {
+        self.machine.parts.len() < MAX_PARTS
     }
 
     fn replace(&mut self, placed: Placed) {
@@ -465,6 +530,9 @@ impl Board {
 
     /// Moves the selected part by grid steps.
     pub fn nudge(&mut self, steps: Vec2, rules: &dyn Rules) -> Option<BoardEvent> {
+        if !self.group.is_empty() {
+            return Some(self.move_group(steps * GRID, rules));
+        }
         let mut part = match self.editable(rules) {
             Ok(part) => part?,
             Err(refusal) => return Some(BoardEvent::Refused(refusal)),
@@ -502,6 +570,9 @@ impl Board {
 
     /// Removes the selected part with its links, or the selected link.
     pub fn delete(&mut self, rules: &dyn Rules) -> Option<BoardEvent> {
+        if !self.group.is_empty() {
+            return Some(self.delete_group(rules));
+        }
         match self.selection? {
             Selection::Part(_) => {
                 let part = match self.editable(rules) {
@@ -563,12 +634,22 @@ impl Board {
         true
     }
 
-    /// Gestures for the view alone, for while the machine runs.
-    pub fn update_view(&mut self, ui: &Ui, frame: &Frame) {
+    /// Gestures for the view alone, for while the machine runs or something
+    /// is to be pointed at. Returns the screen position of a tap.
+    pub fn update_view(&mut self, ui: &Ui, frame: &Frame) -> Option<Vec2> {
+        self.clock += frame.ui.dt;
+        self.touch = frame.ui.is_touch;
         self.move_view(ui, frame);
         let pointer = frame.ui.pointer.map(|p| p / ui.scale());
+        let mut tap = None;
         if frame.ui.cancelled || !frame.ui.down {
-            self.press = None;
+            let press = self.press.take();
+            if frame.ui.released && !frame.ui.cancelled {
+                let slop = self.slop();
+                tap = press
+                    .map(|p| p.start)
+                    .filter(|start| pointer.is_none_or(|at| at.distance(*start) <= slop));
+            }
         }
         if let Some(at) = pointer {
             if frame.ui.pressed && !ui.wants_pointer() {
@@ -576,6 +657,7 @@ impl Board {
                     start: at,
                     last: at,
                     target: None,
+                    add: false,
                 });
             } else if let Some(press) = &mut self.press {
                 self.camera.pan(at - press.last);
@@ -583,6 +665,12 @@ impl Board {
             }
         }
         self.camera.update(frame.ui.dt);
+        tap
+    }
+
+    /// Pointer travel in pixels before a press is a drag.
+    fn slop(&self) -> f32 {
+        if self.touch { 9.0 } else { 5.0 }
     }
 
     fn move_view(&mut self, ui: &Ui, frame: &Frame) {
@@ -630,6 +718,7 @@ impl Board {
         self.pointer = input.pointer.map(|p| p / ui.scale());
         if input.cancelled {
             // The second finger of a gesture lifts nothing.
+            self.let_go();
             (self.drag, self.press) = (None, None);
         }
         let away = ui.pointer_over_ui();
@@ -638,7 +727,7 @@ impl Board {
         } else if let Some(at) = self.pointer {
             let mine = !ui.wants_pointer();
             if input.pressed && mine {
-                self.press_at(at, rules, &mut events);
+                self.press_at(at, frame.shift, rules, &mut events);
             }
             if self.press.is_some() || self.drag.is_some() {
                 if input.down || input.released {
@@ -660,6 +749,9 @@ impl Board {
         // The view may have moved under the pointer, or the part was turned.
         if let (Some(Drag::Part(drag)), Some(at)) = (self.drag, self.pointer) {
             self.carry(drag, at, away, input.dt);
+        }
+        if let Some(at) = self.pointer {
+            self.follow(at, away);
         }
         events
     }
@@ -690,7 +782,11 @@ impl Board {
         };
         if out.started {
             self.stop();
-            self.selection = None;
+            self.select(None);
+            if matches!(item, StockKind::Part(_)) && !self.has_space() {
+                events.push(BoardEvent::Refused(Refusal::TooMany));
+                return;
+            }
             if rules.remaining(&self.machine, item) == Some(0) {
                 events.push(BoardEvent::Refused(Refusal::NoneLeft));
                 return;
@@ -725,8 +821,8 @@ impl Board {
         (if self.touch { 14.0 } else { 6.0 }) * self.camera.metres_per_pixel()
     }
 
-    /// What a click at a screen position means.
-    fn target_at(&self, at: Vec2) -> Option<Selection> {
+    /// What is at a screen position.
+    pub fn target_at(&self, at: Vec2) -> Option<Selection> {
         let world = self.camera.to_world(at);
         if let Some(id) = edit::part_at(&self.machine, world, self.margin()) {
             return Some(Selection::Part(id));
@@ -777,11 +873,13 @@ impl Board {
         }
     }
 
-    fn press_at(&mut self, at: Vec2, rules: &dyn Rules, events: &mut Vec<BoardEvent>) {
+    fn press_at(&mut self, at: Vec2, shift: bool, rules: &dyn Rules, events: &mut Vec<BoardEvent>) {
+        let add = self.multi && (shift || self.selecting);
         self.press = Some(Press {
             start: at,
             last: at,
             target: None,
+            add,
         });
         if self.tool.is_some() {
             self.aim(at);
@@ -794,6 +892,9 @@ impl Board {
             if rules.remaining(&self.machine, StockKind::Part(kind)) == Some(0) {
                 self.armed = None;
                 events.push(BoardEvent::Refused(Refusal::NoneLeft));
+            } else if !self.has_space() {
+                self.armed = None;
+                events.push(BoardEvent::Refused(Refusal::TooMany));
             } else if !matches!(self.drag, Some(Drag::Part(_))) {
                 self.drag = Some(Drag::Part(self.new_part(kind)));
             }
@@ -815,6 +916,7 @@ impl Board {
             start: at,
             last: at,
             target: self.target_at(at),
+            add,
         });
     }
 
@@ -833,13 +935,16 @@ impl Board {
                 let drag = self.stretched(drag, at);
                 self.drag = Some(Drag::Handle(drag));
             }
-            Some(Drag::Part(_)) => {}
+            Some(Drag::Part(_) | Drag::Group | Drag::Marquee) => {}
             None => {
-                let slop = if self.touch { 9.0 } else { 5.0 };
+                let slop = self.slop();
                 let Some(press) = self.press.filter(|p| p.start.distance(at) > slop) else {
                     return;
                 };
                 if self.tool.is_some() && self.draft.is_some() {
+                    return;
+                }
+                if self.multi && self.drag_several(press, rules, events) {
                     return;
                 }
                 self.drag = Some(Drag::View);
@@ -854,7 +959,7 @@ impl Board {
                     events.push(BoardEvent::Refused(Refusal::Locked));
                     return;
                 }
-                self.selection = Some(Selection::Part(id));
+                self.select(Some(Selection::Part(id)));
                 self.drag = Some(Drag::Part(PartDrag {
                     part,
                     origin: Some(part),
@@ -887,6 +992,8 @@ impl Board {
         }
         match self.drag.take() {
             Some(Drag::View) => {}
+            Some(Drag::Group) => events.push(self.drop_group()),
+            Some(Drag::Marquee) => self.marquee = None,
             Some(Drag::Part(drag)) => {
                 self.drag = Some(Drag::Part(drag));
                 self.drop_part(events);
@@ -905,6 +1012,13 @@ impl Board {
             }
             None => {
                 let target = press.and_then(|p| p.target);
+                if press.is_some_and(|p| p.add) {
+                    if let Some(Selection::Part(id)) = target {
+                        self.toggle_selected(id);
+                        events.push(BoardEvent::Selected);
+                    }
+                    return;
+                }
                 if target != self.selection && target.is_some() {
                     events.push(BoardEvent::Selected);
                 }
@@ -913,7 +1027,7 @@ impl Board {
                 {
                     self.lock_flash = Some((id, 1.0));
                 }
-                self.selection = target;
+                self.select(target);
             }
         }
     }
@@ -929,15 +1043,20 @@ impl Board {
             (true, None) => 40.0 * mpp + half,
             (true, Some(_)) => (56.0 * mpp - half).max(0.0),
         };
+        // The floor is close to the edge of a phone, where no finger gets
+        // below it: there the part comes down to the finger.
+        const EDGE: f32 = 14.0;
+        let below = (self.camera.view().bottom() - EDGE - at.y) * mpp;
+        let wanted = wanted.min(below.max(0.0) / 1.5);
         drag.lift += (wanted - drag.lift) * (1.0 - (-14.0 * dt).exp());
         drag.away = away;
         let mut part = drag.part;
         part.pos = self.camera.to_world(at) + drag.grab + Vec2::Y * drag.lift;
-        part.pos = self.into_room(&part);
+        part.pos = self.kept_in_room(&part);
         let snapped = edit::snap(&self.machine, &part);
         part.pos = snapped;
         // Steps of the grid may lead back into a wall.
-        let inside = self.into_room(&part);
+        let inside = self.kept_in_room(&part);
         if inside.distance(snapped) > 1e-3 && inside.distance(snapped) < GRID {
             part.pos = inside;
         }
@@ -948,7 +1067,7 @@ impl Board {
 
     /// Pushes a part that sticks out a little back into the room, so that it
     /// can be put against walls and on the floor without aiming.
-    fn into_room(&self, part: &Placed) -> Vec2 {
+    fn kept_in_room(&self, part: &Placed) -> Vec2 {
         const HELP: f32 = 1.5;
         let (lo, hi) = edit::bounds(part);
         let size = vec2(self.room.width, self.room.height);
@@ -969,7 +1088,7 @@ impl Board {
                 self.change(|machine| {
                     machine.remove_part(origin.id);
                 });
-                self.selection = None;
+                self.select(None);
                 events.push(BoardEvent::Removed);
             }
             return;
@@ -980,7 +1099,7 @@ impl Board {
                 if drag.origin != Some(drag.part) {
                     self.replace(drag.part);
                 }
-                self.selection = Some(Selection::Part(drag.part.id));
+                self.select(Some(Selection::Part(drag.part.id)));
                 events.push(BoardEvent::Placed(drag.part.kind));
             }
             Err(refusal) => events.push(BoardEvent::Refused(refusal)),
@@ -1044,7 +1163,8 @@ impl Board {
     fn pan_at_edges(&mut self, dt: f32) {
         const EDGE: f32 = 36.0;
         const SPEED: f32 = 700.0;
-        let away = matches!(self.drag, Some(Drag::Part(PartDrag { away: true, .. })));
+        let away = matches!(self.drag, Some(Drag::Part(PartDrag { away: true, .. })))
+            || self.moving.as_ref().is_some_and(|m| m.away);
         if !self.is_dragging() && self.draft.is_none() || away || self.press.is_none() {
             return;
         }
@@ -1073,9 +1193,20 @@ impl Board {
         let reach = (if self.touch { 34.0 } else { 22.0 }) * self.camera.metres_per_pixel();
         let world = self.camera.to_world(at);
         let draft = self.draft.as_ref();
-        let found = edit::socket_at(&self.machine, world, reach, |socket, socket_kind| {
+        let fits = |socket: SocketRef, socket_kind| {
             links::fits(kind, socket_kind)
                 && draft.is_none_or(|d| d.from != socket && !d.via.contains(&socket))
+        };
+        let found = edit::socket_at(&self.machine, world, reach, fits).or_else(|| {
+            // Pointing at a part means the closest of its sockets, however far
+            // away that is.
+            let id = edit::part_at(&self.machine, world, self.margin())?;
+            if draft.is_some_and(|d| d.from.part == id) {
+                return None;
+            }
+            edit::socket_at(&self.machine, world, f32::INFINITY, |socket, kind| {
+                socket.part == id && fits(socket, kind)
+            })
         });
         self.aimed = found.map(|socket| {
             let result = match draft {
@@ -1094,6 +1225,9 @@ impl Board {
         match (result, &mut self.draft) {
             (Err(problem), _) => {
                 events.push(BoardEvent::Refused(Refusal::Link(problem)));
+            }
+            (Ok(_), None) if self.machine.links.len() >= MAX_LINKS => {
+                events.push(BoardEvent::Refused(Refusal::TooMany));
             }
             (Ok(_), None) => {
                 self.draft = Draft::start(&self.machine, kind, socket).ok();
@@ -1141,6 +1275,26 @@ impl Board {
         let last = draft.via.last().copied().unwrap_or(draft.from);
         let world = edit::rest_socket(&self.machine, last)?;
         Some(self.camera.to_screen(world))
+    }
+}
+
+/// Whether the links of some parts are not too long.
+fn links_reach(machine: &Machine, parts: &[PartId]) -> Result<(), Refusal> {
+    let mut links = machine
+        .links
+        .iter()
+        .filter(|l| parts.iter().any(|id| l.touches(*id)));
+    let reach = links.all(|link| {
+        let max = match link.kind {
+            LinkKind::Belt => edit::MAX_BELT_LENGTH,
+            _ => edit::MAX_LINE_LENGTH,
+        };
+        edit::link_length(machine, link).is_some_and(|length| length <= max)
+    });
+    if reach {
+        Ok(())
+    } else {
+        Err(Refusal::LinkTooLong)
     }
 }
 

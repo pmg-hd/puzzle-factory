@@ -45,7 +45,7 @@ pub use id::Id;
 pub use input::{Input, Key, KeyEvent, ui_scale};
 pub use paint::Painter;
 pub use theme::Theme;
-pub use ui::{ClipboardRequest, DragOut, MIN_TOUCH, Response, Sense, SoundCue, Ui};
+pub use ui::{ClipboardRequest, DragOut, MIN_TOUCH, Response, Sense, SoundCue, Ui, Words};
 pub use widgets::button::{Button, ButtonKind, IconButton};
 pub use widgets::card::PartCard;
 pub use widgets::display::{KeyHint, ProgressBar, Spinner, StarRating};

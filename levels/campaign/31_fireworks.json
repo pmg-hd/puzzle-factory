@@ -1,0 +1,45 @@
+{
+  "format": 1,
+  "title": "Fireworks",
+  "author": "Pablo Medina",
+  "objective": "Burst all three rockets.",
+  "hint": "One blast is enough to light all the fuses, if it goes off in the middle.",
+  "translations": {
+    "es": {
+      "title": "Fuegos artificiales",
+      "objective": "Haz estallar los tres cohetes.",
+      "hint": "Una sola explosión basta para encender todas las mechas, si ocurre en el centro."
+    }
+  },
+  "room": { "width": 20, "height": 11.25, "theme": "night" },
+  "machine": {
+    "parts": [
+      { "id": 1, "kind": "steel_ball", "pos": [3.25, 6.21] },
+      { "id": 2, "kind": "wood_plank", "pos": [4.75, 5.4], "angle": -15, "length": 4 },
+      { "id": 3, "kind": "flashlight", "pos": [9, 1.75] },
+      { "id": 4, "kind": "wood_plank", "pos": [8.75, 1.375], "length": 2 },
+      { "id": 5, "kind": "rocket", "pos": [12.4, 3.2] },
+      { "id": 6, "kind": "steel_beam", "pos": [12.4, 2.35], "length": 1 },
+      { "id": 7, "kind": "rocket", "pos": [14.5, 3.2] },
+      { "id": 8, "kind": "steel_beam", "pos": [14.5, 2.35], "length": 1 },
+      { "id": 9, "kind": "rocket", "pos": [16.6, 3.2] },
+      { "id": 10, "kind": "steel_beam", "pos": [16.6, 2.35], "length": 1 },
+      { "id": 11, "kind": "steel_beam", "pos": [14.5, 0.6], "length": 6 }
+    ]
+  },
+  "stock": [
+    { "item": { "part": "magnifier" }, "count": 1 },
+    { "item": { "part": "dynamite" }, "count": 1 }
+  ],
+  "goals": [
+    { "type": "destroy", "part": 5 },
+    { "type": "destroy", "part": 7 },
+    { "type": "destroy", "part": 9 }
+  ],
+  "solution": {
+    "parts": [
+      { "id": 101, "kind": "dynamite", "pos": [14.5, 1.2] },
+      { "id": 102, "kind": "magnifier", "pos": [12.25, 1.45] }
+    ]
+  }
+}

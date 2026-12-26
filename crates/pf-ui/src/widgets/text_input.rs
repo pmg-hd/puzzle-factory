@@ -113,7 +113,8 @@ impl<'a, K: Hash> TextField<'a, K> {
         if self.clearable && !self.text.is_empty() {
             let cell = Rect::new(rect.right() - rect.h, rect.y, rect.h, rect.h);
             inner.w = (cell.x - inner.x).max(0.0);
-            let button = IconButton::new(Icon::Close, "Clear")
+            let name = ui.words.clear.clone();
+            let button = IconButton::new(Icon::Close, &name)
                 .kind(ButtonKind::Ghost)
                 .id(id.with("x"));
             cleared = button.show(ui, cell.inset(4.0)).clicked;

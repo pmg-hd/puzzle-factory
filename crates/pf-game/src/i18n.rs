@@ -65,8 +65,13 @@ pub fn current() -> Lang {
 /// Text in the current language, else in English, else the key itself: a
 /// missing text is visible instead of fatal.
 pub fn t(key: &str) -> &str {
+    t_in(current(), key)
+}
+
+/// Text in a certain language.
+pub fn t_in(lang: Lang, key: &str) -> &str {
     let tables: &'static [Table; 2] = &TABLES;
-    tables[current() as usize]
+    tables[lang as usize]
         .get(key)
         .or_else(|| tables[0].get(key))
         .map_or(key, String::as_str)
@@ -74,7 +79,12 @@ pub fn t(key: &str) -> &str {
 
 /// Replaces `{name}` placeholders: `tf("play.count", &[("n", "3")])`.
 pub fn tf(key: &str, args: &[(&str, &str)]) -> String {
-    args.iter().fold(t(key).to_owned(), |text, (name, value)| {
+    tf_in(current(), key, args)
+}
+
+pub fn tf_in(lang: Lang, key: &str, args: &[(&str, &str)]) -> String {
+    let text = t_in(lang, key).to_owned();
+    args.iter().fold(text, |text, (name, value)| {
         text.replace(&format!("{{{name}}}"), value)
     })
 }

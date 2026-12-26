@@ -3,12 +3,12 @@
   "title": "Snip!",
   "author": "Pablo Medina",
   "objective": "Blow the tennis ball into the basket.",
-  "hint": "The big button only works while something heavy lies on it. That weight up there would do nicely.",
+  "hint": "The big button only works while something heavy lies on it. That counterweight up there would do nicely.",
   "translations": {
     "es": {
       "title": "¡Tijeretazo!",
       "objective": "Lleva la pelota de tenis a la canasta con el viento.",
-      "hint": "El gran botón solo funciona mientras tiene algo pesado encima. Esa pesa de ahí arriba vendría muy bien."
+      "hint": "El gran botón solo funciona mientras tiene algo pesado encima. Ese contrapeso de ahí arriba vendría muy bien."
     }
   },
   "room": { "width": 20, "height": 11.25, "theme": "loft" },

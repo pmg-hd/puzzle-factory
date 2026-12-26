@@ -2,7 +2,7 @@
 
 use super::{header, scrim};
 use crate::game::{Context, Go, Screen};
-use crate::i18n::t;
+use crate::i18n::{t, tf};
 use pf_ui::{Rect, ScrollArea, TextStyle, Ui};
 
 #[derive(Default)]
@@ -121,6 +121,14 @@ impl Screen for Credits {
             name: TextStyle::new(body + 1.0).bold().wrap().top(),
             text: TextStyle::new(body).color(ui.theme.text_dim).wrap().top(),
         };
+        let version = tf("title.version", &[("version", env!("CARGO_PKG_VERSION"))]);
+        let row = Rect {
+            y: area.y - 62.0,
+            h: 40.0,
+            ..area
+        };
+        let dim = TextStyle::new(14.0).color(ui.theme.text_faint).right();
+        ui.label(row, &version, dim);
         let width = area.w.min(860.0);
         let area = Rect {
             x: area.x + (area.w - width) * 0.5,

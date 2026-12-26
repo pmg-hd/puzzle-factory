@@ -5,12 +5,12 @@
 //! accepts whatever is still usable.
 
 use crate::i18n::Lang;
-use pf_core::{Level, Machine};
+use pf_core::{Level, LevelProblem, Machine};
 use pf_render::Quality;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -69,6 +69,8 @@ pub struct Settings {
     pub window: Option<Placement>,
     /// Name that new levels are signed with.
     pub author: String,
+    /// Tips that were read and do not come again.
+    pub tips: BTreeSet<String>,
 }
 
 impl Default for Settings {
@@ -83,10 +85,11 @@ impl Default for Settings {
             quality: render.quality.into(),
             vsync: render.vsync,
             render_scale: render.render_scale,
-            fullscreen: false,
+            fullscreen: true,
             ui_scale: 1.0,
             window: None,
             author: String::new(),
+            tips: BTreeSet::new(),
         }
     }
 }
@@ -211,6 +214,15 @@ fn file_name(name: &str) -> String {
     if safe.is_empty() { "_".into() } else { safe }
 }
 
+/// Work in the editor that was not saved when the program ended.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Unsaved {
+    /// The file it belongs to, once there is one.
+    #[serde(default)]
+    pub file: Option<String>,
+    pub level: Level,
+}
+
 /// The save folder. Without one, as in screenshot mode, nothing is kept.
 #[derive(Clone, Debug, Default)]
 pub struct Store {
@@ -307,12 +319,11 @@ impl Store {
 
     /// An unused file name for a new level.
     pub fn new_level_name(&self, title: &str) -> String {
-        let base = file_name(&title.trim().to_lowercase().replace(' ', "-"));
-        let taken = |name: &str| {
-            self.folder
-                .as_ref()
-                .is_some_and(|f| f.join("levels").join(format!("{name}.json")).exists())
-        };
+        let mut base = title_name(title);
+        if base.is_empty() {
+            base = "level".into();
+        }
+        let taken = |name: &str| self.level_path(name).is_some_and(|path| path.exists());
         if !taken(&base) {
             return base;
         }
@@ -322,25 +333,116 @@ impl Store {
             .unwrap_or(base)
     }
 
+    fn level_path(&self, name: &str) -> Option<PathBuf> {
+        let file = format!("{}.json", file_name(name));
+        Some(self.levels_folder()?.join(file))
+    }
+
+    /// Where the levels of the player are.
+    pub fn levels_folder(&self) -> Option<PathBuf> {
+        Some(self.folder.as_ref()?.join("levels"))
+    }
+
     pub fn save_level(&self, name: &str, level: &Level) -> io::Result<()> {
-        let Some(folder) = &self.folder else {
-            return Ok(());
-        };
-        let path = folder
-            .join("levels")
-            .join(format!("{}.json", file_name(name)));
-        write_atomically(&path, level.to_json().as_bytes())
+        match self.level_path(name) {
+            Some(path) => write_atomically(&path, level.to_json().as_bytes()),
+            None => Ok(()),
+        }
     }
 
     pub fn delete_level(&self, name: &str) {
-        if let Some(folder) = &self.folder {
-            let path = folder
-                .join("levels")
-                .join(format!("{}.json", file_name(name)));
-            if let Err(error) = std::fs::remove_file(&path) {
-                log::warn!("{}: {error}", path.display());
-            }
+        let build = self
+            .folder
+            .as_ref()
+            .map(|f| f.join(Self::build_name(&own_id(name))));
+        if let Some(path) = self.level_path(name)
+            && let Err(error) = std::fs::remove_file(&path)
+        {
+            log::warn!("{}: {error}", path.display());
         }
+        // Most levels were never played.
+        let _ = build.map(std::fs::remove_file);
+    }
+
+    /// Gives a level another title, and its file a name to match. Returns the
+    /// new name of the file.
+    pub fn rename_level(&self, name: &str, level: &Level) -> io::Result<String> {
+        let wanted = title_name(&level.title);
+        let base = name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '-');
+        if name == wanted || base == wanted {
+            self.save_level(name, level)?;
+            return Ok(name.to_owned());
+        }
+        let new = self.new_level_name(&level.title);
+        self.save_level(&new, level)?;
+        if let Some(build) = self.build(&own_id(name)) {
+            self.save_build(&own_id(&new), &build);
+        }
+        self.delete_level(name);
+        Ok(new)
+    }
+
+    /// Keeps a copy of what the editor holds, in case the program ends before
+    /// it is saved.
+    pub fn keep_unsaved(&self, unsaved: &Unsaved) {
+        self.write(UNSAVED, unsaved);
+    }
+
+    pub fn forget_unsaved(&self) {
+        if let Some(folder) = &self.folder {
+            let _ = std::fs::remove_file(folder.join(UNSAVED));
+        }
+    }
+
+    pub fn unsaved(&self) -> Option<Unsaved> {
+        let unsaved: Unsaved = serde_json::from_str(&self.read(UNSAVED)?).ok()?;
+        let damaged = unsaved.level.validate().iter().any(LevelProblem::is_damage);
+        (!damaged).then_some(unsaved)
+    }
+
+    /// Saves forgotten work as a level of its own. Returns its title.
+    pub fn adopt_unsaved(&self) -> Option<String> {
+        let unsaved = self.unsaved()?;
+        let name = self.new_level_name(&unsaved.level.title);
+        if let Err(error) = self.save_level(&name, &unsaved.level) {
+            log::error!("unsaved work stays where it is: {error}");
+            return None;
+        }
+        self.forget_unsaved();
+        Some(unsaved.level.title)
+    }
+}
+
+const UNSAVED: &str = "unsaved.json";
+
+/// Name under which builds and progress of the player's own level are kept.
+pub fn own_id(name: &str) -> String {
+    format!("own-{name}")
+}
+
+/// File name that goes with a title.
+fn title_name(title: &str) -> String {
+    let plain: String = title
+        .trim()
+        .to_lowercase()
+        .chars()
+        .map(plain_letter)
+        .collect();
+    let name = file_name(&plain.replace(' ', "-"));
+    name.trim_matches('_').to_owned()
+}
+
+/// The letter without its accent.
+pub fn plain_letter(c: char) -> char {
+    match c {
+        'á' | 'à' | 'ä' | 'â' | 'ã' => 'a',
+        'é' | 'è' | 'ë' | 'ê' => 'e',
+        'í' | 'ì' | 'ï' | 'î' => 'i',
+        'ó' | 'ò' | 'ö' | 'ô' | 'õ' => 'o',
+        'ú' | 'ù' | 'ü' | 'û' => 'u',
+        'ñ' => 'n',
+        'ç' => 'c',
+        _ => c,
     }
 }
 
@@ -439,6 +541,43 @@ mod tests {
         assert_eq!(store.0.own_levels(), [(name.clone(), level)]);
         store.0.delete_level(&name);
         assert!(store.0.own_levels().is_empty());
+    }
+
+    #[test]
+    fn a_renamed_level_takes_its_build_along() {
+        let store = Temporary::new("rename").0.clone();
+        let mut level = Level::empty("Äpfel & Ñandúes", "Me");
+        let name = store.new_level_name(&level.title);
+        assert_eq!(name, "apfel-_-nandues");
+        store.save_level(&name, &level).unwrap();
+        let build = Machine {
+            parts: vec![Placed::new(4, PartKind::Crate, 1.0, 2.0)],
+            links: Vec::new(),
+        };
+        store.save_build(&own_id(&name), &build);
+        level.title = "Pears".into();
+        let new = store.rename_level(&name, &level).unwrap();
+        assert_eq!(new, "pears");
+        assert_eq!(store.build(&own_id("pears")), Some(build));
+        assert_eq!(store.own_levels(), [("pears".to_owned(), level.clone())]);
+        // The same name again is no reason for a number.
+        assert_eq!(store.rename_level(&new, &level).unwrap(), "pears");
+        assert_ne!(store.new_level_name("???"), "");
+    }
+
+    #[test]
+    fn unsaved_work_is_found_again() {
+        let store = Temporary::new("unsaved").0.clone();
+        assert_eq!(store.unsaved(), None);
+        let unsaved = Unsaved {
+            file: Some("one".into()),
+            level: Level::empty("One", ""),
+        };
+        store.keep_unsaved(&unsaved);
+        assert_eq!(store.unsaved(), Some(unsaved.clone()));
+        assert_eq!(store.adopt_unsaved().as_deref(), Some("One"));
+        assert_eq!(store.unsaved(), None);
+        assert_eq!(store.own_levels(), [("one".to_owned(), unsaved.level)]);
     }
 
     #[test]

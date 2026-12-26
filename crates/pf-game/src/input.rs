@@ -45,6 +45,8 @@ pub struct Frame {
     pub pinch: f32,
     /// Middle of the gesture.
     pub pinch_at: Vec2,
+    /// The shift key is held.
+    pub shift: bool,
 }
 
 impl Frame {
@@ -72,6 +74,8 @@ pub struct InputState {
     gesture: bool,
     /// A mouse button other than the first moves the view.
     panning: bool,
+    /// Where a script pointed last.
+    scripted: Vec2,
 }
 
 impl InputState {
@@ -112,6 +116,7 @@ impl InputState {
         }
         self.fingers.clear();
         (self.gesture, self.panning) = (false, false);
+        self.frame.shift = false;
     }
 
     pub fn event(&mut self, event: &Event) {
@@ -155,6 +160,14 @@ impl InputState {
             Event::FingerUp { finger_id, .. } => self.finger_up(*finger_id, false),
             Event::FingerCanceled { finger_id, .. } => self.finger_up(*finger_id, true),
             Event::TextInput { text, .. } => self.frame.ui.text.push_str(text),
+            Event::KeyDown {
+                keycode: Some(Keycode::LShift | Keycode::RShift),
+                ..
+            } => self.frame.shift = true,
+            Event::KeyUp {
+                keycode: Some(Keycode::LShift | Keycode::RShift),
+                ..
+            } => self.frame.shift = false,
             Event::KeyDown {
                 keycode: Some(code),
                 keymod,
@@ -263,10 +276,14 @@ impl InputState {
         match action {
             Action::Point(pos) => {
                 self.frame.ui.is_touch = touch;
-                // A finger that does not touch anything has no position.
+                self.scripted = *pos;
                 self.frame.ui.pointer = Some(*pos);
             }
-            Action::Down => self.press(),
+            Action::Down => {
+                // A finger only has a position while it touches the screen.
+                self.frame.ui.pointer = Some(self.scripted);
+                self.press();
+            }
             Action::Up => self.release(),
             Action::Wheel(notches) => self.frame.ui.wheel.y += notches,
             Action::Text(text) => self.frame.ui.text.push_str(text),
@@ -286,6 +303,8 @@ impl InputState {
                     None => log::warn!("script: there is no key {rest}"),
                 }
             }
+            Action::Shift(held) => self.frame.shift = *held,
+            Action::Paste(text) => self.frame.ui.paste = Some(text.clone()),
             Action::Shot(_) => {}
         }
     }

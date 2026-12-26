@@ -2,18 +2,21 @@
 //! they share, and how one gives way to the next.
 
 use crate::campaign::Campaign;
-use crate::i18n::{self, Lang};
+use crate::i18n::{self, Lang, t};
 use crate::input::{Frame, Key};
 use crate::options::{Options, StartScreen};
 use crate::pictures::Pictures;
 use crate::save::{Progress, Settings, Store};
-use crate::screens::{self, credits, editor, levels, my_levels, settings, title, workshop};
+use crate::screens::{self, credits, editor, import, levels, my_levels, settings, title, workshop};
+use crate::share;
 use crate::sound::Sound;
+use crate::words;
 use glam::Vec2;
 use pf_audio::MusicState;
+use pf_core::level::MAX_JSON_BYTES;
 use pf_models::Models;
 use pf_scene::{Color, Scene};
-use pf_ui::{Rect, Ui};
+use pf_ui::{Rect, ToastKind, Ui, Words};
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -28,6 +31,8 @@ pub struct Core {
     pub campaign: Campaign,
     pub sound: Sound,
     pub pictures: Pictures,
+    /// Parts copied in the editor, to paste them into any level.
+    pub copied: Option<editor::Copied>,
     /// Named places on the screen, for scripted tests.
     anchors: HashMap<String, Vec2>,
     /// Whether the program can be left from the menu.
@@ -128,6 +133,7 @@ impl Game {
                 campaign: Campaign::load(),
                 sound: Sound::default(),
                 pictures: Pictures::default(),
+                copied: None,
                 anchors: HashMap::new(),
                 can_quit: !crate::window::ANDROID,
             },
@@ -171,7 +177,7 @@ impl Game {
                             self.core.campaign.entries.get(n).map(|e| e.level.clone())
                         }
                     };
-                    let mut editor = editor::Editor::new(&self.core, None, level);
+                    let mut editor = editor::Editor::new(&self.core, None, level, false);
                     if options.run {
                         editor.start(&mut self.core);
                     }
@@ -190,6 +196,32 @@ impl Game {
             }
         }
         Ok(())
+    }
+
+    /// Offers a level that came from outside, such as a dropped file.
+    pub fn receive(&mut self, path: &Path) {
+        // The question comes to the front of whatever is going on, once.
+        let text = std::fs::metadata(path).and_then(|info| {
+            if info.len() > MAX_JSON_BYTES as u64 {
+                return Ok(None);
+            }
+            std::fs::read(path).map(|bytes| Some(String::from_utf8_lossy(&bytes).into_owned()))
+        });
+        let level = match text {
+            Ok(Some(text)) => share::decode(&text).map_err(|e| words::share_error(&e)),
+            Ok(None) => Err(words::share_error(&share::ShareError::TooLarge)),
+            Err(error) => {
+                log::warn!("{}: {error}", path.display());
+                Err(t("share.unreadable").to_owned())
+            }
+        };
+        match level {
+            Ok(level) if self.pending.is_none() => {
+                self.go(Go::Open(Box::new(import::Import::new(level))));
+            }
+            Ok(_) => {}
+            Err(why) => self.ui.toast(ToastKind::Error, why),
+        }
     }
 
     /// Position of a named control or of a point of the machine, in logical
@@ -233,6 +265,10 @@ impl Game {
             &quiet
         } else {
             frame
+        };
+        self.ui.words = Words {
+            close: t("common.close").to_owned(),
+            clear: t("common.clear").to_owned(),
         };
         self.ui.begin(&frame.ui);
         let top = self.stack.len() - 1;

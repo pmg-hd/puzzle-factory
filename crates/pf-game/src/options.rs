@@ -46,6 +46,10 @@ pub struct Options {
     pub script: Option<PathBuf>,
     /// Overrides the choice of the player.
     pub fullscreen: Option<bool>,
+    /// Where settings and levels are kept instead of the usual folder.
+    pub data: Option<PathBuf>,
+    /// A level file to offer, as when it is opened with the game.
+    pub file: Option<PathBuf>,
 }
 
 fn number<T: std::str::FromStr>(text: &str) -> Result<T, String> {
@@ -121,6 +125,10 @@ impl Options {
                 "--script" => o.script = Some(value()?.into()),
                 "--fullscreen" => o.fullscreen = Some(true),
                 "--windowed" => o.fullscreen = Some(false),
+                "--data" => o.data = Some(value()?.into()),
+                file if !file.starts_with('-') && !file.is_empty() && o.file.is_none() => {
+                    o.file = Some(file.into());
+                }
                 _ => return Err(format!("unknown option: {arg}")),
             }
         }
@@ -151,6 +159,9 @@ mod tests {
             parse("--level 3 --run").unwrap().screen,
             Some(StartScreen::Play)
         );
+        let o = parse("--data /tmp/x my.json").unwrap();
+        assert_eq!(o.file, Some("my.json".into()));
+        assert_eq!(o.data, Some("/tmp/x".into()));
         assert_eq!(parse("").unwrap(), Options::default());
     }
 
@@ -164,7 +175,8 @@ mod tests {
             "--shot",
             "--scale NaN",
             "--insets 1,2",
-            "what",
+            "--what",
+            "a.json b.json",
         ] {
             assert!(parse(line).is_err(), "{line}");
         }

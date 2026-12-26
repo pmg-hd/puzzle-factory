@@ -14,6 +14,8 @@
 //! key r                        # letters, digits, space, escape, left, ctrl+z ...
 //! wheel 1                      # notches away from the user
 //! text Hello
+//! hold shift                   # until `release shift`
+//! paste some text              # as if it came from the clipboard
 //! shot out.png
 //! ```
 
@@ -45,6 +47,10 @@ pub enum Action {
     Key(String),
     Wheel(f32),
     Text(String),
+    /// Holds or releases the shift key.
+    Shift(bool),
+    /// Contents of the clipboard arrive.
+    Paste(String),
     Shot(PathBuf),
 }
 
@@ -162,6 +168,9 @@ fn parse_line(line: &str, steps: &mut VecDeque<Step>) -> Result<(), &'static str
             let notches = rest.parse().map_err(|_| "not a number")?;
             steps.push_back(Step::Do(Action::Wheel(notches)));
         }
+        "hold" if rest == "shift" => steps.push_back(Step::Do(Action::Shift(true))),
+        "release" if rest == "shift" => steps.push_back(Step::Do(Action::Shift(false))),
+        "paste" if !rest.is_empty() => steps.push_back(Step::Do(Action::Paste(rest.to_owned()))),
         "text" if !rest.is_empty() => steps.push_back(Step::Do(Action::Text(rest.to_owned()))),
         "shot" if !rest.is_empty() => steps.push_back(Step::Do(Action::Shot(rest.into()))),
         _ => return Err("unknown command"),

@@ -19,8 +19,8 @@ pub mod shape;
 pub mod sim;
 
 pub use level::{
-    Goal, Level, LevelError, LevelText, Link, LinkKind, Machine, Placed, SocketRef, StockItem,
-    StockKind,
+    Goal, GoalProblem, Level, LevelError, LevelProblem, LevelText, Link, LinkKind, Machine, Placed,
+    SocketRef, StockItem, StockKind,
 };
 pub use part::{Category, PartDef, PartId, PartKind, Socket, SocketKind};
 pub use shape::Shape;

@@ -47,6 +47,10 @@ fn watch_for_leaving(event: Event) {
 /// Reports an error that ends the game.
 pub fn fatal(message: &str) {
     log::error!("fatal: {message}");
+    // Nobody is there to close the message of an automated run.
+    if std::env::args().any(|a| a == "--shot" || a == "--script") {
+        return;
+    }
     let flag = sdl3::messagebox::MessageBoxFlag::ERROR;
     let _ = sdl3::messagebox::show_simple_message_box(flag, TITLE, message, None);
 }
@@ -89,7 +93,7 @@ fn read_script(options: &Options) -> Result<Script> {
 }
 
 /// Performs one frame of a script. Returns the pictures to take after it.
-fn play_script(
+pub(crate) fn play_script(
     script: &mut Script,
     game: &Game,
     input: &mut InputState,
@@ -119,7 +123,8 @@ fn play_script(
 /// Runs without a window and saves pictures. Needs no display.
 fn headless(options: &Options) -> Result<()> {
     let start = Instant::now();
-    let store = Store::default();
+    // Nothing of the player is touched unless a folder is named.
+    let store = Store::new(options.data.clone());
     let settings = settings(options, &store);
     if std::env::var_os("SDL_VIDEODRIVER").is_none()
         && std::env::var_os("SDL_VIDEO_DRIVER").is_none()
@@ -144,7 +149,12 @@ fn headless(options: &Options) -> Result<()> {
     game.open(options).map_err(|e| anyhow!(e))?;
     log::info!("loaded in {} ms", start.elapsed().as_millis());
 
+    if let Some(file) = &options.file {
+        game.receive(file);
+    }
+
     let mut script = read_script(options)?;
+    let mut clipboard = String::new();
     let shoot = |game: &mut Game, renderer: &mut Renderer, path: &Path| -> Result<()> {
         let scene = game.scene(size.0 as f32 / size.1 as f32);
         let image = renderer.capture(&scene, game.ui.output(), size.0, size.1)?;
@@ -163,6 +173,12 @@ fn headless(options: &Options) -> Result<()> {
         let shots = play_script(&mut script, &game, &mut input, options.touch)?;
         let frame = input.take(1.0 / 60.0);
         let going_on = game.update(&frame);
+        for request in game.ui.drain_clipboard() {
+            match request {
+                ClipboardRequest::Copy(text) => clipboard = text,
+                ClipboardRequest::Paste => input.ui().paste = Some(clipboard.clone()),
+            }
+        }
         // Uploads new glyphs; there is no window to show the scene in.
         let scene = game.scene(1.0);
         renderer.render(&scene, game.ui.output())?;
@@ -255,7 +271,7 @@ fn density(window: &sdl3::video::Window) -> f32 {
 fn windowed(options: &Options) -> Result<()> {
     let start = Instant::now();
     log::info!("{TITLE} {}", env!("CARGO_PKG_VERSION"));
-    let store = Store::new(journal::folder());
+    let store = Store::new(options.data.clone().or_else(journal::folder));
     let settings = settings(options, &store);
     // SDL overrides the orientation of the Android manifest: without this, a
     // resizable window follows the phone into portrait.
@@ -357,6 +373,9 @@ fn windowed(options: &Options) -> Result<()> {
         }
     };
     game.open(options).map_err(|e| anyhow!(e))?;
+    if let Some(file) = &options.file {
+        game.receive(file);
+    }
     let mut script = read_script(options)?;
     let mut input = InputState::new(window.sdl.size_in_pixels(), window.sdl.pixel_density());
     input.ui().is_touch = options.touch || ANDROID;
@@ -370,7 +389,7 @@ fn windowed(options: &Options) -> Result<()> {
 
     let started = Instant::now();
     let mut last = Instant::now();
-    let mut pace = Pace::new();
+    let mut pace = Pace::default();
     let mut refresh = window.refresh_rate();
     let (mut frames, mut failures) = (0u32, 0u32);
     let mut applied = game.core.settings.clone();
@@ -416,6 +435,7 @@ fn windowed(options: &Options) -> Result<()> {
                     _ => {}
                 },
                 Event::Display { .. } => window.check_soon(),
+                Event::DropFile { filename, .. } => game.receive(Path::new(filename)),
                 _ => {}
             }
             input.event(&event);
@@ -463,10 +483,6 @@ fn windowed(options: &Options) -> Result<()> {
         input.ui().safe_area = options.insets.unwrap_or_else(|| safe_area(&window.sdl));
         let frame: Frame = input.take(dt.min(LONGEST_FRAME));
         if !game.update(&frame) {
-            if ANDROID {
-                // Leaves without ending, as other apps do.
-                game.save();
-            }
             break;
         }
         serve(&video, &window, &mut game, &mut input, &mut typing);
@@ -568,7 +584,8 @@ fn serve(
                 }
             }
             ClipboardRequest::Paste => {
-                input.ui().paste = video.clipboard().clipboard_text().ok();
+                // An empty clipboard is an answer as well.
+                input.ui().paste = Some(video.clipboard().clipboard_text().unwrap_or_default());
             }
         }
     }

@@ -1,0 +1,52 @@
+{
+  "format": 1,
+  "title": "Winds of Change",
+  "author": "Pablo Medina",
+  "objective": "Get the crate into the basket.",
+  "hint": "No motor? No problem: a windmill in front of the fan can turn the conveyor too.",
+  "translations": {
+    "es": {
+      "title": "Vientos de cambio",
+      "objective": "Lleva la caja a la canasta.",
+      "hint": "¿No hay motor? No importa: un molino delante del ventilador también puede mover la cinta."
+    }
+  },
+  "room": { "width": 20, "height": 11.25, "theme": "factory" },
+  "machine": {
+    "parts": [
+      { "id": 1, "kind": "steel_ball", "pos": [1.25, 5.96] },
+      { "id": 2, "kind": "wood_plank", "pos": [2.75, 5.15], "angle": -15, "length": 4 },
+      { "id": 3, "kind": "outlet", "pos": [4, 2.15] },
+      { "id": 4, "kind": "switch", "pos": [7, 0.5] },
+      { "id": 5, "kind": "fan", "pos": [9.25, 2.25] },
+      { "id": 6, "kind": "wood_plank", "pos": [11, 1.375], "length": 6 },
+      { "id": 7, "kind": "conveyor", "pos": [9, 7.3], "length": 5 },
+      { "id": 8, "kind": "crate", "pos": [7.5, 8] },
+      { "id": 9, "kind": "steel_beam", "pos": [14, 5.6], "angle": -30, "length": 5 },
+      { "id": 10, "kind": "basket", "pos": [17.25, 2.55] },
+      { "id": 11, "kind": "brick_wall", "pos": [17.25, 1.75], "length": 2 },
+      { "id": 12, "kind": "brick_wall", "pos": [17.25, 0.75], "angle": 90, "length": 1.5 },
+      { "id": 13, "kind": "brick_wall", "pos": [18.25, 3.5], "angle": 90, "length": 3 }
+    ],
+    "links": [
+      { "kind": "wire", "a": { "part": 3 }, "b": { "part": 4 } }
+    ]
+  },
+  "stock": [
+    { "item": { "part": "windmill" }, "count": 1 },
+    { "item": { "link": "belt" }, "count": 1 },
+    { "item": { "link": "wire" }, "count": 1 }
+  ],
+  "goals": [
+    { "type": "inside", "part": 8, "container": 10 }
+  ],
+  "solution": {
+    "parts": [
+      { "id": 101, "kind": "windmill", "pos": [12, 2.38] }
+    ],
+    "links": [
+      { "kind": "wire", "a": { "part": 4, "socket": 1 }, "b": { "part": 5 } },
+      { "kind": "belt", "a": { "part": 101 }, "b": { "part": 7 } }
+    ]
+  }
+}

@@ -19,6 +19,11 @@ pub const MAX_TRANSLATIONS: usize = 20;
 pub const MIN_ROOM: Vec2 = Vec2::new(6.0, 4.0);
 pub const MAX_ROOM: Vec2 = Vec2::new(80.0, 45.0);
 pub const MAX_GRAVITY: f32 = 30.0;
+/// Different items in the parts bin, and how many of each.
+pub const MAX_STOCK: usize = 100;
+pub const MAX_STOCK_COUNT: u32 = 99;
+/// Largest number of parts that a goal can ask to collect.
+pub const MAX_COLLECT: u32 = 100;
 /// Largest accepted level file in bytes.
 pub const MAX_JSON_BYTES: usize = 2 << 20;
 
@@ -170,6 +175,19 @@ impl Machine {
         }
     }
 
+    /// How many of each item the machine consists of, in order of appearance.
+    pub fn items(&self) -> Vec<(StockKind, u32)> {
+        let mut items: Vec<(StockKind, u32)> = Vec::new();
+        let parts = self.parts.iter().map(|p| StockKind::Part(p.kind));
+        for item in parts.chain(self.links.iter().map(|l| StockKind::Link(l.kind))) {
+            match items.iter_mut().find(|(other, _)| *other == item) {
+                Some((_, count)) => *count += 1,
+                None => items.push((item, 1)),
+            }
+        }
+        items
+    }
+
     /// Removes a part and every link attached to it.
     pub fn remove_part(&mut self, id: PartId) -> Option<Placed> {
         let index = self.parts.iter().position(|p| p.id == id)?;
@@ -266,24 +284,21 @@ impl Goal {
         matches!(kind, PartKind::Basket | PartKind::Bucket)
     }
 
-    fn check(&self, machine: &Machine) -> Result<(), String> {
-        let find = |id: PartId| {
-            machine
-                .part(id)
-                .ok_or_else(|| format!("refers to part {}, which does not exist", id.0))
-        };
+    /// Whether the goal makes sense with the parts of a machine.
+    pub fn check(&self, machine: &Machine) -> Result<(), GoalProblem> {
+        let find = |id: PartId| machine.part(id).ok_or(GoalProblem::MissingPart(id));
         let container = |id: PartId| match find(id)?.kind {
             kind if Self::is_container(kind) => Ok(()),
-            kind => Err(format!("{} cannot hold anything", kind.def().id)),
+            kind => Err(GoalProblem::NotAContainer(kind)),
         };
         let movable = |id: PartId| match find(id)?.kind {
             kind if kind.def().dynamic => Ok(()),
-            kind => Err(format!("{} never moves", kind.def().id)),
+            kind => Err(GoalProblem::NeverMoves(kind)),
         };
         match self {
             Goal::Inside { part, container: c } => {
                 if part == c {
-                    return Err("puts a part inside itself".into());
+                    return Err(GoalProblem::InsideItself);
                 }
                 movable(*part).and_then(|()| container(*c))
             }
@@ -293,27 +308,73 @@ impl Goal {
                 container: c,
             } => {
                 if !kind.def().dynamic {
-                    return Err(format!("{} never moves", kind.def().id));
+                    return Err(GoalProblem::NeverMoves(*kind));
                 }
-                if !(1..=100).contains(count) {
-                    return Err(format!("asks for {count} parts"));
+                if !(1..=MAX_COLLECT).contains(count) {
+                    return Err(GoalProblem::BadCount(*count));
                 }
                 container(*c)
             }
             Goal::Activate { part } => match find(*part)?.kind {
                 kind if Self::can_activate(kind) => Ok(()),
-                kind => Err(format!("{} cannot be activated", kind.def().id)),
+                kind => Err(GoalProblem::CannotActivate(kind)),
             },
             Goal::Destroy { part } => match find(*part)?.kind {
                 kind if Self::can_destroy(kind) => Ok(()),
-                kind => Err(format!("{} cannot be destroyed", kind.def().id)),
+                kind => Err(GoalProblem::CannotDestroy(kind)),
             },
             Goal::Reach { part, min, max } => {
                 if !(min.is_finite() && max.is_finite() && min.cmplt(*max).all()) {
-                    return Err("has an empty target area".into());
+                    return Err(GoalProblem::EmptyArea);
                 }
                 movable(*part)
             }
+        }
+    }
+
+    /// The parts that the goal is about, the one that moves first.
+    pub fn parts(&self) -> impl Iterator<Item = PartId> {
+        let (first, second) = match *self {
+            Goal::Inside { part, container } => (part, Some(container)),
+            Goal::Collect { container, .. } => (container, None),
+            Goal::Activate { part } | Goal::Destroy { part } | Goal::Reach { part, .. } => {
+                (part, None)
+            }
+        };
+        std::iter::once(first).chain(second)
+    }
+}
+
+/// Why a goal cannot be achieved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GoalProblem {
+    MissingPart(PartId),
+    InsideItself,
+    NotAContainer(PartKind),
+    NeverMoves(PartKind),
+    CannotActivate(PartKind),
+    CannotDestroy(PartKind),
+    BadCount(u32),
+    EmptyArea,
+}
+
+impl fmt::Display for GoalProblem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            GoalProblem::MissingPart(id) => {
+                write!(f, "refers to part {}, which does not exist", id.0)
+            }
+            GoalProblem::InsideItself => write!(f, "puts a part inside itself"),
+            GoalProblem::NotAContainer(kind) => write!(f, "{} cannot hold anything", kind.def().id),
+            GoalProblem::NeverMoves(kind) => write!(f, "{} never moves", kind.def().id),
+            GoalProblem::CannotActivate(kind) => {
+                write!(f, "{} cannot be activated", kind.def().id)
+            }
+            GoalProblem::CannotDestroy(kind) => {
+                write!(f, "{} cannot be destroyed", kind.def().id)
+            }
+            GoalProblem::BadCount(count) => write!(f, "asks for {count} parts"),
+            GoalProblem::EmptyArea => write!(f, "has an empty target area"),
         }
     }
 }
@@ -364,7 +425,9 @@ impl Default for Room {
 /// The words of a level in one language.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LevelText {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub title: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub objective: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub hint: String,
@@ -415,17 +478,28 @@ impl Level {
         }
     }
 
-    /// Title, objective and hint in a language, or as the author wrote them
-    /// when there is no translation.
+    /// The words in a language (`en`, `es`, ...). What was not translated is
+    /// taken from the texts of the level itself.
     pub fn text(&self, language: &str) -> LevelText {
-        self.translations
-            .get(language)
-            .cloned()
-            .unwrap_or_else(|| LevelText {
-                title: self.title.clone(),
-                objective: self.objective.clone(),
-                hint: self.hint.clone(),
-            })
+        let translated = self.translations.get(language);
+        let pick = |own: &String, get: fn(&LevelText) -> &String| {
+            let text = translated.map(get);
+            text.filter(|t| !t.trim().is_empty()).unwrap_or(own).clone()
+        };
+        LevelText {
+            title: pick(&self.title, |t| &t.title),
+            objective: pick(&self.objective, |t| &t.objective),
+            hint: pick(&self.hint, |t| &t.hint),
+        }
+    }
+
+    /// Changes the title in every language.
+    pub fn rename(&mut self, title: String) {
+        self.title = title;
+        for text in self.translations.values_mut() {
+            text.title.clear();
+        }
+        self.translations.retain(|_, t| *t != LevelText::default());
     }
 
     pub fn to_json(&self) -> String {
@@ -461,36 +535,40 @@ impl Level {
             .map_or_else(|| self.machine.clone(), |s| self.machine.merged(s))
     }
 
-    /// Everything that is wrong with the level, in plain words; empty when
-    /// it is fine. Never panics, whatever the file contained.
-    pub fn validate(&self) -> Vec<String> {
+    /// Everything that is wrong with the level; empty when it is fine. Never
+    /// panics, whatever the file contained.
+    pub fn validate(&self) -> Vec<LevelProblem> {
         let mut problems = Vec::new();
         if self.format != FORMAT_VERSION {
-            problems.push(LevelError::UnsupportedFormat(self.format).to_string());
+            problems.push(LevelProblem::UnsupportedFormat(self.format));
         }
         if self.title.trim().is_empty() {
-            problems.push("The level has no title".into());
+            problems.push(LevelProblem::NoTitle);
         }
-        for (what, text, max) in [
-            ("title", &self.title, 80),
-            ("author", &self.author, 80),
-            ("objective", &self.objective, 500),
-            ("hint", &self.hint, 500),
+        for (what, text) in [
+            (TextField::Title, &self.title),
+            (TextField::Author, &self.author),
+            (TextField::Objective, &self.objective),
+            (TextField::Hint, &self.hint),
         ] {
-            if text.chars().count() > max {
-                problems.push(format!("The {what} is longer than {max} characters"));
+            if text.chars().count() > what.max_chars() {
+                problems.push(LevelProblem::TextTooLong(what));
             }
         }
 
         if self.translations.len() > MAX_TRANSLATIONS {
-            problems.push(format!(
-                "There are more than {MAX_TRANSLATIONS} translations"
-            ));
+            problems.push(LevelProblem::TooManyTranslations);
         }
         for (language, text) in self.translations.iter().take(MAX_TRANSLATIONS) {
-            let lengths = [(&text.title, 80), (&text.objective, 500), (&text.hint, 500)];
-            if lengths.iter().any(|(t, max)| t.chars().count() > *max) {
-                problems.push(format!("The translation {language:?} is too long"));
+            let too_long = [
+                (TextField::Title, &text.title),
+                (TextField::Objective, &text.objective),
+                (TextField::Hint, &text.hint),
+            ]
+            .iter()
+            .any(|(what, t)| t.chars().count() > what.max_chars());
+            if too_long {
+                problems.push(LevelProblem::TranslationTooLong(language.clone()));
             }
         }
 
@@ -498,106 +576,313 @@ impl Level {
         let size = Vec2::new(room.width, room.height);
         // Comparisons are written so that NaN fails them.
         if !(size.cmpge(MIN_ROOM).all() && size.cmple(MAX_ROOM).all()) {
-            problems.push(format!(
-                "The room must be between {} x {} m and {} x {} m",
-                MIN_ROOM.x, MIN_ROOM.y, MAX_ROOM.x, MAX_ROOM.y
-            ));
+            problems.push(LevelProblem::BadRoomSize);
         }
         if !(0.0..=MAX_GRAVITY).contains(&room.gravity) {
-            problems.push(format!("Gravity must be between 0 and {MAX_GRAVITY} m/s²"));
+            problems.push(LevelProblem::BadGravity);
         }
 
         let all = self.solved_machine();
         // Pairwise checks would take too long on absurdly large machines.
         for (what, count, max) in [
-            ("parts", all.parts.len(), MAX_PARTS),
-            ("links", all.links.len(), MAX_LINKS),
-            ("goals", self.goals.len(), MAX_GOALS),
-            ("kinds of parts in the bin", self.stock.len(), 100),
+            (Countable::Parts, all.parts.len(), MAX_PARTS),
+            (Countable::Links, all.links.len(), MAX_LINKS),
+            (Countable::Goals, self.goals.len(), MAX_GOALS),
+            (Countable::Stock, self.stock.len(), MAX_STOCK),
         ] {
             if count > max {
-                problems.push(format!("There are {count} {what}; the maximum is {max}"));
+                problems.push(LevelProblem::TooMany { what, count, max });
                 return problems;
             }
         }
         check_parts(&all, room, &mut problems);
         for (index, link) in all.links.iter().enumerate() {
             if let Err(problem) = edit::check_link(&all, &all.links[..index], link) {
-                let what = match link.kind {
-                    LinkKind::Rope => "rope",
-                    LinkKind::Belt => "belt",
-                    LinkKind::Wire => "wire",
-                };
-                let (a, b) = (link.a.part.0, link.b.part.0);
-                let why = match problem {
-                    LinkProblem::Missing => "a part or socket does not exist".into(),
-                    LinkProblem::WrongSocket => "it does not fit those sockets".into(),
-                    LinkProblem::SocketInUse => "a socket is already in use".into(),
-                    other => other.to_string().to_lowercase(),
-                };
-                problems.push(format!(
-                    "The {what} from part {a} to part {b} is invalid: {why}"
-                ));
+                problems.push(LevelProblem::Link {
+                    kind: link.kind,
+                    from: link.a.part,
+                    to: link.b.part,
+                    problem,
+                });
             }
         }
         for link in &self.machine.links {
             if [link.a, link.b]
                 .iter()
+                .chain(&link.via)
                 .any(|s| self.machine.part(s.part).is_none())
             {
-                problems.push("A fixed link is attached to a part of the solution".into());
+                problems.push(LevelProblem::FixedLinkOnSolution);
             }
         }
 
         if self.goals.is_empty() {
-            problems.push("The level has no goals".into());
+            problems.push(LevelProblem::NoGoals);
         }
         for (index, goal) in self.goals.iter().enumerate() {
             // Goals must make sense before the player adds anything.
-            if let Err(why) = goal.check(&self.machine) {
-                problems.push(format!("Goal {} {why}", index + 1));
+            if let Err(problem) = goal.check(&self.machine) {
+                problems.push(LevelProblem::Goal { index, problem });
             }
         }
         self.check_stock(&mut problems);
         problems
     }
 
-    fn check_stock(&self, problems: &mut Vec<String>) {
+    fn check_stock(&self, problems: &mut Vec<LevelProblem>) {
         for (index, stock) in self.stock.iter().enumerate() {
-            let name = stock_name(stock.item);
-            if stock.count > 99 {
-                problems.push(format!("There are {} of {name} in the bin", stock.count));
+            let item = stock.item;
+            if stock.count > MAX_STOCK_COUNT {
+                problems.push(LevelProblem::TooMuchStock {
+                    item,
+                    count: stock.count,
+                });
             }
-            if self.stock[..index]
-                .iter()
-                .any(|other| other.item == stock.item)
-            {
-                problems.push(format!("{name} is listed twice in the bin"));
+            if self.stock[..index].iter().any(|other| other.item == item) {
+                problems.push(LevelProblem::StockListedTwice(item));
             }
         }
         let Some(solution) = &self.solution else {
             return;
         };
-        let mut used: Vec<(StockKind, u32)> = Vec::new();
-        let items = solution.parts.iter().map(|p| StockKind::Part(p.kind));
-        for item in items.chain(solution.links.iter().map(|l| StockKind::Link(l.kind))) {
-            match used.iter_mut().find(|(other, _)| *other == item) {
-                Some((_, count)) => *count += 1,
-                None => used.push((item, 1)),
-            }
-        }
-        for (item, count) in used {
+        for (item, needed) in solution.items() {
             let available = self
                 .stock
                 .iter()
                 .filter(|s| s.item == item)
                 .fold(0u32, |n, s| n.saturating_add(s.count));
-            if count > available {
-                let name = stock_name(item);
-                problems.push(format!(
-                    "The solution uses {count} of {name} but the bin has {available}"
-                ));
+            if needed > available {
+                problems.push(LevelProblem::StockTooSmall {
+                    item,
+                    needed,
+                    available,
+                });
             }
+        }
+    }
+}
+
+/// The texts of a level that have a maximum length.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextField {
+    Title,
+    Author,
+    Objective,
+    Hint,
+}
+
+impl TextField {
+    pub fn max_chars(self) -> usize {
+        match self {
+            TextField::Title | TextField::Author => 80,
+            TextField::Objective | TextField::Hint => 500,
+        }
+    }
+}
+
+/// Things a level can have too many of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Countable {
+    Parts,
+    Links,
+    Goals,
+    /// Different items in the parts bin.
+    Stock,
+}
+
+/// Something that is wrong with a single part.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PartProblem {
+    DuplicateId,
+    /// Position, angle or length is not a finite number.
+    NotFinite,
+    BadLength {
+        min: f32,
+        max: f32,
+    },
+    CannotResize,
+    CannotTurn,
+    CannotFlip,
+    OutsideRoom,
+    Overlaps {
+        kind: PartKind,
+        id: PartId,
+    },
+}
+
+/// Something that is wrong with a level. The `Display` texts are for tools
+/// and logs; the game has its own, translated words.
+#[derive(Clone, Debug, PartialEq)]
+pub enum LevelProblem {
+    UnsupportedFormat(u32),
+    NoTitle,
+    TextTooLong(TextField),
+    TooManyTranslations,
+    /// The language code.
+    TranslationTooLong(String),
+    BadRoomSize,
+    BadGravity,
+    TooMany {
+        what: Countable,
+        count: usize,
+        max: usize,
+    },
+    Part {
+        kind: PartKind,
+        id: PartId,
+        problem: PartProblem,
+    },
+    Link {
+        kind: LinkKind,
+        from: PartId,
+        to: PartId,
+        problem: LinkProblem,
+    },
+    FixedLinkOnSolution,
+    NoGoals,
+    /// `index` is the position in [`Level::goals`].
+    Goal {
+        index: usize,
+        problem: GoalProblem,
+    },
+    TooMuchStock {
+        item: StockKind,
+        count: u32,
+    },
+    StockListedTwice(StockKind),
+    StockTooSmall {
+        item: StockKind,
+        needed: u32,
+        available: u32,
+    },
+}
+
+impl LevelProblem {
+    /// Whether the level is damaged rather than unfinished. No editor
+    /// produces such a level, and none should have to cope with it.
+    pub fn is_damage(&self) -> bool {
+        match self {
+            LevelProblem::UnsupportedFormat(_)
+            | LevelProblem::TooManyTranslations
+            | LevelProblem::BadRoomSize
+            | LevelProblem::BadGravity
+            | LevelProblem::TooMany { .. } => true,
+            LevelProblem::Part { problem, .. } => !matches!(
+                problem,
+                PartProblem::Overlaps { .. } | PartProblem::OutsideRoom
+            ),
+            LevelProblem::Link { problem, .. } => !matches!(problem, LinkProblem::TooLong { .. }),
+            LevelProblem::Goal { problem, .. } => *problem == GoalProblem::EmptyArea,
+            _ => false,
+        }
+    }
+}
+
+impl fmt::Display for LevelProblem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            LevelProblem::UnsupportedFormat(version) => {
+                write!(f, "{}", LevelError::UnsupportedFormat(*version))
+            }
+            LevelProblem::NoTitle => write!(f, "The level has no title"),
+            LevelProblem::TextTooLong(what) => {
+                let name = match what {
+                    TextField::Title => "title",
+                    TextField::Author => "author",
+                    TextField::Objective => "objective",
+                    TextField::Hint => "hint",
+                };
+                write!(
+                    f,
+                    "The {name} is longer than {} characters",
+                    what.max_chars()
+                )
+            }
+            LevelProblem::TooManyTranslations => {
+                write!(f, "There are more than {MAX_TRANSLATIONS} translations")
+            }
+            LevelProblem::TranslationTooLong(language) => {
+                write!(f, "The translation {language:?} is too long")
+            }
+            LevelProblem::BadRoomSize => write!(
+                f,
+                "The room must be between {} x {} m and {} x {} m",
+                MIN_ROOM.x, MIN_ROOM.y, MAX_ROOM.x, MAX_ROOM.y
+            ),
+            LevelProblem::BadGravity => {
+                write!(f, "Gravity must be between 0 and {MAX_GRAVITY} m/s²")
+            }
+            LevelProblem::TooMany { what, count, max } => {
+                let what = match what {
+                    Countable::Parts => "parts",
+                    Countable::Links => "links",
+                    Countable::Goals => "goals",
+                    Countable::Stock => "kinds of parts in the bin",
+                };
+                write!(f, "There are {count} {what}; the maximum is {max}")
+            }
+            LevelProblem::Part { kind, id, problem } => {
+                write!(f, "{} (part {})", kind.def().id, id.0)?;
+                match problem {
+                    PartProblem::DuplicateId => write!(f, ": the id is used more than once"),
+                    PartProblem::NotFinite => {
+                        write!(f, " has an invalid position, angle or length")
+                    }
+                    PartProblem::BadLength { min, max } => {
+                        write!(f, " must be {min} to {max} m long")
+                    }
+                    PartProblem::CannotResize => write!(f, " cannot be resized"),
+                    PartProblem::CannotTurn => write!(f, " cannot be rotated"),
+                    PartProblem::CannotFlip => write!(f, " cannot be flipped"),
+                    PartProblem::OutsideRoom => write!(f, " is outside the room"),
+                    PartProblem::Overlaps { kind, id } => {
+                        write!(f, " overlaps {} (part {})", kind.def().id, id.0)
+                    }
+                }
+            }
+            LevelProblem::Link {
+                kind,
+                from,
+                to,
+                problem,
+            } => {
+                let what = match kind {
+                    LinkKind::Rope => "rope",
+                    LinkKind::Belt => "belt",
+                    LinkKind::Wire => "wire",
+                };
+                let why = match problem {
+                    LinkProblem::Missing => "a part or socket does not exist".into(),
+                    LinkProblem::WrongSocket => "it does not fit those sockets".into(),
+                    LinkProblem::SocketInUse => "a socket is already in use".into(),
+                    other => other.to_string().to_lowercase(),
+                };
+                let (from, to) = (from.0, to.0);
+                write!(
+                    f,
+                    "The {what} from part {from} to part {to} is invalid: {why}"
+                )
+            }
+            LevelProblem::FixedLinkOnSolution => {
+                write!(f, "A fixed link is attached to a part of the solution")
+            }
+            LevelProblem::NoGoals => write!(f, "The level has no goals"),
+            LevelProblem::Goal { index, problem } => write!(f, "Goal {} {problem}", index + 1),
+            LevelProblem::TooMuchStock { item, count } => {
+                write!(f, "There are {count} of {} in the bin", stock_name(*item))
+            }
+            LevelProblem::StockListedTwice(item) => {
+                write!(f, "{} is listed twice in the bin", stock_name(*item))
+            }
+            LevelProblem::StockTooSmall {
+                item,
+                needed,
+                available,
+            } => write!(
+                f,
+                "The solution uses {needed} of {} but the bin has {available}",
+                stock_name(*item)
+            ),
         }
     }
 }
@@ -611,46 +896,62 @@ fn stock_name(item: StockKind) -> &'static str {
     }
 }
 
-fn check_parts(machine: &Machine, room: &Room, problems: &mut Vec<String>) {
+fn check_parts(machine: &Machine, room: &Room, problems: &mut Vec<LevelProblem>) {
     let mut ids = BTreeSet::new();
     let mut sound = Vec::new();
     for part in &machine.parts {
-        let name = format!("{} (part {})", part.kind.def().id, part.id.0);
+        let mut report = |problem| {
+            problems.push(LevelProblem::Part {
+                kind: part.kind,
+                id: part.id,
+                problem,
+            });
+        };
         if !ids.insert(part.id) {
-            problems.push(format!("{name}: the id is used more than once"));
+            report(PartProblem::DuplicateId);
         }
         if !(part.pos.is_finite() && part.angle.is_finite() && part.length.is_finite()) {
-            problems.push(format!("{name} has an invalid position, angle or length"));
+            report(PartProblem::NotFinite);
             continue;
         }
         let def = part.kind.def();
         match def.resize {
             Some(r) if part.length != 0.0 && !(r.min..=r.max).contains(&part.length) => {
-                problems.push(format!("{name} must be {} to {} m long", r.min, r.max));
+                report(PartProblem::BadLength {
+                    min: r.min,
+                    max: r.max,
+                });
                 continue;
             }
             None if part.length != 0.0 => {
-                problems.push(format!("{name} cannot be resized"));
+                report(PartProblem::CannotResize);
                 continue;
             }
             _ => {}
         }
         if def.rotate_step == 0.0 && part.angle != 0.0 {
-            problems.push(format!("{name} cannot be rotated"));
+            report(PartProblem::CannotTurn);
         }
         if part.flip && !def.can_flip {
-            problems.push(format!("{name} cannot be flipped"));
+            report(PartProblem::CannotFlip);
         }
         if !edit::fits_room(part, room) {
-            problems.push(format!("{name} is outside the room"));
+            report(PartProblem::OutsideRoom);
             continue;
         }
-        sound.push((part, name));
+        sound.push(part);
     }
-    for (i, (a, name_a)) in sound.iter().enumerate() {
-        for (b, name_b) in &sound[i + 1..] {
+    for (i, a) in sound.iter().enumerate() {
+        for b in &sound[i + 1..] {
             if edit::overlaps(a, b) {
-                problems.push(format!("{name_a} overlaps {name_b}"));
+                problems.push(LevelProblem::Part {
+                    kind: a.kind,
+                    id: a.id,
+                    problem: PartProblem::Overlaps {
+                        kind: b.kind,
+                        id: b.id,
+                    },
+                });
             }
         }
     }
@@ -758,13 +1059,14 @@ mod tests {
     #[track_caller]
     fn complains(level: &Level, about: &str) {
         let problems = level.validate();
-        assert!(problems.iter().any(|p| p.contains(about)), "{problems:?}");
+        let found = problems.iter().any(|p| p.to_string().contains(about));
+        assert!(found, "{problems:?}");
     }
 
     #[test]
     fn round_trip() {
         let level = sample();
-        assert_eq!(level.validate(), Vec::<String>::new());
+        assert_eq!(level.validate(), []);
         assert_eq!(Level::from_json(&level.to_json()), Ok(level));
     }
 
@@ -866,6 +1168,44 @@ mod tests {
     }
 
     #[test]
+    fn unfinished_is_not_damaged() {
+        let mut level = sample();
+        level.goals.clear();
+        level.title.clear();
+        level.machine.parts[0].pos = Vec2::new(4.0, 3.1);
+        assert_eq!(level.validate().len(), 3);
+        assert!(!level.validate().iter().any(LevelProblem::is_damage));
+        level.solution.as_mut().unwrap().parts[0].id = PartId(1);
+        assert!(level.validate().iter().any(LevelProblem::is_damage));
+    }
+
+    #[test]
+    fn fixed_ropes_need_fixed_pulleys() {
+        let mut level = sample();
+        level.machine.parts.extend([
+            Placed::new(10, PartKind::Hook, 3.0, 9.0),
+            Placed::new(11, PartKind::Hook, 8.0, 9.0),
+        ]);
+        let pulley = Placed::new(12, PartKind::Pulley, 5.5, 10.0);
+        level.solution.as_mut().unwrap().parts.push(pulley);
+        level.stock.push(StockItem {
+            item: StockKind::Part(PartKind::Pulley),
+            count: 1,
+        });
+        level.machine.links.push(Link {
+            kind: LinkKind::Rope,
+            a: SocketRef::new(10, 0),
+            b: SocketRef::new(11, 0),
+            via: vec![SocketRef::new(12, 0)],
+        });
+        assert!(
+            level
+                .validate()
+                .contains(&LevelProblem::FixedLinkOnSolution)
+        );
+    }
+
+    #[test]
     fn machine_helpers() {
         let level = sample();
         let mut all = level.solved_machine();
@@ -875,5 +1215,25 @@ mod tests {
         all.parts[0].id = PartId(u32::MAX);
         assert_eq!(all.next_id(), PartId(1));
         assert!(all.remove_part(PartId(3)).is_some() && all.remove_part(PartId(3)).is_none());
+    }
+
+    #[test]
+    fn missing_translations_fall_back_one_by_one() {
+        let mut level = Level::empty("Main", "");
+        level.objective = "Do it".into();
+        let text = LevelText {
+            title: "Principal".into(),
+            ..LevelText::default()
+        };
+        level.translations.insert("es".into(), text);
+        let level = Level::from_json(&level.to_json()).unwrap();
+        let spanish = level.text("es");
+        assert_eq!(spanish.title, "Principal");
+        assert_eq!(spanish.objective, "Do it");
+        assert_eq!(level.text("en").title, "Main");
+        let mut other = level.clone();
+        other.rename("Other".into());
+        assert_eq!(other.text("es").title, "Other");
+        assert!(other.translations.is_empty());
     }
 }
