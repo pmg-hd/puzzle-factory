@@ -1,0 +1,44 @@
+{
+  "format": 1,
+  "title": "Lights On",
+  "author": "Pablo Medina",
+  "objective": "Switch on the lamp.",
+  "hint": "The ball has to land on the paddle on top of the switch. The switch needs wires to the outlet and the lamp, and no wire reaches that far from under the gap.",
+  "translations": {
+    "es": {
+      "title": "Que se haga la luz",
+      "objective": "Enciende la lámpara.",
+      "hint": "La bola tiene que caer sobre la palanca del interruptor, que necesita cables al enchufe y a la lámpara. Desde debajo del hueco no hay cable que alcance."
+    }
+  },
+  "room": { "width": 19, "height": 9, "theme": "workshop" },
+  "machine": {
+    "parts": [
+      { "id": 1, "kind": "bowling_ball", "pos": [0.9, 7.2] },
+      { "id": 2, "kind": "wood_plank", "pos": [1.75, 6.375], "angle": -15, "length": 3 },
+      { "id": 3, "kind": "wood_plank", "pos": [6.75, 5.125] },
+      { "id": 7, "kind": "brick_wall", "pos": [5.5, 2.5], "angle": 90, "length": 5 },
+      { "id": 4, "kind": "outlet", "pos": [1.25, 2.15] },
+      { "id": 5, "kind": "wood_plank", "pos": [17.5, 2.875], "length": 2 },
+      { "id": 6, "kind": "lamp", "pos": [17.5, 3.6], "flip": true }
+    ]
+  },
+  "stock": [
+    { "item": { "part": "wood_plank" }, "count": 1 },
+    { "item": { "part": "switch" }, "count": 1 },
+    { "item": { "link": "wire" }, "count": 2 }
+  ],
+  "goals": [
+    { "type": "activate", "part": 6 }
+  ],
+  "solution": {
+    "parts": [
+      { "id": 101, "kind": "wood_plank", "pos": [4.25, 5.375] },
+      { "id": 102, "kind": "switch", "pos": [10.5, 0.5] }
+    ],
+    "links": [
+      { "kind": "wire", "a": { "part": 4 }, "b": { "part": 102 } },
+      { "kind": "wire", "a": { "part": 102, "socket": 1 }, "b": { "part": 6 } }
+    ]
+  }
+}

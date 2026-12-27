@@ -11,7 +11,7 @@
       "hint": "El globo mantiene el balde lejos del guante. Un rayo de luz concentrado cambiaría eso."
     }
   },
-  "room": { "width": 20, "height": 11.25, "theme": "night" },
+  "room": { "width": 20, "height": 11.25, "theme": "loft" },
   "machine": {
     "parts": [
       { "id": 1, "kind": "steel_ball", "pos": [1.25, 9.21] },

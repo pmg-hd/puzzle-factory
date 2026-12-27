@@ -4,6 +4,8 @@
 //! cross-fades. The director decides how much of the arrangement the moment
 //! deserves, varies the building phase, and times the cues.
 
+use super::drummer::Drummer;
+use super::drums::{FULL, LIGHT};
 use super::pack::Cursor;
 use super::render::ThemeAudio;
 use super::score::BEATS_PER_BAR;
@@ -84,14 +86,14 @@ impl AudioSource for StemSource {
 
 /// A gain that moves in straight lines, for fades between whole signals.
 #[derive(Clone, Copy)]
-struct Ramp {
-    value: f32,
-    target: f32,
+pub(super) struct Ramp {
+    pub(super) value: f32,
+    pub(super) target: f32,
     step: f32,
 }
 
 impl Ramp {
-    fn new(value: f32) -> Self {
+    pub(super) fn new(value: f32) -> Self {
         Self {
             value,
             target: value,
@@ -99,12 +101,12 @@ impl Ramp {
         }
     }
 
-    fn to(&mut self, target: f32, seconds: f32) {
+    pub(super) fn to(&mut self, target: f32, seconds: f32) {
         self.target = target;
         self.step = 1.0 / (seconds * MUSIC_RATE as f32);
     }
 
-    fn next(&mut self) -> f32 {
+    pub(super) fn next(&mut self) -> f32 {
         self.value += (self.target - self.value).clamp(-self.step, self.step);
         self.value
     }
@@ -130,6 +132,7 @@ pub struct Deck {
     bed: AdaptiveMusic,
     bed_gain: Ramp,
     trims: Vec<Trim>,
+    drummer: Drummer,
     /// Plays the one-shots; the bed restarts after a fanfare while they ring.
     cues: AdaptiveMusic,
     cue_gain: Ramp,
@@ -146,6 +149,7 @@ pub struct Deck {
     placed_at: Option<u64>,
     last_goal: Option<u64>,
     scratch: [f32; SPAN * 2],
+    drums: [f32; SPAN * 2],
 }
 
 impl Deck {
@@ -182,11 +186,13 @@ impl Deck {
             cues.play_stinger(&silence);
         }
         cues.reset();
+        let drummer = Drummer::new(Arc::clone(&audio), heat(state.phase, drive));
         Self {
             audio,
             bed,
             bed_gain: Ramp::new(1.0),
             trims,
+            drummer,
             cues,
             cue_gain: Ramp::new(1.0),
             clock: 0,
@@ -200,6 +206,7 @@ impl Deck {
             placed_at: None,
             last_goal: None,
             scratch: [0.0; SPAN * 2],
+            drums: [0.0; SPAN * 2],
         }
     }
 
@@ -299,6 +306,10 @@ impl Deck {
             self.drive = wanted;
             self.bed.set_intensity_at(wanted, quantize);
         }
+        // The fanfare has drums of its own.
+        if !matches!(self.fanfare, Fanfare::Playing { .. }) {
+            self.drummer.follow(heat(phase, self.drive), self.clock);
+        }
     }
 
     fn apply_due(&mut self) {
@@ -309,6 +320,7 @@ impl Deck {
                 self.cues.reset();
                 self.cues.play_stinger(&self.audio.cues.solved);
                 self.bed_gain.to(0.0, 0.05);
+                self.drummer.cut(now);
                 self.goal_at = None;
                 self.fanfare = Fanfare::Playing {
                     until: now + self.beats(f64::from(self.audio.cues.solved_beats)),
@@ -324,6 +336,7 @@ impl Deck {
                 // The reset dropped whatever was scheduled.
                 self.drive = drive(MusicPhase::Solved, 0.0, 0.0);
                 self.bed.set_intensity(self.drive);
+                self.drummer.restart(now, FULL);
             }
             _ => {}
         }
@@ -345,6 +358,7 @@ impl Deck {
             if !playing && let Some(cue) = self.audio.cues.goal.get(chord) {
                 self.cues.play_stinger(cue);
                 self.bed.duck(0.3, Duration::from_millis(450));
+                self.drummer.cheer();
             }
         }
         if self.placed_at.is_some_and(|at| at <= now) {
@@ -386,15 +400,18 @@ impl Deck {
             self.bed.fill(now);
             let scratch = &mut self.scratch[..frames * 2];
             self.cues.fill(scratch);
-            for (out, cue) in now
+            let drums = &mut self.drums[..frames * 2];
+            self.drummer.fill(drums, self.clock);
+            for ((out, cue), drum) in now
                 .as_chunks_mut::<2>()
                 .0
                 .iter_mut()
                 .zip(scratch.as_chunks::<2>().0.iter())
+                .zip(drums.as_chunks::<2>().0.iter())
             {
                 let (bed, cues, fade) = (self.bed_gain.next(), self.cue_gain.next(), fade.next());
-                out[0] = (out[0] * bed + cue[0] * cues) * fade;
-                out[1] = (out[1] * bed + cue[1] * cues) * fade;
+                out[0] = (out[0] * bed + cue[0] * cues + drum[0]) * fade;
+                out[1] = (out[1] * bed + cue[1] * cues + drum[1]) * fade;
             }
             self.clock += frames as u64;
         }
@@ -413,12 +430,33 @@ fn drive(phase: MusicPhase, energy: f32, progress: f32) -> f32 {
     }
 }
 
+/// How much the drummer plays: nothing while the machine is being built.
+fn heat(phase: MusicPhase, drive: f32) -> f32 {
+    match phase {
+        MusicPhase::Menu => LIGHT,
+        MusicPhase::Build => 0.0,
+        MusicPhase::Run => drive,
+        MusicPhase::Solved => FULL,
+    }
+}
+
 /// Extra gain per layer. While building, the bed plays alone, then with the
 /// counter-lines, then with a distant melody, so that a long session does not
 /// wear out one loop.
 fn trim(layer: &str, phase: MusicPhase, block: u32) -> f32 {
-    if phase != MusicPhase::Build {
-        return 1.0;
+    match phase {
+        MusicPhase::Menu => return 1.0,
+        // Makes room for the drums, so that they add drive more than loudness.
+        MusicPhase::Run => {
+            return match layer {
+                "lead" => 0.86,
+                // Its plucked chords would fight with the snare.
+                "rhythm" => 0.6,
+                _ => 0.7,
+            };
+        }
+        MusicPhase::Solved => return 0.9,
+        MusicPhase::Build => {}
     }
     match (layer, block % 4) {
         ("bed", _) => 1.0,

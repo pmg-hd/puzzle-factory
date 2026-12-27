@@ -2,12 +2,13 @@
 
 use crate::music::MusicTheme;
 use crate::music::arrange::{Part, chord_at, guide_line, harmonise, in_octave, voice_lead};
+use crate::music::drums::{Drum, DrumScore, LIGHT, Piece, RUN, Source};
 use crate::music::notation::{chords, melody};
 use crate::music::score::{
-    BEATS_PER_BAR, Layer, Score, arpeggio, comp, kit, pizzicato, reed, two_feel, woodblock,
+    BEATS_PER_BAR, Layer, Score, arpeggio, comp, pizzicato, reed, two_feel, woodblock,
 };
 use anyhow::Result;
-use tono_core::catalog::{Bass, Brass, Mallets, Strings};
+use tono_core::catalog::{Bass, Brass, Drums, Mallets, Strings};
 
 const BARS: u32 = 24;
 
@@ -76,30 +77,6 @@ pub fn score() -> Result<Score> {
             &[(1.0, 0.4, 0.66), (3.0, 0.4, 0.7), (3.5, 0.4, 0.5)],
         ],
     );
-    let mut drums = Part::new(kit(), -28.0, 0.12);
-    let mut hats = Part::new(kit().pan(0.3), -43.0, 0.1);
-    for bar in 0..BARS {
-        drums.drum(
-            bar,
-            36,
-            if bar % 4 == 3 {
-                "X... ..o. x..o ...."
-            } else {
-                "X... .... x... ...."
-            },
-        );
-        drums.drum(
-            bar,
-            38,
-            if bar % 8 == 7 {
-                ".... o... ..-- o-oo"
-            } else {
-                ".... o... ...- o..."
-            },
-        );
-        hats.drum(bar, 42, "o-x- o-x- o-x- o-xo");
-    }
-
     let plink = Part::new(pizzicato().pan(-0.1), -28.0, 0.3)
         .tone(3400.0)
         .melody(&lead, 0.85, 0.85, 0);
@@ -122,7 +99,6 @@ pub fn score() -> Result<Score> {
         .melody(&guide, 0.6, 0.95, 0);
 
     let mut ratchet = Part::new(woodblock().pan(0.5), -41.0, 0.15).tone(6000.0);
-    let mut anvil = Part::new(kit().pan(-0.4), -41.0, 0.35);
     for bar in 0..BARS {
         ratchet.drum(
             bar,
@@ -133,7 +109,6 @@ pub fn score() -> Result<Score> {
                 "xoxo xoox .... oooo"
             },
         );
-        anvil.drum(bar, 56, if bar % 4 == 3 { "....x.x." } else { "......x." });
     }
     let doubles = Part::new(pizzicato().pan(0.3), -32.0, 0.2)
         .tone(3400.0)
@@ -166,7 +141,7 @@ pub fn score() -> Result<Score> {
         Layer {
             name: "rhythm",
             enter: 0.3,
-            parts: vec![chops, drums, hats],
+            parts: vec![chops],
         },
         Layer {
             name: "lead",
@@ -181,7 +156,7 @@ pub fn score() -> Result<Score> {
         Layer {
             name: "extra",
             enter: 0.75,
-            parts: vec![ratchet, anvil, doubles],
+            parts: vec![ratchet, doubles],
         },
         Layer {
             name: "triumph",
@@ -197,6 +172,148 @@ pub fn score() -> Result<Score> {
         lead,
         tonic: 9,
         minor: true,
+        drums: drums()?,
         layers,
     })
+}
+
+/// A tin soldier's march: a tight drum with ruffs, metallic hats that tick like
+/// the clock, a hammer on an anvil and low toms.
+fn drums() -> Result<DrumScore> {
+    use Drum::{Anvil, Crash, Ghost, Hat, Kick, LowTom, MidTom, OpenHat, Snare};
+    let clockwork = |note| Source::Kit(Drums::tr808, note);
+    let kit = vec![
+        Piece::acoustic(Kick, 36, -12.5)
+            .ring(0.13)
+            .drive(3.2)
+            .room(0.05),
+        // Brighter than the acoustic one, with all its wires tight.
+        Piece::new(Snare, Source::Kit(Drums::classic, 38), -7.0)
+            .tune(1.12)
+            .ring(0.13)
+            .tone(8500.0)
+            .drive(1.6)
+            .room(0.16)
+            .takes(3),
+        Piece::new(Ghost, Source::Kit(Drums::classic, 38), -11.5)
+            .tune(1.18)
+            .ring(0.05)
+            .tone(5200.0)
+            .takes(3),
+        Piece::new(Hat, clockwork(42), -11.0)
+            .pan(0.3)
+            .room(0.05)
+            .takes(2),
+        Piece::new(OpenHat, clockwork(46), -13.0)
+            .pan(0.3)
+            .ring(0.12)
+            .room(0.05),
+        Piece::new(Anvil, Source::Anvil, -10.5)
+            .pan(-0.4)
+            .room(0.3)
+            .takes(2),
+        Piece::acoustic(LowTom, 41, -12.0)
+            .pan(-0.25)
+            .ring(0.2)
+            .drive(3.0),
+        Piece::acoustic(MidTom, 45, -12.0)
+            .pan(0.2)
+            .ring(0.18)
+            .drive(2.6),
+        Piece::new(Crash, clockwork(49), -13.0)
+            .pan(0.25)
+            .ring(0.6)
+            .room(0.2),
+    ];
+    DrumScore::new(BARS, 0.5, 0.55, kit)
+        // While nothing runs, as after a celebration.
+        .lane_in(
+            Kick,
+            LIGHT..RUN,
+            0..BARS,
+            &["X... .... X... ....", "X... ..x. X..x ...."],
+        )?
+        .lane_in(Snare, LIGHT..RUN, 0..BARS, &[".... o... ...- o..."])?
+        .lane_in(Hat, LIGHT..RUN, 0..BARS, &["o-x- o-x- o-x- o-xo"])?
+        // The march.
+        .lane(
+            Kick,
+            RUN,
+            &[
+                "X... ..x. x... ....",
+                "X... ..x. x..o ....",
+                "X... ..x. x... ....",
+                "X... ..x. x..o ..x.",
+            ],
+        )?
+        .lane(Snare, RUN, &[".... X... .... X...", ".... X... .... X..o"])?
+        .lane(Ghost, RUN, &["..-. ..-- .-.. ..oo", "..-. ..-- .-.- ..-."])?
+        .lane_in(Hat, RUN..0.58, 0..BARS, &["x.o. x.o. x.o. x.oo"])?
+        .lane(Hat, 0.58, &["x-o- X-o- x-o- X-ox"])?
+        .lane(Anvil, RUN, &["........", ".......x"])?
+        // The tune climbs in its middle part, and the toms with it.
+        .lane_in(
+            LowTom,
+            0.5..2.0,
+            16..BARS,
+            &["..-- .... ..oo ....", "..-- .... .... ...."],
+        )?
+        .lane(OpenHat, 0.68, &["......x.", "..x...x."])?
+        .lane(Anvil, 0.74, &["..o...x.", "..o..x.."])?
+        .lane(Ghost, 0.8, &[".-.- .... .-.- ...."])?
+        .small_fill(
+            2,
+            &[
+                (Snare, ".... .... x-ox .xxX"),
+                (Kick, ".... .... x... x..."),
+            ],
+        )?
+        .small_fill(
+            2,
+            &[
+                (Snare, ".... .... x.oo X..."),
+                (MidTom, ".... .... .... .xx."),
+                (LowTom, ".... .... .... ...X"),
+                (Kick, ".... .... x... ...."),
+            ],
+        )?
+        .big_fill(
+            4,
+            &[
+                (Snare, "x-ox -ox- xoxo ...."),
+                (Kick, "x... x... x... x..."),
+                (MidTom, ".... .... .... Xx.."),
+                (LowTom, ".... .... .... ..XX"),
+            ],
+        )?
+        .big_fill(
+            3,
+            &[
+                (Snare, ".... x.oo x.oo xxXX"),
+                (LowTom, ".... x... x... x..."),
+                (Anvil, ".... ..o. ..o. ..x."),
+            ],
+        )?
+        .big_fill(
+            2,
+            &[
+                (MidTom, ".... .... Xx.x ...."),
+                (LowTom, ".... .... .... Xx.X"),
+                (Kick, ".... .... x... x..."),
+            ],
+        )?
+        .entry(
+            &[
+                (Snare, "o.oo oxxX"),
+                (LowTom, ".... x.x."),
+                (Hat, "x.x. x.x."),
+            ],
+            &[(Kick, 1.0), (Crash, 0.9), (Anvil, 0.6)],
+        )?
+        .ending(&[
+            (Snare, "x.ox X"),
+            (Kick, ".... X"),
+            (LowTom, "..x. x"),
+            (Anvil, ".... x"),
+        ])
 }

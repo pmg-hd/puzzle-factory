@@ -1,0 +1,45 @@
+{
+  "format": 1,
+  "title": "Domino Effect",
+  "author": "Pablo Medina",
+  "objective": "Get the steel ball into the basket.",
+  "hint": "The tennis ball wakes the clockwork mouse, and the mouse jumps off its shelf. Stand a domino where it lands, and close the gaps in the row.",
+  "translations": {
+    "es": {
+      "title": "Efecto dominó",
+      "objective": "Lleva la bola de acero a la canasta.",
+      "hint": "La pelota de tenis despierta al ratón de cuerda y el ratón salta de su estante. Pon una ficha donde cae y cierra los huecos de la fila."
+    }
+  },
+  "room": { "width": 16, "height": 9.25, "theme": "loft" },
+  "machine": {
+    "parts": [
+      { "id": 1, "kind": "tennis_ball", "pos": [7.25, 8.03] },
+      { "id": 2, "kind": "wood_plank", "pos": [6, 7.35], "angle": 15 },
+      { "id": 3, "kind": "wood_plank", "pos": [4.6, 4.875], "length": 4.5 },
+      { "id": 4, "kind": "wood_plank", "pos": [7.875, 3.625], "length": 1.25 },
+      { "id": 9, "kind": "wood_plank", "pos": [10.5, 4.125], "length": 4 },
+      { "id": 5, "kind": "toy_mouse", "pos": [3, 5.225] },
+      { "id": 6, "kind": "domino", "pos": [10.25, 4.75] },
+      { "id": 7, "kind": "domino", "pos": [8.65, 4.75] },
+      { "id": 8, "kind": "domino", "pos": [11.87, 4.75] },
+      { "id": 10, "kind": "steel_ball", "pos": [12.34, 4.5] },
+      { "id": 11, "kind": "basket", "pos": [13.5, 0.55] },
+      { "id": 12, "kind": "brick_wall", "pos": [14.5, 1.5], "angle": 90, "length": 3 },
+      { "id": 13, "kind": "steel_beam", "pos": [10.25, 5.65], "length": 5.5 }
+    ]
+  },
+  "stock": [
+    { "item": { "part": "domino" }, "count": 3 }
+  ],
+  "goals": [
+    { "type": "inside", "part": 10, "container": 11 }
+  ],
+  "solution": {
+    "parts": [
+      { "id": 101, "kind": "domino", "pos": [7.75, 4.25] },
+      { "id": 102, "kind": "domino", "pos": [9.5, 4.75] },
+      { "id": 103, "kind": "domino", "pos": [11, 4.75] }
+    ]
+  }
+}

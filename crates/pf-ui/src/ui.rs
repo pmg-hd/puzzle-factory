@@ -4,6 +4,7 @@ use crate::font::{Fonts, TextStyle};
 use crate::geom::{Axis, Rect};
 use crate::id::Id;
 use crate::input::{Input, Key, KeyEvent};
+use crate::motion::{Anim, Motion};
 use crate::paint::Painter;
 use crate::theme::Theme;
 use crate::widgets::scroll::ScrollState;
@@ -157,17 +158,13 @@ struct Press {
     repeats: u32,
 }
 
-#[derive(Clone, Copy)]
-struct Anim {
-    value: f32,
-    frame: u64,
-}
-
 /// Layers of the interface, drawn and hit-tested in this order.
 pub(crate) mod layer {
     pub const BASE: u16 = 0;
     pub const POPUP: u16 = 10;
     pub const MODAL: u16 = 100;
+    /// Hides one screen while it gives way to another.
+    pub const CURTAIN: u16 = 900;
     pub const TOAST: u16 = 1000;
     pub const TOOLTIP: u16 = 1100;
 }
@@ -205,7 +202,7 @@ pub struct Ui {
     safe: Rect,
     pub(crate) dt: f32,
     pub(crate) time: f64,
-    frame: u64,
+    pub(crate) frame: u64,
 
     /// Last known pointer position, in logical pixels.
     pub(crate) pointer: Vec2,
@@ -237,7 +234,14 @@ pub struct Ui {
     pub(crate) prev_modals: Vec<Id>,
     escape: Option<Id>,
 
-    anims: HashMap<(Id, u8), Anim>,
+    pub(crate) anims: HashMap<(Id, u8), Anim>,
+    pub(crate) motion: Motion,
+    /// Whether anything of this frame is on its way.
+    pub(crate) moving: bool,
+    /// What appears waits.
+    pub(crate) holding: bool,
+    /// Opacity and offset of the whole interface.
+    pub(crate) presence: (f32, Vec2),
     pub(crate) scrolls: HashMap<Id, ScrollState>,
     pub(crate) fields: HashMap<Id, FieldState>,
     pub(crate) focus: Option<Id>,
@@ -300,6 +304,10 @@ impl Ui {
             prev_modals: Vec::new(),
             escape: None,
             anims: HashMap::new(),
+            motion: Motion::default(),
+            moving: false,
+            holding: false,
+            presence: (1.0, Vec2::ZERO),
             scrolls: HashMap::new(),
             fields: HashMap::new(),
             focus: None,
@@ -349,7 +357,9 @@ impl Ui {
             s.bottom.max(0.0) / scale,
         );
 
-        self.paint.begin(scale, self.screen);
+        self.moving = false;
+        let (alpha, offset) = self.presence;
+        self.paint.begin(scale, self.screen, alpha, offset);
         self.current_layer = layer::BASE;
         self.current_scroll = None;
         self.scope.truncate(1);
@@ -943,37 +953,6 @@ impl Ui {
 
     pub fn drain_clipboard(&mut self) -> std::vec::Drain<'_, ClipboardRequest> {
         self.clipboard.drain(..)
-    }
-
-    // --- Animation ------------------------------------------------------------
-
-    /// Value that eases towards `target`, starting there on first use.
-    /// `rate` is roughly the number of settling times per second; `slot` tells
-    /// several animations of one widget apart.
-    pub fn animate(&mut self, id: Id, slot: u8, target: f32, rate: f32) -> f32 {
-        self.animate_from(id, slot, target, target, rate)
-    }
-
-    /// Like [`Ui::animate`], but starts at `initial` whenever the widget was
-    /// not shown in the previous frame.
-    pub fn animate_from(&mut self, id: Id, slot: u8, initial: f32, target: f32, rate: f32) -> f32 {
-        let frame = self.frame;
-        let step = 1.0 - (-rate * self.dt).exp();
-        let anim = self.anims.entry((id, slot)).or_insert(Anim {
-            value: initial,
-            frame,
-        });
-        if anim.frame + 1 < frame {
-            anim.value = initial;
-        }
-        if anim.frame != frame {
-            anim.frame = frame;
-            anim.value += (target - anim.value) * step;
-        }
-        if (target - anim.value).abs() < 1e-3 {
-            anim.value = target;
-        }
-        anim.value
     }
 
     // --- Containers -----------------------------------------------------------

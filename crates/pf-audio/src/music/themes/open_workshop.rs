@@ -2,9 +2,10 @@
 
 use crate::music::MusicTheme;
 use crate::music::arrange::{Part, guide_line, harmonise, voice_lead};
+use crate::music::drums::{Drum, DrumScore, LIGHT, Piece, RUN, Source};
 use crate::music::notation::{chords, melody};
 use crate::music::score::{
-    BEATS_PER_BAR, Layer, Score, arpeggio, comp, kit, nylon, reed, two_feel, vibes,
+    BEATS_PER_BAR, Layer, Score, arpeggio, comp, nylon, reed, two_feel, vibes,
 };
 use anyhow::Result;
 use tono_core::catalog::{Bass, Brass, ElectricPiano, Flute, Mallets, Strings};
@@ -46,30 +47,6 @@ pub fn score() -> Result<Score> {
     }
     let bass = two_feel(Part::new(Bass::finger(), -25.0, 0.0), &chords, 38, 1.8, 0.6);
 
-    let mut drums = Part::new(kit().pan(0.05), -29.0, 0.12);
-    let mut shaker = Part::new(kit().pan(0.35), -43.0, 0.1);
-    for bar in 0..BARS {
-        drums.drum(
-            bar,
-            36,
-            if bar % 2 == 0 {
-                "x... .... o... ...."
-            } else {
-                "x... ...- o.-. ...."
-            },
-        );
-        drums.drum(
-            bar,
-            37,
-            if bar % 8 == 7 {
-                ".... o... ...- o.o."
-            } else {
-                ".... o... .... o..."
-            },
-        );
-        shaker.drum(bar, 42, "o.x. o.x. o.x. o.x-");
-    }
-
     let flute = Part::new(Flute::concert().pan(0.08), -26.0, 0.4).melody(&lead, 0.8, 0.96, 0);
     let shadow = Part::new(vibes().pan(-0.15), -33.0, 0.4).melody(&lead, 0.6, 1.0, -12);
 
@@ -101,11 +78,6 @@ pub fn score() -> Result<Score> {
             &[(0.5, 1.0, 0.5), (2.0, 1.4, 0.6), (3.5, 0.5, 0.45)],
         ],
     );
-    let mut hats = Part::new(kit().pan(-0.3), -46.0, 0.1);
-    for bar in 0..BARS {
-        hats.drum(bar, 42, "-oxo -oxo -oxo -oxo");
-    }
-
     let horns = harmonise(&lead, &chords, 0.9);
     let brass = Part::new(Brass::section().pan(-0.35), -30.5, 0.4).melody(&horns, 0.55, 0.92, -12);
     let sparkle =
@@ -116,11 +88,6 @@ pub fn score() -> Result<Score> {
             name: "bed",
             enter: 0.0,
             parts: vec![strings, picked, bass],
-        },
-        Layer {
-            name: "rhythm",
-            enter: 0.3,
-            parts: vec![drums, shaker],
         },
         Layer {
             name: "lead",
@@ -135,7 +102,7 @@ pub fn score() -> Result<Score> {
         Layer {
             name: "extra",
             enter: 0.75,
-            parts: vec![keys, hats],
+            parts: vec![keys],
         },
         Layer {
             name: "triumph",
@@ -151,6 +118,82 @@ pub fn score() -> Result<Score> {
         lead,
         tonic: 5,
         minor: false,
+        drums: drums()?,
         layers,
     })
+}
+
+/// Brushes on a warm kit. The menu hears a soft kick, a cross-stick and a hat.
+fn drums() -> Result<DrumScore> {
+    use Drum::{Crash, Ghost, Hat, HighTom, Kick, LowTom, Ride, Rim, Shaker, Snare};
+    let kit = vec![
+        Piece::acoustic(Kick, 36, -11.5)
+            .pan(0.05)
+            .ring(0.16)
+            .drive(2.4),
+        Piece::acoustic(Rim, 37, -12.0).pan(0.05).takes(3),
+        Piece::acoustic(Hat, 42, -16.0).pan(0.35).takes(3),
+        Piece::new(Snare, Source::BrushTap, -6.5)
+            .room(0.18)
+            .takes(3),
+        Piece::new(Ghost, Source::BrushSweep, -12.5)
+            .pan(-0.15)
+            .takes(3),
+        Piece::new(Shaker, Source::Shaker, -12.5).pan(-0.3).takes(3),
+        Piece::acoustic(Ride, 51, -14.0)
+            .pan(-0.35)
+            .ring(0.35)
+            .takes(2),
+        Piece::acoustic(LowTom, 41, -11.0)
+            .pan(0.3)
+            .ring(0.25)
+            .drive(2.6)
+            .tone(5000.0),
+        Piece::acoustic(HighTom, 47, -11.0)
+            .pan(-0.2)
+            .ring(0.2)
+            .drive(2.2)
+            .tone(5000.0),
+        Piece::acoustic(Crash, 49, -13.0)
+            .pan(-0.2)
+            .ring(0.7)
+            .tone(7000.0)
+            .room(0.2),
+    ];
+    DrumScore::new(BARS, 0.5, 0.85, kit)
+        .lane_in(
+            Kick,
+            LIGHT..RUN,
+            0..BARS,
+            &["X... .... x... ....", "X... ...- x.-. ...."],
+        )?
+        .lane_in(Rim, LIGHT..RUN, 0..BARS, &["....o... ....o..."])?
+        .lane(Hat, LIGHT, &["o.x. o.x. o.x. o.x-"])?
+        // The brushes stir on every beat and tap on two and four.
+        .lane(Kick, RUN, &["X... ..x. x... ....", "X... ...o x.o. ...."])?
+        .lane(Snare, RUN, &["....X..- .-..X...", "....X..- .-..X.-o"])?
+        .lane(Ghost, RUN, &["x.x.x.x."])?
+        .lane(Shaker, 0.55, &["-oxo -oxo -oxo -oxo"])?
+        .lane(Ride, 0.7, &["x.xxx.xx"])?
+        .small_fill(
+            2,
+            &[
+                (Snare, "........ x.oxo.x."),
+                (LowTom, "........ ....x..x"),
+                (Kick, "........ x......."),
+            ],
+        )?
+        .big_fill(
+            2,
+            &[
+                (HighTom, "........ x.xx...."),
+                (LowTom, "........ ....x.xx"),
+                (Kick, "........ x...x..."),
+            ],
+        )?
+        .entry(
+            &[(Snare, "o.oxo.xx"), (LowTom, "....x.x.")],
+            &[(Kick, 1.0), (Crash, 0.8)],
+        )?
+        .ending(&[(Snare, "x.oxx"), (Kick, "....X"), (LowTom, "..x.x")])
 }

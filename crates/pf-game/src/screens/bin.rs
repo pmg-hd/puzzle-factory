@@ -7,6 +7,7 @@ use crate::pictures;
 use crate::save::plain_letter;
 use crate::screens::tips::placeholder;
 use crate::screens::{item_blurb, item_name, link_id};
+use glam::vec2;
 use pf_core::StockKind;
 use pf_core::part::Category;
 use pf_ui::{Icon, PartCard, Rect, ScrollArea, Tabs, TextField, TextStyle};
@@ -161,6 +162,7 @@ impl Bin {
         let key = ("bin", if searching { usize::MAX } else { self.tab });
         ScrollArea::vertical(key, content).show(ui, area, |ui, content| {
             let grid = content.grid(2, cell, gap);
+            let list = ui.id("cards");
             for (index, item) in shown.iter().enumerate() {
                 let rect = grid.cell(index);
                 let Look { count, chosen } = look(*item);
@@ -170,7 +172,7 @@ impl Bin {
                 if let Some(count) = count {
                     card = card.count(count);
                 }
-                let response = card.show(ui, rect);
+                let response = ui.stagger(list, index, vec2(28.0, 0.0), |ui| card.show(ui, rect));
                 if ui.drag_out().is_none() {
                     ui.tooltip(&response, &item_blurb(*item));
                 }

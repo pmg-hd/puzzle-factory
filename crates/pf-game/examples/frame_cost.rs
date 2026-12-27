@@ -61,6 +61,8 @@ struct Case {
     run: bool,
     /// Control to press after a moment.
     tap: Option<&'static str>,
+    /// Measures how the level is announced, and not what follows.
+    opening: bool,
 }
 
 fn main() {
@@ -78,6 +80,7 @@ fn main() {
         solution,
         run,
         tap,
+        opening: false,
     };
     let other = |name, screen| Case {
         name,
@@ -86,11 +89,16 @@ fn main() {
         solution: false,
         run: false,
         tap: None,
+        opening: false,
     };
     let cases = [
         other("title", StartScreen::Title),
         other("levels", StartScreen::Levels),
         other("settings", StartScreen::Settings),
+        Case {
+            opening: true,
+            ..play("level 13, opening", "13", false, false, None)
+        },
         play("level 1, building", "1", false, false, None),
         play("level 22, building", "22", true, false, None),
         play("level 32, building", "32", true, false, None),
@@ -127,9 +135,13 @@ fn measure(case: &Case) {
     let (mut updates, mut scenes) = (Vec::new(), Vec::new());
     let (mut count, mut bytes) = (0, 0);
     let (mut quads, mut instances) = (0, 0);
-    const WARM_UP: usize = 60;
-    const FRAMES: usize = 480;
-    for frame in 0..WARM_UP + FRAMES {
+    // Levels are announced for some seconds, which a running machine ends.
+    let (warm_up, frames) = match (case.opening, case.run) {
+        (true, _) => (20, 280),
+        (_, true) => (60, 480),
+        _ => (420, 480),
+    };
+    for frame in 0..warm_up + frames {
         if let Some(tap) = case.tap
             && let Some(place) = game.locate(tap)
         {
@@ -150,7 +162,7 @@ fn measure(case: &Case) {
         let middle = Instant::now();
         game.scene(SIZE.0 as f32 / SIZE.1 as f32, &mut scene);
         let end = Instant::now();
-        if frame >= WARM_UP {
+        if frame >= warm_up {
             updates.push((middle - start).as_secs_f32() * 1e6);
             scenes.push((end - middle).as_secs_f32() * 1e6);
             count += COUNT.load(Relaxed) - before.0;
@@ -166,7 +178,7 @@ fn measure(case: &Case) {
         (mean, values[values.len() * 99 / 100])
     };
     let (update, scene) = (summary(&mut updates), summary(&mut scenes));
-    let frames = FRAMES as u64;
+    let frames = frames as u64;
     println!(
         "{:<26}{:>9.0}{:>9.0}{:>9.0}{:>9.0}{:>8}{:>9.1}{:>8}{:>8}",
         case.name,

@@ -4,7 +4,9 @@ pub mod bin;
 pub mod credits;
 pub mod editor;
 pub mod import;
+mod intro;
 pub mod levels;
+mod medals;
 pub mod my_levels;
 pub mod notices;
 pub mod running;
@@ -80,8 +82,9 @@ pub fn scrim(ui: &mut Ui, strength: f32) {
     let screen = ui.screen();
     ui.block_pointer(screen);
     let color = ui.theme.panel_bottom;
+    // Beyond the edges as well, for the moment in which the screen glides in.
     ui.paint.gradient(
-        screen,
+        screen.expand(40.0),
         0.0,
         color.alpha(strength),
         color.alpha((strength + 0.08).min(1.0)),

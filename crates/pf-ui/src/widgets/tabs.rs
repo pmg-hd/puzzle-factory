@@ -75,14 +75,23 @@ impl<'a> Tabs<'a> {
         }
 
         // The highlight slides to the chosen tab.
-        let slot = ui.animate(id, 0, *self.selected as f32, 20.0);
+        let target = *self.selected as f32;
+        let slot = ui.animate(id, 0, target, 24.0);
         let first = cells[0];
         let pitch = if count > 1 {
             cells[1].min() - first.min()
         } else {
             glam::Vec2::ZERO
         };
-        let lit = first.translate(pitch * slot);
+        // Its front hurries ahead, so that it stretches on the way.
+        let rear = if ui.is_motion_full() {
+            ui.animate(id, 1, target, 13.0)
+        } else {
+            slot
+        };
+        let lit = first
+            .translate(pitch * slot)
+            .union(first.translate(pitch * rear));
         let t = ui.theme.clone();
         let r = radius - 2.0;
         let p = &mut ui.paint;

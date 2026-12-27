@@ -71,6 +71,8 @@ pub struct Settings {
     pub show_performance: bool,
     pub fullscreen: bool,
     pub ui_scale: f32,
+    /// Fades instead of big movements in the interface.
+    pub reduce_motion: bool,
     pub window: Option<Placement>,
     /// Name that new levels are signed with.
     pub author: String,
@@ -95,6 +97,7 @@ impl Default for Settings {
             render_scale: render.render_scale,
             fullscreen: true,
             ui_scale: 1.0,
+            reduce_motion: false,
             window: None,
             author: String::new(),
             tips: BTreeSet::new(),
@@ -155,9 +158,15 @@ impl Achieved {
     }
 }
 
+/// Levels are known by the names of their files, whatever their place in the
+/// campaign is.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Progress {
     pub levels: BTreeMap<String, Achieved>,
+    /// Levels of the campaign that could be played once. They stay open when
+    /// levels are added or moved.
+    #[serde(default)]
+    pub opened: BTreeSet<String>,
 }
 
 impl Progress {
@@ -170,10 +179,86 @@ impl Progress {
             let best = self.of(&level).merge(achieved);
             self.levels.insert(level, best);
         }
+        self.opened.extend(other.opened);
+    }
+
+    /// Takes over what was saved by this version or an older one.
+    pub(crate) fn read(saved: &Object) -> io::Result<Self> {
+        let levels = match saved.get("levels") {
+            None => return Ok(Progress::default()),
+            Some(Value::Object(levels)) => levels,
+            Some(_) => return Err(io::ErrorKind::InvalidData.into()),
+        };
+        // One damaged entry must not cost the others.
+        let levels = levels
+            .iter()
+            .filter_map(|(id, value)| Some((id.clone(), Achieved::deserialize(value).ok()?)));
+        let mut progress = Progress {
+            levels: levels.collect(),
+            opened: BTreeSet::new(),
+        };
+        progress.opened = match saved.get("opened") {
+            Some(Value::Array(ids)) => {
+                let ids = ids.iter().filter_map(Value::as_str);
+                ids.map(str::to_owned).collect()
+            }
+            _ => progress.opened_at_first(),
+        };
+        Ok(progress)
+    }
+
+    /// What could be played in the first published version, which only noted
+    /// what was solved: everything up to the third level still to be solved.
+    fn opened_at_first(&self) -> BTreeSet<String> {
+        let mut unsolved = 0;
+        let within = FIRST_ORDER.iter().take_while(|id| {
+            unsolved += usize::from(!self.of(id).solved);
+            unsolved <= 3
+        });
+        let solved = self.levels.iter().filter(|(_, a)| a.solved);
+        let solved = solved.map(|(id, _)| id.as_str());
+        let solved = solved.filter(|id| FIRST_ORDER.contains(id));
+        within.copied().chain(solved).map(str::to_owned).collect()
     }
 }
 
-type Object = Map<String, Value>;
+/// The campaign as it was when only solved levels were noted.
+pub(crate) const FIRST_ORDER: [&str; 32] = [
+    "mind_the_gap",
+    "over_the_wall",
+    "heave_ho",
+    "belt_drive",
+    "counterweight",
+    "burning_rope",
+    "fair_wind",
+    "lights_on",
+    "glass_plumbing",
+    "snip",
+    "one_two_punch",
+    "domino_effect",
+    "hamster_power",
+    "wrong_way_round",
+    "what_goes_down",
+    "air_mail",
+    "winds_of_change",
+    "solar_shift",
+    "blast_open",
+    "direct_hit",
+    "sorting_office",
+    "assembly_line",
+    "liftoff",
+    "full_shift",
+    "night_light",
+    "light_touch",
+    "slippery_slope",
+    "see_through",
+    "double_trouble",
+    "lean_on_me",
+    "fireworks",
+    "grand_finale",
+];
+
+pub(crate) type Object = Map<String, Value>;
 
 /// The fields of a value, with the numbers as they are written in a file.
 fn fields_of(value: &impl Serialize) -> Object {
@@ -449,19 +534,7 @@ impl Store {
     }
 
     fn saved_progress(&self) -> io::Result<Progress> {
-        let saved = self.read_object(PROGRESS)?.unwrap_or_default();
-        let levels = match saved.get("levels") {
-            None => return Ok(Progress::default()),
-            Some(Value::Object(levels)) => levels,
-            Some(_) => return Err(io::ErrorKind::InvalidData.into()),
-        };
-        // One damaged entry must not cost the others.
-        let levels = levels
-            .iter()
-            .filter_map(|(id, value)| Some((id.clone(), Achieved::deserialize(value).ok()?)));
-        Ok(Progress {
-            levels: levels.collect(),
-        })
+        Progress::read(&self.read_object(PROGRESS)?.unwrap_or_default())
     }
 
     pub fn progress(&self) -> Progress {
@@ -764,6 +837,37 @@ mod tests {
         assert_eq!(progress.levels.len(), 2);
         assert_eq!(progress.of("c").stars(), 2);
         assert_eq!(progress.of("b").stars(), 0);
+    }
+
+    /// The file as the first published version wrote it after so many levels.
+    fn published(solved: usize) -> String {
+        let entry = |id: &&str| {
+            format!(
+                "    \"{id}\": {{\n      \"solved\": true,\n      \"frugal\": true,\n      \"unaided\": false\n    }}"
+            )
+        };
+        let entries: Vec<String> = FIRST_ORDER[..solved].iter().map(entry).collect();
+        format!("{{\n  \"levels\": {{\n{}\n  }}\n}}", entries.join(",\n"))
+    }
+
+    #[test]
+    fn progress_of_the_first_version_is_taken_over() {
+        let store = Temporary::new("published");
+        assert!(store.0.progress().opened.is_empty());
+        store.put("progress.json", &published(13));
+        let mut progress = store.0.progress();
+        assert_eq!(progress.levels.len(), 13);
+        assert!(progress.levels.values().all(|a| a.stars() == 2));
+        // The 13 and the three after them.
+        let open: BTreeSet<String> = FIRST_ORDER[..16].iter().map(|id| id.to_string()).collect();
+        assert_eq!(progress.opened, open);
+        // It is written down once, and not worked out anew from then on.
+        solved(&store.0, &mut progress, "winds_of_change");
+        assert_eq!(store.0.progress().opened, open);
+        assert_eq!(store.0.progress().levels.len(), 14);
+        // An unusable list is as good as none.
+        store.put("progress.json", r#"{"levels":{},"opened":7}"#);
+        assert_eq!(store.0.progress().opened.len(), 3);
     }
 
     #[test]

@@ -1,0 +1,62 @@
+{
+  "format": 1,
+  "title": "Lean on Me",
+  "author": "Pablo Medina",
+  "objective": "Pop the balloon and get the upper steel ball into the basket.",
+  "hint": "The seesaw leans the wrong way, and a rope can pull down its other end. An empty bucket is light. A full one is not.",
+  "translations": {
+    "es": {
+      "title": "Cuestión de peso",
+      "objective": "Revienta el globo y lleva la bola de acero de arriba a la canasta.",
+      "hint": "El balancín se inclina al revés, y una cuerda puede tirar de su otro extremo. Un balde vacío pesa poco. Uno lleno, no."
+    }
+  },
+  "room": { "width": 20, "height": 11.25, "theme": "night" },
+  "machine": {
+    "parts": [
+      { "id": 1, "kind": "steel_ball", "pos": [6.75, 6.98] },
+      { "id": 4, "kind": "seesaw", "pos": [8.25, 6.75] },
+      { "id": 5, "kind": "brick_wall", "pos": [8.25, 6], "length": 1.5 },
+      { "id": 6, "kind": "steel_ball", "pos": [1.25, 5.71] },
+      { "id": 7, "kind": "wood_plank", "pos": [2.75, 4.9], "angle": -15, "length": 4 },
+      { "id": 18, "kind": "wood_plank", "pos": [8.5, 3.875], "length": 1.5 },
+      { "id": 21, "kind": "wood_plank", "pos": [6.25, 2.875], "length": 3 },
+      { "id": 22, "kind": "brick_wall", "pos": [8, 3.25], "angle": 90, "length": 1 },
+      { "id": 19, "kind": "brick_wall", "pos": [10.85, 3.75], "angle": 90, "length": 1.5 },
+      { "id": 8, "kind": "outlet", "pos": [8, 1.4] },
+      { "id": 9, "kind": "switch", "pos": [13.4, 2.38] },
+      { "id": 10, "kind": "wood_plank", "pos": [12, 2.375], "length": 2 },
+      { "id": 3, "kind": "wood_plank", "pos": [14.3, 2.375], "length": 1 },
+      { "id": 11, "kind": "fan", "pos": [13.5, 6.75] },
+      { "id": 12, "kind": "wood_plank", "pos": [13.5, 5.875], "length": 1.5 },
+      { "id": 13, "kind": "steel_beam", "pos": [16.5, 8.15], "length": 4.5 },
+      { "id": 14, "kind": "balloon", "pos": [15.5, 7.44] },
+      { "id": 15, "kind": "brick_wall", "pos": [18.5, 7], "angle": 90, "length": 2 },
+      { "id": 16, "kind": "tacks", "pos": [18.1, 7], "angle": 90 },
+      { "id": 17, "kind": "basket", "pos": [16, 0.55] },
+      { "id": 20, "kind": "brick_wall", "pos": [17, 1.5], "angle": 90, "length": 3 }
+    ],
+    "links": [
+      { "kind": "wire", "a": { "part": 8 }, "b": { "part": 9 } },
+      { "kind": "wire", "a": { "part": 9, "socket": 1 }, "b": { "part": 11 } }
+    ]
+  },
+  "stock": [
+    { "item": { "part": "bucket" }, "count": 1 },
+    { "item": { "link": "rope" }, "count": 1 },
+    { "item": { "part": "wood_plank" }, "count": 1 }
+  ],
+  "goals": [
+    { "type": "destroy", "part": 14 },
+    { "type": "inside", "part": 1, "container": 17 }
+  ],
+  "solution": {
+    "parts": [
+      { "id": 101, "kind": "bucket", "pos": [10, 2.8] },
+      { "id": 102, "kind": "wood_plank", "pos": [6.25, 4.125], "length": 3 }
+    ],
+    "links": [
+      { "kind": "rope", "a": { "part": 4, "socket": 1 }, "b": { "part": 101 } }
+    ]
+  }
+}

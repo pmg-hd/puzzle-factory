@@ -28,6 +28,8 @@ bin into the room, connect them, and press **Start**. If it does not work, stop,
 
 ![A level while the machine runs](docs/images/level.jpg)
 
+- **Goals**: every goal has a round picture next to the objective at the top, which gets a check mark once it is met. Some levels have more
+  than one. Click or tap the objective to have it explained again.
 - **Ropes, belts and wires**: choose one in the bin, then point at both ends. A rope may run over pulleys on its way.
 - **Stars**: one for solving the level, one for using no more parts than the reference solution, one for doing it without the hint.
 - Stuck? Go on with the next level: two of them may stay unsolved behind you.

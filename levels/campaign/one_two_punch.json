@@ -16,18 +16,18 @@
     "parts": [
       { "id": 1, "kind": "tennis_ball", "pos": [0.75, 9.43] },
       { "id": 2, "kind": "wood_plank", "pos": [2, 8.75], "angle": -15, "length": 3 },
-      { "id": 3, "kind": "wood_plank", "pos": [6.5, 5.875], "length": 6 },
+      { "id": 3, "kind": "wood_plank", "pos": [5.5, 5.875], "length": 4 },
       { "id": 4, "kind": "bowling_ball", "pos": [7, 6.42] },
       { "id": 5, "kind": "brick_wall", "pos": [7, 8], "angle": 90, "length": 2 },
       { "id": 6, "kind": "brick_wall", "pos": [11, 5.5], "angle": 90, "length": 5 },
       { "id": 7, "kind": "wood_plank", "pos": [14, 1.875], "length": 6 },
-      { "id": 8, "kind": "wood_plank", "pos": [9.5, 1.875] },
+      { "id": 8, "kind": "wood_plank", "pos": [10.25, 1.875], "length": 1.5 },
       { "id": 9, "kind": "basketball", "pos": [12.25, 2.4] },
       { "id": 10, "kind": "bell", "pos": [16.5, 2.5] }
     ]
   },
   "stock": [
-    { "item": { "part": "boxing_glove" }, "count": 2 }
+    { "item": { "part": "boxing_glove" }, "count": 3 }
   ],
   "goals": [
     { "type": "activate", "part": 10 }

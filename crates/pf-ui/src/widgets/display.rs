@@ -3,10 +3,11 @@
 use crate::font::TextStyle;
 use crate::geom::Rect;
 use crate::icons::Icon;
+use crate::motion::{ease_out_back, segment};
 use crate::ui::Ui;
 use glam::{Vec2, vec2};
 use pf_scene::Color;
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::TAU;
 
 impl Ui {
     /// Smoked-glass panel that keeps the pointer from the world behind it.
@@ -269,23 +270,23 @@ impl StarRating {
             if t <= 0.0 {
                 continue;
             }
-            // Overshoots a little before settling.
-            let pop = 1.0 + 0.35 * (t * PI).sin();
+            // Comes down on its place like a stamp.
+            let pop = 1.0 + 1.1 * (1.0 - ease_out_back(segment(t, 0.0, 0.7)));
+            let spot = Rect::from_center(cell.center(), Vec2::splat(size * 0.8));
+            ui.ripple(spot, size * 0.4, segment(t, 0.45, 0.55), light);
             ui.paint.shadow(
                 Rect::from_center(cell.center(), Vec2::splat(size * 0.35)),
                 size * 0.17,
                 size * 0.38,
                 light.alpha(0.30 * t),
             );
-            let drop = cell.translate(vec2(0.0, size * 0.035));
-            ui.paint.icon(
-                Icon::Star,
-                drop,
-                star * pop,
-                dark.mix(Color::BLACK, 0.45).alpha(t),
-            );
-            ui.paint
-                .icon(Icon::Star, cell, star * pop, light.mix(dark, 0.22).alpha(t));
+            ui.zoomed(cell.center(), pop, |ui| {
+                let drop = cell.translate(vec2(0.0, size * 0.035));
+                let shade = dark.mix(Color::BLACK, 0.45).alpha(t);
+                ui.paint.icon(Icon::Star, drop, star, shade);
+                let color = light.mix(dark, 0.22).alpha(t);
+                ui.paint.icon(Icon::Star, cell, star, color);
+            });
         }
     }
 }

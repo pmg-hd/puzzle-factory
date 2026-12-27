@@ -226,9 +226,8 @@ impl Screen for Title {
         for (index, (name, icon, text)) in entries.iter().enumerate() {
             let rect = column.next(if index == 0 { first } else { button });
             let id = ui.id(("entry", index));
-            let appear = ui.animate_from(id, 0, 0.0, 1.0, 9.0 - index as f32);
-            let rect = rect.translate(vec2(-40.0 * (1.0 - appear), 0.0));
-            let clicked = ui.faded(appear, |ui| {
+            let delay = 0.05 + 0.045 * index as f32;
+            let clicked = ui.entrance(id, delay, vec2(-46.0, 0.0), |ui| {
                 let button = if index == 0 {
                     Button::primary(text).text_size(if compact { 20.0 } else { 23.0 })
                 } else {

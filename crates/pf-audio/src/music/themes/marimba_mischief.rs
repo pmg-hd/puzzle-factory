@@ -2,9 +2,10 @@
 
 use crate::music::MusicTheme;
 use crate::music::arrange::{Part, guide_line, voice_lead};
+use crate::music::drums::{Drum, DrumScore, LIGHT, Piece, RUN};
 use crate::music::notation::{chords, melody};
 use crate::music::score::{
-    BEATS_PER_BAR, Layer, Score, arpeggio, comp, kit, pizzicato, reed, two_feel, vibes, walk_fill,
+    BEATS_PER_BAR, Layer, Score, arpeggio, comp, pizzicato, reed, two_feel, vibes, walk_fill,
     woodblock,
 };
 use anyhow::Result;
@@ -70,23 +71,6 @@ pub fn score() -> Result<Score> {
     );
 
     let fill = walk_fill(Part::new(Bass::finger(), -26.5, 0.0), &chords, 36, 0.62);
-    let mut drums = Part::new(kit(), -28.0, 0.12);
-    let mut ride = Part::new(kit().pan(0.3), -37.0, 0.12);
-    for bar in 0..BARS {
-        drums.drum(bar, 36, if bar % 4 == 3 { "x.-.o.-x" } else { "x.-.o.-." });
-        drums.drum(
-            bar,
-            38,
-            match bar % 8 {
-                7 => "..o-.-ox",
-                3 => "..o...o-",
-                _ => "..o...o.",
-            },
-        );
-        drums.drum(bar, 44, "..o...o.");
-        ride.drum(bar, 51, "x.xox.xo");
-    }
-
     let mallet = Part::new(Mallets::marimba().pan(-0.05), -24.0, 0.3)
         .spread(0.15)
         .melody(&lead, 0.84, 0.9, 0);
@@ -122,11 +106,6 @@ pub fn score() -> Result<Score> {
     for bar in 0..BARS {
         blocks.drum(bar, if bar % 2 == 0 { 88 } else { 84 }, "x..o.x..");
     }
-    let mut claps = Part::new(kit().pan(-0.1), -41.0, 0.25);
-    for bar in 0..BARS {
-        claps.drum(bar, 39, "..x...x.");
-    }
-
     let horns = comp(
         Part::new(Brass::section().pan(0.2), -30.0, 0.35).spread(0.4),
         &chords,
@@ -149,7 +128,7 @@ pub fn score() -> Result<Score> {
         Layer {
             name: "rhythm",
             enter: 0.3,
-            parts: vec![fill, drums, ride],
+            parts: vec![fill],
         },
         Layer {
             name: "lead",
@@ -164,7 +143,7 @@ pub fn score() -> Result<Score> {
         Layer {
             name: "extra",
             enter: 0.75,
-            parts: vec![stabs, blocks, claps],
+            parts: vec![stabs, blocks],
         },
         Layer {
             name: "triumph",
@@ -186,6 +165,137 @@ pub fn score() -> Result<Score> {
         lead,
         tonic: 0,
         minor: false,
+        drums: drums()?,
         layers,
     })
+}
+
+/// A small swing kit that has seen a few circus tents: a bouncing kick, a loose
+/// snare with chatter, a ride cymbal, and toms for the middle part.
+fn drums() -> Result<DrumScore> {
+    use Drum::{Clap, Crash, Ghost, HighTom, Kick, LowTom, MidTom, OpenHat, Pedal, Ride, Snare};
+    let kit = vec![
+        Piece::acoustic(Kick, 36, -15.0)
+            .ring(0.15)
+            .drive(3.0)
+            .room(0.06),
+        Piece::acoustic(Snare, 38, -9.5)
+            .tune(0.96)
+            .drive(2.0)
+            .room(0.16)
+            .takes(3),
+        Piece::acoustic(Ghost, 38, -12.5)
+            .drive(1.5)
+            .tune(1.05)
+            .ring(0.07)
+            .tone(5000.0)
+            .takes(3),
+        Piece::acoustic(Ride, 51, -14.0).pan(0.3).ring(0.3).takes(3),
+        Piece::acoustic(Pedal, 44, -15.0).pan(-0.3).takes(3),
+        Piece::acoustic(OpenHat, 46, -15.0)
+            .pan(-0.3)
+            .ring(0.16)
+            .takes(2),
+        Piece::acoustic(Crash, 49, -12.5)
+            .pan(-0.25)
+            .ring(0.8)
+            .room(0.2),
+        Piece::acoustic(Clap, 39, -11.0)
+            .pan(-0.1)
+            .room(0.25)
+            .takes(2),
+        Piece::acoustic(LowTom, 41, -15.0)
+            .pan(0.3)
+            .ring(0.24)
+            .drive(3.0),
+        Piece::acoustic(MidTom, 45, -13.0)
+            .pan(0.05)
+            .ring(0.2)
+            .drive(2.6),
+        Piece::acoustic(HighTom, 48, -12.0)
+            .pan(-0.2)
+            .ring(0.17)
+            .drive(2.2),
+    ];
+    DrumScore::new(BARS, SWING, 0.6, kit)
+        .lane_in(
+            Kick,
+            LIGHT..RUN,
+            0..BARS,
+            &["X.-.x.-.", "X.-.x.-.", "X.-.x.-.", "X.-.x.-x"],
+        )?
+        .lane_in(
+            Snare,
+            LIGHT..RUN,
+            0..BARS,
+            &["..o...o.", "..o...o.", "..o...o.", "..o...o-"],
+        )?
+        .lane(Pedal, LIGHT, &["..x...x."])?
+        .lane(Ride, LIGHT, &["x.xox.xo"])?
+        // The bounce.
+        .lane(Kick, RUN, &["X..xx...", "X..xx..o", "X..xx...", "X.ox...x"])?
+        .lane(
+            Snare,
+            RUN,
+            &["..X...X.", "..X...X.", "..X...X.", "..X...Xo"],
+        )?
+        .lane_in(Ghost, RUN..2.0, 0..16, &["-..o-..-", "-..-.o.-"])?
+        // Toms growl under the middle part.
+        .lane_in(LowTom, RUN..2.0, 16..24, &["o.-.o.-.", "o.-.o.oo"])?
+        .lane_in(MidTom, 0.5..2.0, 16..24, &["...o...o", "...o...."])?
+        .lane_in(Ghost, RUN..2.0, 24..BARS, &["-..o-..-", "-o.-.o.-"])?
+        .lane(OpenHat, 0.6, &[".......x", "...x...x"])?
+        .lane(Clap, 0.72, &["..x...x."])?
+        .lane(HighTom, 0.8, &["........", ".....o.."])?
+        .small_fill(
+            2,
+            &[
+                (Snare, ".... .... X.ox o.X."),
+                (Kick, ".... .... x... x..."),
+            ],
+        )?
+        .small_fill(
+            2,
+            &[
+                (HighTom, ".... .... x.x. ...."),
+                (MidTom, ".... .... .... x..."),
+                (LowTom, ".... .... .... ..X."),
+                (Pedal, ".... .... ..x. ..x."),
+            ],
+        )?
+        .big_fill(
+            4,
+            &[
+                (Snare, "X.o. x.o. .... ...."),
+                (HighTom, ".... .... X.x. ...."),
+                (MidTom, ".... .... ...x x..."),
+                (LowTom, ".... .... .... ..XX"),
+                (Kick, "x... x... x... x..."),
+            ],
+        )?
+        .big_fill(
+            2,
+            &[
+                (Snare, ".... .... xoxo xxXX"),
+                (LowTom, ".... .... x... x..."),
+                (Kick, ".... .... x... x..."),
+            ],
+        )?
+        .entry(
+            &[
+                (Snare, "o.x. ...."),
+                (HighTom, "..o. x..."),
+                (LowTom, ".... ..X."),
+                (Ghost, "...o .o.x"),
+                (Kick, "x... x..."),
+            ],
+            &[(Kick, 1.0), (Crash, 0.9)],
+        )?
+        .ending(&[
+            (HighTom, "x... ."),
+            (LowTom, "..X. ."),
+            (Snare, ".... x"),
+            (Kick, "x... X"),
+            (OpenHat, ".... x"),
+        ])
 }

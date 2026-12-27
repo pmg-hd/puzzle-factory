@@ -1,0 +1,54 @@
+{
+  "format": 1,
+  "title": "Night Light",
+  "author": "Pablo Medina",
+  "objective": "Ring the bell.",
+  "hint": "The flashlight shines on nothing yet. Light can become electricity, and electricity can become light again somewhere else.",
+  "translations": {
+    "es": {
+      "title": "Luz de noche",
+      "objective": "Haz sonar la campana.",
+      "hint": "La linterna todavía no alumbra nada. La luz puede volverse electricidad, y la electricidad, luz en otra parte."
+    }
+  },
+  "room": { "width": 20, "height": 11.25, "theme": "night" },
+  "machine": {
+    "parts": [
+      { "id": 1, "kind": "steel_ball", "pos": [2.25, 6.88] },
+      { "id": 2, "kind": "wood_plank", "pos": [3.75, 6.05], "angle": -15, "length": 4 },
+      { "id": 3, "kind": "flashlight", "pos": [7.75, 2.25] },
+      { "id": 4, "kind": "wood_plank", "pos": [7.5, 1.875], "length": 2 },
+      { "id": 5, "kind": "wood_plank", "pos": [11.5, 1.625], "length": 3.5 },
+      { "id": 6, "kind": "lamp", "pos": [9.25, 5.6] },
+      { "id": 7, "kind": "wood_plank", "pos": [10.75, 4.875], "length": 4.5 },
+      { "id": 9, "kind": "hook", "pos": [14, 9.85] },
+      { "id": 10, "kind": "steel_beam", "pos": [14, 10.2], "length": 3 },
+      { "id": 11, "kind": "weight", "pos": [14, 4.4] },
+      { "id": 12, "kind": "brick_wall", "pos": [15.75, 0.25], "length": 4 },
+      { "id": 13, "kind": "seesaw", "pos": [15.75, 1], "flip": true },
+      { "id": 14, "kind": "basketball", "pos": [17.25, 1.6] },
+      { "id": 15, "kind": "bell", "pos": [15.75, 4.75] },
+      { "id": 16, "kind": "wood_plank", "pos": [15.75, 5.375], "length": 2 }
+    ],
+    "links": [
+      { "kind": "rope", "a": { "part": 9 }, "b": { "part": 11 } }
+    ]
+  },
+  "stock": [
+    { "item": { "part": "solar_panel" }, "count": 1 },
+    { "item": { "part": "magnifier" }, "count": 2 },
+    { "item": { "link": "wire" }, "count": 1 }
+  ],
+  "goals": [
+    { "type": "activate", "part": 15 }
+  ],
+  "solution": {
+    "parts": [
+      { "id": 101, "kind": "solar_panel", "pos": [11.25, 2.15], "flip": true },
+      { "id": 102, "kind": "magnifier", "pos": [10.75, 5.7] }
+    ],
+    "links": [
+      { "kind": "wire", "a": { "part": 101 }, "b": { "part": 6 } }
+    ]
+  }
+}

@@ -2,13 +2,13 @@
   "format": 1,
   "title": "Air Mail",
   "author": "Pablo Medina",
-  "objective": "Ring the bell on the other side of the wall.",
-  "hint": "A balloon can carry a bucket, even with a tennis ball in it. Let the fan deliver it.",
+  "objective": "Get the tennis ball over the wall and into the basket.",
+  "hint": "A balloon can carry the bucket, ball and all. The fan blows it over the wall, and the tacks take care of the landing.",
   "translations": {
     "es": {
       "title": "Correo aéreo",
-      "objective": "Haz sonar la campana al otro lado del muro.",
-      "hint": "Un globo puede llevar un balde, incluso con una pelota de tenis dentro. Deja que el ventilador lo entregue."
+      "objective": "Lleva la pelota de tenis por encima del muro hasta la canasta.",
+      "hint": "Un globo puede llevar el balde con la pelota dentro. El ventilador lo empuja sobre el muro y las tachuelas se ocupan del aterrizaje."
     }
   },
   "room": { "width": 20, "height": 11.25, "theme": "loft" },
@@ -18,22 +18,24 @@
       { "id": 2, "kind": "tennis_ball", "pos": [8, 0.77] },
       { "id": 3, "kind": "brick_wall", "pos": [8, 0.25], "length": 2 },
       { "id": 4, "kind": "steel_beam", "pos": [9.5, 10.15], "length": 6 },
-      { "id": 5, "kind": "wood_plank", "pos": [6, 7.875], "length": 3 },
+      { "id": 5, "kind": "wood_plank", "pos": [6.75, 7.875], "length": 2 },
       { "id": 6, "kind": "outlet", "pos": [4.5, 5.9] },
       { "id": 7, "kind": "brick_wall", "pos": [9.5, 2.5], "angle": 90, "length": 5 },
       { "id": 8, "kind": "brick_wall", "pos": [12.25, 9], "angle": 90, "length": 2 },
       { "id": 9, "kind": "tacks", "pos": [11.85, 9], "angle": 90 },
-      { "id": 10, "kind": "bell", "pos": [14.5, 0.5] }
+      { "id": 10, "kind": "basket", "pos": [14.5, 0.55] },
+      { "id": 11, "kind": "brick_wall", "pos": [15.5, 1.5], "angle": 90, "length": 3 }
     ]
   },
   "stock": [
     { "item": { "part": "balloon" }, "count": 1 },
     { "item": { "part": "fan" }, "count": 1 },
+    { "item": { "part": "candle" }, "count": 1 },
     { "item": { "link": "rope" }, "count": 1 },
     { "item": { "link": "wire" }, "count": 1 }
   ],
   "goals": [
-    { "type": "activate", "part": 10 }
+    { "type": "inside", "part": 2, "container": 10 }
   ],
   "solution": {
     "parts": [

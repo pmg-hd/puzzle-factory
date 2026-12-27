@@ -135,9 +135,9 @@ impl PartModel for HamsterWheel {
         let gait = -stage.spin() * 9.0;
         let bob = 0.014 * power * (gait * 2.0).sin();
         let pitch = 0.05 * power * (gait * 2.0 + 0.8).cos();
-        // At rest it sits back and breathes.
-        let breath = 0.003 * (1.0 - power) * (stage.time() * 2.2).sin();
-        let body = Mat4::from_translation(BODY + Vec3::Y * (bob + breath)) * rot_z(pitch);
+        // At rest nothing moves, so that a level that is only looked at does not
+        // have to be drawn again.
+        let body = Mat4::from_translation(BODY + Vec3::Y * bob) * rot_z(pitch);
         let shine = 0.25 + 0.75 * power;
         match &self.hamster {
             Hamster::Copper {

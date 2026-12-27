@@ -3,6 +3,7 @@
 use crate::font::TextStyle;
 use crate::geom::Rect;
 use crate::icons::Icon;
+use crate::motion::{Motion, Spring};
 use crate::ui::{Sense, SoundCue, Ui, layer};
 use glam::vec2;
 use pf_scene::Color;
@@ -23,6 +24,8 @@ pub(crate) struct Toast {
     left: f32,
     /// Runs from 0 to 1 while appearing, and back when leaving.
     shown: f32,
+    /// The same on a spring, for its size.
+    grown: (f32, f32),
     /// Vertical position, so that others glide when one leaves.
     y: Option<f32>,
 }
@@ -55,6 +58,7 @@ impl Ui {
             serial,
             left,
             shown: 0.0,
+            grown: (0.0, 0.0),
             y: None,
         });
         let waiting = self.toasts.iter().filter(|t| t.left > 0.0).count();
@@ -85,7 +89,10 @@ impl Ui {
             return;
         }
         let mut toasts = std::mem::take(&mut self.toasts);
-        let ease = 1.0 - (-self.dt * 14.0).exp();
+        let ease = match self.motion() {
+            Motion::Off => 1.0,
+            _ => 1.0 - (-self.dt * 14.0).exp(),
+        };
         self.on_layer(layer::TOAST, |ui| {
             let area = ui.safe().inset(12.0);
             let mut y = area.y.max(ui.toast_top + 8.0);
@@ -93,8 +100,17 @@ impl Ui {
                 toast.left -= ui.dt;
                 let target = if toast.left > 0.0 { 1.0 } else { 0.0 };
                 toast.shown += (target - toast.shown) * ease;
+                let (size, speed) = toast.grown;
+                toast.grown = Spring::BOUNCY.step(size, speed, 1.0, ui.dt);
                 let from = toast.y.unwrap_or(y);
-                toast.y = Some(from + (y - from) * ease);
+                let mut at = from + (y - from) * ease;
+                if (at - y).abs() < 0.1 {
+                    at = y;
+                }
+                toast.y = Some(at);
+                if (target - toast.shown).abs() > 0.01 || at != y {
+                    ui.keep_moving();
+                }
                 y += (ui.draw_toast(toast, area) + 8.0) * target;
             }
         });
@@ -119,7 +135,12 @@ impl Ui {
         let room = area.w.min(560.0) - 70.0;
         let text = self.measure(&toast.text, &style, room);
         let height = (text.y + 18.0).max(46.0);
-        let y = toast.y.unwrap_or(area.y) - (1.0 - toast.shown) * 24.0;
+        let travel = if self.motion() == Motion::Full {
+            24.0
+        } else {
+            0.0
+        };
+        let y = toast.y.unwrap_or(area.y) - (1.0 - toast.shown) * travel;
         let rect = Rect::new(
             area.center().x - (text.x + 70.0) * 0.5,
             y,
@@ -133,7 +154,8 @@ impl Ui {
         if clickable && self.interact(id, rect, Sense::Click).clicked {
             toast.left = 0.0;
         }
-        self.faded(toast.shown, |ui| {
+        let size = 0.9 + 0.1 * toast.grown.0;
+        let show = |ui: &mut Ui| {
             let r = 23.0;
             let p = &mut ui.paint;
             p.shadow(
@@ -150,11 +172,17 @@ impl Ui {
             );
             p.border(rect, r, 1.0, Color::WHITE.alpha(0.13));
             let disc = vec2(rect.x + r, rect.center().y);
-            p.circle(disc, r - 8.0, color.alpha(0.20));
-            p.icon(icon, Rect::from_center(disc, vec2(20.0, 20.0)), 18.0, color);
+            // The symbol comes a little later and bigger than it stays.
+            let pop = 0.4 + 0.6 * toast.grown.0;
+            ui.zoomed(disc, pop, |ui| {
+                ui.paint.circle(disc, r - 8.0, color.alpha(0.20));
+                let place = Rect::from_center(disc, vec2(20.0, 20.0));
+                ui.paint.icon(icon, place, 18.0, color);
+            });
             let label = rect.inset_ltrb(47.0, 0.0, 20.0, 0.0);
             ui.label(label, &toast.text, style);
-        });
+        };
+        self.faded(toast.shown, |ui| ui.zoomed(rect.center(), size, show));
         height
     }
 }

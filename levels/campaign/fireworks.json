@@ -1,0 +1,50 @@
+{
+  "format": 1,
+  "title": "Fireworks",
+  "author": "Pablo Medina",
+  "objective": "Burst all four rockets.",
+  "hint": "One blast does not reach far enough. But a blast lights every fuse nearby, also that of more dynamite.",
+  "translations": {
+    "es": {
+      "title": "Fuegos artificiales",
+      "objective": "Haz estallar los cuatro cohetes.",
+      "hint": "Una sola explosión no llega a todos. Pero una explosión enciende todas las mechas cercanas, también las de más dinamita."
+    }
+  },
+  "room": { "width": 18.5, "height": 10.25, "theme": "factory" },
+  "machine": {
+    "parts": [
+      { "id": 1, "kind": "steel_ball", "pos": [1.5, 6.21] },
+      { "id": 2, "kind": "wood_plank", "pos": [3, 5.4], "angle": -15, "length": 4 },
+      { "id": 3, "kind": "flashlight", "pos": [7.25, 1.75] },
+      { "id": 4, "kind": "wood_plank", "pos": [7, 1.375], "length": 2 },
+      { "id": 5, "kind": "steel_beam", "pos": [13.25, 0.6], "length": 8 },
+      { "id": 6, "kind": "rocket", "pos": [10.75, 3.1] },
+      { "id": 7, "kind": "steel_beam", "pos": [10.75, 2.25], "length": 1 },
+      { "id": 8, "kind": "rocket", "pos": [12.75, 3.1] },
+      { "id": 9, "kind": "steel_beam", "pos": [12.75, 2.25], "length": 1 },
+      { "id": 10, "kind": "rocket", "pos": [15, 3.1] },
+      { "id": 11, "kind": "steel_beam", "pos": [15, 2.25], "length": 1 },
+      { "id": 12, "kind": "rocket", "pos": [17, 3.1] },
+      { "id": 13, "kind": "steel_beam", "pos": [17, 2.25], "length": 1 },
+      { "id": 14, "kind": "steel_beam", "pos": [13.88, 1.25], "angle": 90, "length": 1 }
+    ]
+  },
+  "stock": [
+    { "item": { "part": "magnifier" }, "count": 1 },
+    { "item": { "part": "dynamite" }, "count": 2 }
+  ],
+  "goals": [
+    { "type": "destroy", "part": 6 },
+    { "type": "destroy", "part": 8 },
+    { "type": "destroy", "part": 10 },
+    { "type": "destroy", "part": 12 }
+  ],
+  "solution": {
+    "parts": [
+      { "id": 101, "kind": "dynamite", "pos": [12.75, 1.2] },
+      { "id": 102, "kind": "dynamite", "pos": [15, 1.2] },
+      { "id": 103, "kind": "magnifier", "pos": [9.75, 1.45] }
+    ]
+  }
+}

@@ -26,7 +26,8 @@
       { "id": 10, "kind": "brick_wall", "pos": [15.5, 5.75], "angle": 90, "length": 4 },
       { "id": 11, "kind": "wood_plank", "pos": [15.75, 1.875], "length": 6 },
       { "id": 12, "kind": "steel_ball", "pos": [15.25, 2.25] },
-      { "id": 13, "kind": "bell", "pos": [18.25, 2.5] }
+      { "id": 13, "kind": "bell", "pos": [18.25, 2.5] },
+      { "id": 14, "kind": "brick_wall", "pos": [10.5, 2.875], "angle": 90, "length": 5.75 }
     ]
   },
   "stock": [

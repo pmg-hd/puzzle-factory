@@ -132,72 +132,78 @@ impl Screen for Levels {
         let key = ("levels", self.chapter);
         ScrollArea::vertical(key, content).show(cx.ui, area, |ui, content| {
             let grid = content.grid(columns, height, gap);
+            let list = ui.id("tiles");
             for (slot, index) in chapter.levels.clone().enumerate() {
                 let rect = grid.cell(slot).translate(vec2(0.0, 4.0));
                 if !rect.intersects(ui.paint.clip()) {
                     continue;
                 }
-                let open = core.campaign.is_open(index, &core.progress);
-                let entry = &core.campaign.entries[index];
-                let achieved = core.progress.of(&entry.id);
-                let picture = core.pictures.get(&entry.id, || {
-                    (entry.level.room.clone(), entry.level.machine.clone())
+                ui.stagger(list, slot, vec2(0.0, 26.0), |ui| {
+                    let open = core.campaign.is_open(index, &core.progress);
+                    let entry = &core.campaign.entries[index];
+                    let achieved = core.progress.of(&entry.id);
+                    let picture = core.pictures.get(&entry.id, || {
+                        (entry.level.room.clone(), entry.level.machine.clone())
+                    });
+                    let (clicked, image, mut caption) =
+                        picture_tile(ui, ("level", index), rect, picture.into(), open);
+                    if clicked && open {
+                        chosen = Some(index);
+                    } else if clicked {
+                        ui.toast(ToastKind::Info, t("levels.why_locked"));
+                    }
+                    marks.push((format!("level:{}", index + 1), rect));
+                    if !open {
+                        ui.paint
+                            .circle(image.center(), 24.0, Color::BLACK.alpha(0.6));
+                        let tint = Color::WHITE.alpha(0.8);
+                        ui.paint.icon(Icon::Lock, image, 26.0, tint);
+                    }
+                    if achieved.solved {
+                        let badge = image.place(pf_ui::Anchor::TopRight, Vec2::splat(34.0));
+                        let fill = ui.theme.success;
+                        ui.paint
+                            .circle(badge.center(), 13.0, Color::BLACK.alpha(0.5));
+                        ui.paint.circle(badge.center(), 11.5, fill);
+                        ui.paint.icon(Icon::Check, badge, 16.0, Color::WHITE);
+                    }
+                    caption = caption.inset_xy(4.0, 0.0);
+                    let number = format!("{}", index + 1);
+                    let style = TextStyle::new(if compact { 18.0 } else { 23.0 }).display();
+                    let dim = if open {
+                        ui.theme.accent
+                    } else {
+                        ui.theme.text_faint
+                    };
+                    let room = if compact { 30.0 } else { 38.0 };
+                    // From 100 on, numbers are wider.
+                    let wide = ui.measure(&number, &style, f32::INFINITY).x + 7.0;
+                    let column = caption.cut_left(wide.max(room));
+                    ui.label(column, &number, style.color(dim));
+                    let stars_width = if compact { 48.0 } else { 58.0 };
+                    if open {
+                        let stars = caption.cut_right(stars_width);
+                        let row = stars.center_fit(vec2(stars_width, 18.0));
+                        StarRating::new(achieved.stars(), 3).show(ui, row);
+                        caption.cut_right(6.0);
+                    }
+                    let title = if open {
+                        entry.level.text(i18n::current().code()).title.to_string()
+                    } else {
+                        t("levels.locked").to_owned()
+                    };
+                    let color = if open {
+                        ui.theme.text
+                    } else {
+                        ui.theme.text_faint
+                    };
+                    let style = TextStyle::new(if compact { 13.0 } else { 15.0 })
+                        .bold()
+                        .wrap()
+                        .max_lines(2)
+                        .color(color);
+                    ui.label(caption, &title, style);
                 });
-                let (clicked, image, mut caption) =
-                    picture_tile(ui, ("level", index), rect, picture.into(), open);
-                if clicked && open {
-                    chosen = Some(index);
-                } else if clicked {
-                    ui.toast(ToastKind::Info, t("levels.why_locked"));
-                }
-                marks.push((format!("level:{}", index + 1), rect));
-                if !open {
-                    ui.paint
-                        .circle(image.center(), 24.0, Color::BLACK.alpha(0.6));
-                    let tint = Color::WHITE.alpha(0.8);
-                    ui.paint.icon(Icon::Lock, image, 26.0, tint);
-                }
-                if achieved.solved {
-                    let badge = image.place(pf_ui::Anchor::TopRight, Vec2::splat(34.0));
-                    let fill = ui.theme.success;
-                    ui.paint
-                        .circle(badge.center(), 13.0, Color::BLACK.alpha(0.5));
-                    ui.paint.circle(badge.center(), 11.5, fill);
-                    ui.paint.icon(Icon::Check, badge, 16.0, Color::WHITE);
-                }
-                caption = caption.inset_xy(4.0, 0.0);
-                let number = format!("{}", index + 1);
-                let style = TextStyle::new(if compact { 18.0 } else { 23.0 }).display();
-                let dim = if open {
-                    ui.theme.accent
-                } else {
-                    ui.theme.text_faint
-                };
-                let column = caption.cut_left(if compact { 30.0 } else { 38.0 });
-                ui.label(column, &number, style.color(dim));
-                let stars_width = if compact { 48.0 } else { 58.0 };
-                if open {
-                    let stars = caption.cut_right(stars_width);
-                    let row = stars.center_fit(vec2(stars_width, 18.0));
-                    StarRating::new(achieved.stars(), 3).show(ui, row);
-                    caption.cut_right(6.0);
-                }
-                let title = if open {
-                    entry.level.text(i18n::current().code()).title.to_string()
-                } else {
-                    t("levels.locked").to_owned()
-                };
-                let color = if open {
-                    ui.theme.text
-                } else {
-                    ui.theme.text_faint
-                };
-                let style = TextStyle::new(if compact { 13.0 } else { 15.0 })
-                    .bold()
-                    .wrap()
-                    .max_lines(2)
-                    .color(color);
-                ui.label(caption, &title, style);
             }
         });
         for (name, rect) in marks {

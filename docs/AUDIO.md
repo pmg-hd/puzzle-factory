@@ -77,16 +77,16 @@ performed by [tono](https://github.com/marmikshah/tono):
 | `Bossa` | Blueprint Bossa | G major, 128 bpm, 32 bars A B C C' |
 | `Clockwork` | Escapement | A minor, 116 bpm, 24 bars A A' B |
 
-A theme is six phase-locked stems. tono's `AdaptiveMusic` fades each of them in
-when the drive of the moment reaches its threshold:
+A theme is up to six phase-locked stems and a drum kit. tono's `AdaptiveMusic`
+fades each stem in when the drive of the moment reaches its threshold:
 
 | Stem | From drive | Content |
 | --- | --- | --- |
 | bed | 0.00 | pads, plucks, soft bass |
-| rhythm | 0.30 | drums, comping or walking bass |
+| rhythm | 0.30 | comping or walking bass (`Marimba` and `Clockwork`) |
 | lead | 0.35 | the melody |
 | counter | 0.55 | guide-tone lines and arpeggios |
-| extra | 0.75 | percussion, stabs, second voices |
+| extra | 0.75 | wood blocks, stabs, second voices |
 | triumph | 0.95 | brass and glockenspiel |
 
 The director (`src/music/director.rs`) derives the drive from the game:
@@ -94,20 +94,67 @@ The director (`src/music/director.rs`) derives the drive from the game:
 * **Menu** plays up to the counter-lines.
 * **Build** keeps the bed alone and lets the counter-lines or a distant melody
   come and go every eight bars, so that long sessions stay fresh and quiet.
-* **Run** adds drums and melody at once, then more with `intensity` (the
-  activity of the simulation, which ebbs over a few beats) and `progress`.
+* **Run** brings in the drum kit and the melody at once, then more with
+  `intensity` (the activity of the simulation, which ebbs over a few beats) and
+  `progress`. The stems step back by 1 to 4 dB, so that the kit adds drive more
+  than loudness: running is 1.5 to 4.5 LU louder than building.
 * **Solved** waits for the next beat, plays a two-bar fanfare in the key of the
   theme and restarts the piece from the top with everything on. After 16 bars it
   settles down.
 
+The change between building and running should feel like entering and leaving
+combat in an action game: quick, but never a cut. The answer to Start is heard at
+once (a swell or pick-up), the kit is in within about a second, on the beat, while
+the building layers give way over a beat or two instead of stopping. After Stop
+the kit thins out and rings off within a bar or two, a little slower than it came,
+and the piece itself goes on without a jump. Starting again during that time
+simply turns the movement around from where it is.
+
 Layers enter on beats and leave on bars. Goal chimes and placed notes land on the
 next half beat and are built from the chord that sounds there.
 
+### Drums
+
+Drums are no stems. The pieces of a kit are rendered once, in up to three takes
+each, and `src/music/drummer.rs` strikes them live on exact frames of the clock of
+the stems. That takes about 2 MB instead of the 2 to 7 MB of loops as long as
+the tune, never repeats a bar exactly, and lets the drums react within a beat:
+
+* On Start a pick-up begins with the next sixteenth and leads into the groove,
+  which lands on the first half bar that is at least 0.45 beats away, 0.2 to 1.3 s
+  after the button.
+* The *heat*, which is the drive of the director, opens lanes: 0.3 is the light
+  beat of the menu, 0.4 the plain groove of a machine that runs, and from about
+  0.5 to 0.8 hats, ghost notes, toms and claps join. More comes in at a half bar,
+  less at a bar.
+* A small fill closes the fourth bar of every eight and a big one the eighth;
+  several take turns. Middle parts of a tune have lanes of their own.
+* A goal ducks the kit under its chime and is cheered with a crash on the next
+  half bar. The fanfare has its own drums and cuts the kit.
+* On Stop the kit thins out to the plain groove and ends with a short figure on a
+  half bar, 1 to 3 beats later. A start during that time carries on with the
+  groove; a stop during the pick-up is resolved by one soft stroke, or by nothing
+  if no stroke was heard yet.
+
+| Theme | Kit and groove |
+| --- | --- |
+| `Menu` | brushes stirring and tapping, warm kick, shaker |
+| `Marimba` | swing with a bouncing kick, loose snare, ride; toms in the middle part |
+| `Bossa` | surdo-like kick, clave on the rim, shaker, congas that answer |
+| `Clockwork` | tin soldier's march: snare ruffs, metallic hats, anvil, low toms |
+
+The grooves are written next to the scores in the grid notation of the project,
+one string a bar with eight or sixteen steps: `X x o -` are accents from strong to
+barely touched, `.` rests. Low drums are saturated: a phone plays
+nothing below about 300 Hz, and the harmonics are what it can play of them.
+
+### Rendering
+
 Rendering plays every distinct note once and places copies, which makes a theme
 cheap: 1.0 to 1.9 s on two threads of a desktop CPU, 1.8 to 2.7 s of CPU time,
-and 45 to 57 MB. Tails that ring past the end are folded back onto the start, so
-loops are seamless by construction. Two themes stay in memory. Everything but
-the triumph layer adds up to -18 dBFS RMS.
+and 29 to 34 MB. Tails that ring past the end are folded back onto the start, so
+loops are seamless by construction. Two themes stay in memory. Everything but the
+drums and the triumph layer adds up to -18.5 dBFS RMS.
 
 Unit tests check every melody note against its chord: accented and held notes
 must be chord tones or good tensions, anything else must be a short passing
@@ -119,8 +166,9 @@ note that moves on by step.
 cargo run --release -p pf-audio --example render_demo -- OUTPUT_DIR
 ```
 
-writes one WAV per theme moving through all phases, one with all sound effects,
-and text files that say what happens when.
+writes one WAV per theme moving through all phases, one of a short attempt from
+Start to Stop, one with all sound effects, and text files that say what happens
+when.
 
 ## Sound effects
 

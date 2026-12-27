@@ -5,6 +5,7 @@
 //! inaudible by construction instead of hiding it under a crossfade.
 
 use super::arrange::{Part, chord_at, voice_lead};
+use super::drums::Kit;
 use super::notation::Chord;
 use super::pack::{Cursor, Packed};
 use super::room::add_room;
@@ -28,8 +29,8 @@ const PLUCK_OVERSAMPLING: u32 = 3;
 /// Peak level of the one-shots, which play on top of the loop.
 const CUE_PEAK: f32 = 0.42;
 const PLUCK_DRIVE: f32 = 7.0;
-/// Loudness of a full arrangement without the solved layer.
-const TARGET_RMS_DB: f32 = -18.0;
+/// Loudness of a full arrangement without the drums and the solved layer.
+const TARGET_RMS_DB: f32 = -18.5;
 
 /// One layer as a loop.
 pub struct Stem {
@@ -55,6 +56,7 @@ pub struct ThemeAudio {
     pub frames: usize,
     pub beats: u32,
     pub stems: Vec<Stem>,
+    pub kit: Kit,
     pub cues: Cues,
 }
 
@@ -81,12 +83,17 @@ impl ThemeAudio {
             .chain([&self.cues.solved])
             .map(|s| s.frames() * 8)
             .sum();
-        stems + cues
+        stems + cues + self.kit.bytes()
     }
 }
 
-/// What one thread rendered: numbered stems and perhaps the cues.
-type Share = (Vec<(usize, Stem)>, Option<Cues>);
+/// What one thread rendered: numbered stems, and perhaps the cues and the kit.
+#[derive(Default)]
+struct Share {
+    stems: Vec<(usize, Stem)>,
+    cues: Option<Cues>,
+    kit: Option<Kit>,
+}
 
 /// Renders a theme on two threads. `cancelled` is polled between layers so that
 /// a newer request does not wait for a theme nobody wants anymore.
@@ -97,22 +104,24 @@ pub fn render_theme(
     let score = themes::score(theme)?;
     let layers = &score.layers;
     let next = AtomicUsize::new(0);
-    // Each thread takes the next job until none is left; the job after the last
-    // layer renders the cues.
+    // Each thread takes the next job until none is left; the jobs after the last
+    // layer render the cues and the kit.
     let work = || -> Result<Share> {
-        let (mut stems, mut cues) = (Vec::new(), None);
+        let mut share = Share::default();
         while !cancelled() {
             let index = next.fetch_add(1, Ordering::Relaxed);
             if let Some(layer) = layers.get(index) {
                 let (left, right) = render_layer(&score, layer, index as u64)?;
-                stems.push((index, quantise(layer, &left, &right)));
+                share.stems.push((index, quantise(layer, &left, &right)));
             } else if index == layers.len() {
-                cues = Some(render_cues(&score)?);
+                share.cues = Some(render_cues(&score)?);
+            } else if index == layers.len() + 1 {
+                share.kit = Some(Kit::render(score.drums.clone())?);
             } else {
                 break;
             }
         }
-        Ok((stems, cues))
+        Ok(share)
     };
     let (ours, theirs) = std::thread::scope(|scope| {
         let helper = scope.spawn(work);
@@ -123,9 +132,10 @@ pub fn render_theme(
                 .unwrap_or_else(|_| Err(anyhow!("a render thread panicked"))),
         )
     });
-    let ((mut stems, ours), (more, theirs)) = (ours?, theirs?);
-    stems.extend(more);
-    let Some(cues) = ours.or(theirs) else {
+    let (ours, theirs) = (ours?, theirs?);
+    let mut stems = ours.stems;
+    stems.extend(theirs.stems);
+    let (Some(cues), Some(kit)) = (ours.cues.or(theirs.cues), ours.kit.or(theirs.kit)) else {
         return Ok(None);
     };
     if stems.len() < layers.len() {
@@ -144,6 +154,7 @@ pub fn render_theme(
         frames,
         beats: score.beats() as u32,
         stems,
+        kit,
         cues,
     }))
 }
@@ -251,7 +262,7 @@ fn render_parts(
 ///
 /// Accompaniments repeat the same few notes for a minute. Synthesising each of
 /// them a single time and placing copies cuts the render time to a fraction.
-struct Sheet {
+pub(super) struct Sheet {
     samples: Vec<f32>,
     /// One entry per hit of the part.
     cells: Vec<Cell>,
@@ -273,7 +284,11 @@ const LEVELS: [f32; 3] = [0.5, 0.75, 1.0];
 const DRUM_TAKES: usize = 3;
 
 impl Sheet {
-    fn render(part: &Part, bpm: f32, seed: u64) -> Result<Self> {
+    pub(super) fn into_samples(self) -> Vec<f32> {
+        self.samples
+    }
+
+    pub(super) fn render(part: &Part, bpm: f32, seed: u64) -> Result<Self> {
         let oversampling = if part.voice.wave == SeqWave::Pluck {
             PLUCK_OVERSAMPLING
         } else {

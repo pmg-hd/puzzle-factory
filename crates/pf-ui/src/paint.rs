@@ -1,8 +1,9 @@
 //! Converts shapes, text and icons in logical pixels into quads.
 
-use crate::font::{Align, Fonts, TextLayout, TextStyle, VAlign};
+use crate::font::{Align, Fonts, ImageQuad, TextLayout, TextStyle, VAlign};
 use crate::geom::{Axis, Rect};
 use crate::icons::Icon;
+use crate::ui::layer;
 use glam::{Vec2, vec2};
 use pf_scene::ui::{UiBatch, icon_uv, picture_uv};
 use pf_scene::{ClipRect, Color, UiFrame, UiQuad, UiTexture};
@@ -23,8 +24,42 @@ pub struct Painter {
     /// Sorted by layer number.
     layers: Vec<(u16, DrawList)>,
     layer: u16,
-    clip: Option<Rect>,
+    clip: Clip,
     alpha: f32,
+    transform: Transform,
+    /// Opacity and transform that every layer starts with.
+    base: (f32, Transform),
+    /// Used again for every line of text.
+    images: Vec<ImageQuad>,
+}
+
+/// Area that drawing is limited to.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Clip {
+    /// As laid out, in logical pixels.
+    area: Option<Rect>,
+    /// Where that is on the screen, in physical pixels.
+    scissor: Option<Rect>,
+}
+
+/// Scale and then offset for everything drawn, in physical pixels.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct Transform {
+    scale: f32,
+    offset: Vec2,
+}
+
+impl Transform {
+    const NONE: Self = Self {
+        scale: 1.0,
+        offset: Vec2::ZERO,
+    };
+
+    /// Where a rectangle in physical pixels ends up.
+    fn apply(self, rect: [f32; 4]) -> [f32; 4] {
+        let [x, y, w, h] = rect.map(|v| v * self.scale);
+        [x + self.offset.x, y + self.offset.y, w, h]
+    }
 }
 
 impl Painter {
@@ -35,17 +70,26 @@ impl Painter {
             screen: Rect::default(),
             layers: Vec::new(),
             layer: 0,
-            clip: None,
+            clip: Clip::default(),
             alpha: 1.0,
+            transform: Transform::NONE,
+            base: (1.0, Transform::NONE),
+            images: Vec::new(),
         }
     }
 
-    pub(crate) fn begin(&mut self, scale: f32, screen: Rect) {
+    /// `alpha` and `offset` apply to all layers below the messages.
+    pub(crate) fn begin(&mut self, scale: f32, screen: Rect, alpha: f32, offset: Vec2) {
         self.scale = scale;
         self.screen = screen;
         self.layer = 0;
-        self.clip = None;
-        self.alpha = 1.0;
+        self.clip = Clip::default();
+        let transform = Transform {
+            scale: 1.0,
+            offset: (offset * scale).round(),
+        };
+        self.base = (alpha.clamp(0.0, 1.0), transform);
+        (self.alpha, self.transform) = self.base;
         for (_, list) in &mut self.layers {
             list.quads.clear();
             list.batches.clear();
@@ -72,8 +116,12 @@ impl Painter {
     pub(crate) fn enter_layer(&mut self, layer: u16) -> PaintState {
         let saved = self.save();
         self.layer = layer;
-        self.clip = None;
-        self.alpha = 1.0;
+        self.clip = Clip::default();
+        (self.alpha, self.transform) = if layer < layer::CURTAIN {
+            self.base
+        } else {
+            (1.0, Transform::NONE)
+        };
         saved
     }
 
@@ -82,6 +130,7 @@ impl Painter {
             layer: self.layer,
             clip: self.clip,
             alpha: self.alpha,
+            transform: self.transform,
         }
     }
 
@@ -89,26 +138,54 @@ impl Painter {
         self.layer = saved.layer;
         self.clip = saved.clip;
         self.alpha = saved.alpha;
+        self.transform = saved.transform;
+    }
+
+    /// Scales everything drawn from now on around `pivot` and moves it by
+    /// `offset`, on top of what is in force. Returns what that was, for
+    /// [`Self::set_transform`]. Clips made before stay
+    /// where they are.
+    pub(crate) fn transform(&mut self, offset: Vec2, pivot: Vec2, scale: f32) -> Transform {
+        let saved = self.transform;
+        let shift = (offset + pivot * (1.0 - scale)) * self.scale;
+        self.transform = Transform {
+            scale: saved.scale * scale,
+            offset: saved.offset + shift * saved.scale,
+        };
+        if self.transform.scale == 1.0 {
+            // Text that only moves stays sharp on whole pixels.
+            self.transform.offset = self.transform.offset.round();
+        }
+        saved
+    }
+
+    pub(crate) fn set_transform(&mut self, transform: Transform) {
+        self.transform = transform;
     }
 
     /// Limits drawing to `rect` within the current clip. Undo with
     /// [`Self::set_clip`] and the returned value.
-    pub(crate) fn push_clip(&mut self, rect: Rect) -> Option<Rect> {
+    pub(crate) fn push_clip(&mut self, rect: Rect) -> Clip {
         let saved = self.clip;
-        self.clip = Some(match saved {
-            Some(clip) => clip.intersect(rect),
-            None => rect,
-        });
+        let [x, y, w, h] = self.transform.apply(self.exact(rect));
+        let seen = Rect::new(x, y, w, h);
+        let within = |outer: Option<Rect>, inner: Rect| {
+            Some(outer.map_or(inner, |outer| outer.intersect(inner)))
+        };
+        self.clip = Clip {
+            area: within(saved.area, rect),
+            scissor: within(saved.scissor, seen),
+        };
         saved
     }
 
-    pub(crate) fn set_clip(&mut self, clip: Option<Rect>) {
+    pub(crate) fn set_clip(&mut self, clip: Clip) {
         self.clip = clip;
     }
 
     /// Visible area at this point.
     pub fn clip(&self) -> Rect {
-        self.clip.unwrap_or(self.screen).intersect(self.screen)
+        self.clip.area.unwrap_or(self.screen).intersect(self.screen)
     }
 
     /// Multiplies the opacity of everything drawn by `f`.
@@ -133,12 +210,21 @@ impl Painter {
         for color in [&mut quad.color, &mut quad.color2, &mut quad.border_color] {
             color[3] *= self.alpha;
         }
+        if self.transform != Transform::NONE {
+            let scale = self.transform.scale;
+            quad.rect = self.transform.apply(quad.rect);
+            quad.radius *= scale;
+            quad.softness *= scale;
+            if quad.border > 0.0 {
+                quad.border = (quad.border * scale).max(1.0);
+            }
+        }
         let ink = quad.color[3].max(quad.color2[3]).max(quad.border_color[3]);
         if ink <= 0.002 || quad.rect[2] <= 0.0 || quad.rect[3] <= 0.0 {
             return;
         }
         let bounds = {
-            let [x, y, w, h] = quad.rect.map(|v| v / self.scale);
+            let [x, y, w, h] = quad.rect;
             let r = Rect::new(x, y, w, h);
             if quad.rotation == 0.0 {
                 r
@@ -146,14 +232,14 @@ impl Painter {
                 Rect::from_center(r.center(), Vec2::splat(r.size().length()))
             }
         };
-        if !bounds.intersects(self.clip()) {
+        // Scissors outside the render target are invalid, so stay within it.
+        let target = Rect::from_min_max(Vec2::ZERO, self.screen.max() * self.scale);
+        let scissor = self.clip.scissor.map(|s| s.intersect(target));
+        if !bounds.intersects(scissor.unwrap_or(target)) {
             return;
         }
-        // Scissors outside the render target are invalid, so stay within it.
-        let clip = self.clip.map(|_| {
-            let clip = self.clip();
-            let min = (clip.min() * self.scale).round();
-            let max = (clip.max() * self.scale).round();
+        let clip = scissor.map(|scissor| {
+            let (min, max) = (scissor.min().round(), scissor.max().round());
             let size = (max - min).max(Vec2::ZERO);
             ClipRect {
                 x: min.x as i32,
@@ -426,7 +512,10 @@ impl Painter {
                 Align::Right => r.right() - width,
             };
             left_edge = left_edge.min(x);
-            if line_top > clip.bottom() || line_top + 2.0 * layout.line_height < clip.y {
+            let is_in_place = self.transform == Transform::NONE;
+            if is_in_place
+                && (line_top > clip.bottom() || line_top + 2.0 * layout.line_height < clip.y)
+            {
                 continue;
             }
             let baseline = line_top + (layout.line_height + cap) * 0.5;
@@ -461,7 +550,7 @@ impl Painter {
     ) {
         let origin = origin * self.scale;
         let cap_top = origin.y - cap * self.scale;
-        let mut images = Vec::new();
+        let mut images = std::mem::take(&mut self.images);
         self.fonts
             .line_quads(layout, line, style.font, origin.x, origin.y, |image| {
                 images.push(image)
@@ -472,7 +561,7 @@ impl Painter {
             let t = (y - cap_top) / cap_px;
             rgba(top.mix(bottom, t.clamp(0.0, 1.0)))
         };
-        for image in images {
+        for image in images.drain(..) {
             self.quad(UiQuad {
                 rect: image.rect,
                 uv: image.uv,
@@ -482,14 +571,16 @@ impl Painter {
                 ..Default::default()
             });
         }
+        self.images = images;
     }
 }
 
 /// Saved drawing state. See [`Painter::enter_layer`].
 pub(crate) struct PaintState {
     layer: u16,
-    clip: Option<Rect>,
+    clip: Clip,
     alpha: f32,
+    transform: Transform,
 }
 
 fn rgba(c: Color) -> [f32; 4] {

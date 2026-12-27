@@ -2,6 +2,7 @@
 
 use super::MusicTheme;
 use super::arrange::{Part, chord_at, fifth, in_octave};
+use super::drums::DrumScore;
 use super::notation::{Chord, Event};
 use tono_core::catalog::{Drums, Guitar, Mallets, Voice, VoiceParams};
 use tono_core::dsl::{Adsr, SeqWave};
@@ -26,6 +27,7 @@ pub struct Score {
     /// Root of the key, as a pitch class, used by the solved fanfare.
     pub tonic: u8,
     pub minor: bool,
+    pub drums: DrumScore,
     pub layers: Vec<Layer>,
 }
 

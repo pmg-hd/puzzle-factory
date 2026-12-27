@@ -11,7 +11,7 @@
       "hint": "La bola tiene que cruzar el hueco, pero la luz también."
     }
   },
-  "room": { "width": 20, "height": 11.25, "theme": "night" },
+  "room": { "width": 20, "height": 11.25, "theme": "factory" },
   "machine": {
     "parts": [
       { "id": 1, "kind": "steel_ball", "pos": [1.25, 7.81] },
@@ -25,7 +25,8 @@
       { "id": 9, "kind": "tennis_ball", "pos": [14.25, 10.75] },
       { "id": 10, "kind": "wood_plank", "pos": [9.5, 0.875], "length": 2 },
       { "id": 11, "kind": "lamp", "pos": [5, 1.6] },
-      { "id": 12, "kind": "wood_plank", "pos": [5, 0.875], "length": 2 }
+      { "id": 12, "kind": "wood_plank", "pos": [5, 0.875], "length": 2 },
+      { "id": 13, "kind": "pipe", "pos": [9.5, 7.7], "angle": 90, "length": 1.4 }
     ]
   },
   "stock": [
@@ -40,7 +41,7 @@
   ],
   "solution": {
     "parts": [
-      { "id": 101, "kind": "pipe", "pos": [9.5, 6.6] },
+      { "id": 101, "kind": "pipe", "pos": [9.5, 6.35] },
       { "id": 102, "kind": "solar_panel", "pos": [9.5, 1.4] }
     ],
     "links": [

@@ -3,6 +3,7 @@
 use crate::font::TextStyle;
 use crate::geom::Rect;
 use crate::icons::Icon;
+use crate::motion::Spring;
 use crate::ui::{Response, Sense, SoundCue, Ui};
 use glam::{Vec2, vec2};
 use pf_scene::Color;
@@ -31,12 +32,13 @@ impl Ui {
 
     fn tile_body(&mut self, response: &Response, selected: bool, enabled: bool) -> Rect {
         let (id, rect) = (response.id, response.rect);
-        let lift = self.animate(id, 0, f32::from(response.hovered && enabled), 16.0);
-        let press = self.animate(id, 1, f32::from(response.held), 26.0);
+        let over = f32::from(response.hovered && enabled);
+        let lift = self.spring(id, 0, over, Spring::SNAPPY).max(0.0);
+        let press = self.spring(id, 1, f32::from(response.held), Spring::SNAPPY);
         let glow = self.animate(id, 2, f32::from(selected), 16.0);
         let t = self.theme.clone();
         let radius = t.radius_control;
-        let face = rect.translate(vec2(0.0, 1.5 * press - 1.5 * lift * (1.0 - press)));
+        let face = rect.translate(vec2(0.0, 2.0 * press - 2.5 * lift * (1.0 - press)));
         let p = &mut self.paint;
         if enabled {
             let drop = face.translate(vec2(0.0, 3.0 + 2.0 * lift - 2.0 * press));
@@ -133,7 +135,13 @@ impl<'a> PartCard<'a> {
         }
         let taken = ui.animate(id, 3, f32::from(response.dragging), 16.0);
         let face = ui.tile_body(&response, self.selected, enabled);
-        let hover = ui.animate(id, 0, f32::from(response.hovered && enabled), 16.0);
+        let over = f32::from(response.hovered && enabled);
+        let hover = ui.spring(id, 0, over, Spring::SNAPPY);
+        // One that was taken or came back is noticed at the number, and one
+        // that came back at the whole card as well.
+        let count = u64::from(self.count.unwrap_or_default());
+        let pop = ui.bump(id, 4, count);
+        let more = ui.rise(id, 5, count, 0.45);
         let t = ui.theme.clone();
         let mut content = face.inset(6.0);
         if self.show_name {
@@ -173,8 +181,15 @@ impl<'a> PartCard<'a> {
         );
         let fade = if enabled { 1.0 - 0.6 * taken } else { 0.28 };
         let zoom = picture.w * (0.03 - 0.035 * hover);
-        ui.paint
-            .thumbnail(picture.inset(zoom), self.icon, Color::WHITE.alpha(fade));
+        let size = if more > 0.0 { 1.0 + 0.6 * pop } else { 1.0 };
+        ui.zoomed(picture.center(), size, |ui| {
+            ui.paint
+                .thumbnail(picture.inset(zoom), self.icon, Color::WHITE.alpha(fade));
+        });
+        if more > 0.0 {
+            let glow = t.accent_light.alpha(0.9 * more);
+            ui.paint.border(face, t.radius_control, 2.0, glow);
+        }
         if self.locked {
             ui.paint.icon(
                 Icon::Lock,
@@ -183,7 +198,10 @@ impl<'a> PartCard<'a> {
                 t.text_dim,
             );
         } else if let Some(count) = self.count {
-            ui.count_badge(vec2(face.right() - 14.0, face.y + 14.0), count);
+            let corner = vec2(face.right() - 14.0, face.y + 14.0);
+            ui.zoomed(corner, 1.0 + 1.6 * pop, |ui| {
+                ui.count_badge(corner, count);
+            });
         }
         if !self.show_name {
             ui.tooltip(&response, self.name);

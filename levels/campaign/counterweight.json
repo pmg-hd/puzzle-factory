@@ -1,0 +1,45 @@
+{
+  "format": 1,
+  "title": "Counterweight",
+  "author": "Pablo Medina",
+  "objective": "Lift the tennis ball in the bucket up to the marked area.",
+  "hint": "The counterweight can lift the bucket if a rope over the pulleys joins them and something heavy pushes it off its shelf.",
+  "translations": {
+    "es": {
+      "title": "Contrapeso",
+      "objective": "Sube la pelota de tenis del balde hasta la zona marcada.",
+      "hint": "El contrapeso puede subir el balde si los une una cuerda por las poleas y algo pesado lo empuja fuera de su repisa."
+    }
+  },
+  "room": { "width": 15, "height": 9.25, "theme": "workshop" },
+  "machine": {
+    "parts": [
+      { "id": 1, "kind": "steel_beam", "pos": [6, 8.15], "length": 7 },
+      { "id": 2, "kind": "pulley", "pos": [4, 7.55] },
+      { "id": 3, "kind": "pulley", "pos": [7.25, 7.55] },
+      { "id": 4, "kind": "brick_wall", "pos": [3.75, 0.25], "length": 4 },
+      { "id": 5, "kind": "brick_wall", "pos": [3.75, 0.75], "length": 2 },
+      { "id": 6, "kind": "bucket", "pos": [3.65, 1.55] },
+      { "id": 7, "kind": "tennis_ball", "pos": [3.65, 1.3] },
+      { "id": 8, "kind": "steel_beam", "pos": [9.25, 4.85], "length": 2.5 },
+      { "id": 9, "kind": "weight", "pos": [8.35, 5.4] },
+      { "id": 10, "kind": "wood_plank", "pos": [12.5, 5.4], "angle": 15, "length": 4 }
+    ]
+  },
+  "stock": [
+    { "item": { "part": "bowling_ball" }, "count": 1 },
+    { "item": { "part": "tennis_ball" }, "count": 1 },
+    { "item": { "link": "rope" }, "count": 1 }
+  ],
+  "goals": [
+    { "type": "reach", "part": 7, "min": [2.5, 4.25], "max": [5, 6.5] }
+  ],
+  "solution": {
+    "parts": [
+      { "id": 101, "kind": "bowling_ball", "pos": [13, 6.097232] }
+    ],
+    "links": [
+      { "kind": "rope", "a": { "part": 6 }, "b": { "part": 9 }, "via": [{ "part": 2 }, { "part": 3 }] }
+    ]
+  }
+}

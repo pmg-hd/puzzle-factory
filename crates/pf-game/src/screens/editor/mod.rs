@@ -754,6 +754,7 @@ impl Screen for Editor {
         }
         self.side_panel(cx, &layout);
         let mut go = self.top_bar(cx, &layout);
+        layout.draw_power(cx.ui, self.stage.run.is_some());
         if self.dialog.is_some() {
             go = self.show_dialog(cx);
             self.settle(cx);

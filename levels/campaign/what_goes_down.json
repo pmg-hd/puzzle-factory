@@ -1,0 +1,56 @@
+{
+  "format": 1,
+  "title": "What Goes Down",
+  "author": "Pablo Medina",
+  "objective": "Get the bowling ball into the basket.",
+  "hint": "The steel ball can pull the other bucket up against the hamster wheel. It needs something to land in and a rope that runs above the wheel.",
+  "translations": {
+    "es": {
+      "title": "Lo que baja",
+      "objective": "Lleva la bola de bolos a la canasta.",
+      "hint": "La bola de acero puede subir el otro balde hasta la rueda de hámster. Le falta algo en lo que caer y una cuerda que pase por encima de la rueda."
+    }
+  },
+  "room": { "width": 20, "height": 11.25, "theme": "loft" },
+  "machine": {
+    "parts": [
+      { "id": 1, "kind": "steel_ball", "pos": [1.25, 7.71] },
+      { "id": 2, "kind": "wood_plank", "pos": [2.75, 6.9], "angle": -15, "length": 4 },
+      { "id": 3, "kind": "wood_plank", "pos": [5.5, 5.875], "length": 1.5 },
+      { "id": 4, "kind": "steel_beam", "pos": [9, 8.15], "length": 5 },
+      { "id": 5, "kind": "brick_wall", "pos": [7.75, 6.25], "angle": 90, "length": 1 },
+      { "id": 6, "kind": "pulley", "pos": [7.6, 7.55] },
+      { "id": 7, "kind": "bucket", "pos": [10.5, 1.05] },
+      { "id": 8, "kind": "brick_wall", "pos": [10.5, 0.25], "length": 1.5 },
+      { "id": 9, "kind": "hamster_wheel", "pos": [11.35, 5.9] },
+      { "id": 10, "kind": "wood_plank", "pos": [12.35, 4.875], "length": 2.5 },
+      { "id": 11, "kind": "wood_plank", "pos": [13.5, 7.125], "length": 6.0 },
+      { "id": 12, "kind": "conveyor", "pos": [16, 5.3], "length": 3 },
+      { "id": 13, "kind": "bowling_ball", "pos": [15.5, 6.03] },
+      { "id": 14, "kind": "basket", "pos": [18.5, 1.05] },
+      { "id": 15, "kind": "brick_wall", "pos": [18.5, 0.25], "length": 2 },
+      { "id": 16, "kind": "brick_wall", "pos": [19.5, 2], "angle": 90, "length": 3 },
+      { "id": 17, "kind": "wood_plank", "pos": [9.75, 6], "angle": 90, "length": 1.5 }
+    ],
+    "links": [
+      { "kind": "belt", "a": { "part": 9 }, "b": { "part": 12 } }
+    ]
+  },
+  "stock": [
+    { "item": { "part": "bucket" }, "count": 1 },
+    { "item": { "part": "pulley" }, "count": 1 },
+    { "item": { "link": "rope" }, "count": 1 }
+  ],
+  "goals": [
+    { "type": "inside", "part": 13, "container": 14 }
+  ],
+  "solution": {
+    "parts": [
+      { "id": 101, "kind": "bucket", "pos": [7.25, 5.05] },
+      { "id": 102, "kind": "pulley", "pos": [10, 7.45] }
+    ],
+    "links": [
+      { "kind": "rope", "a": { "part": 101 }, "b": { "part": 7 }, "via": [{ "part": 6 }, { "part": 102 }] }
+    ]
+  }
+}

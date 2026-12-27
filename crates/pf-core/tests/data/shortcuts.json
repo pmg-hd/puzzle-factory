@@ -1,0 +1,260 @@
+{
+  "lights_on": {
+    "must_fail": [
+      {
+        "note": "A wire straight from the outlet to the lamp",
+        "links": [
+          {"kind": "wire", "a": {"part": 4}, "b": {"part": 6}}
+        ]
+      },
+      {
+        "note": "The switch below the gap, without a bridge for the ball",
+        "parts": [
+          {"id": 102, "kind": "switch", "pos": [4.5, 0.5]}
+        ],
+        "links": [
+          {"kind": "wire", "a": {"part": 4}, "b": {"part": 102}},
+          {"kind": "wire", "a": {"part": 102, "socket": 1}, "b": {"part": 6}}
+        ]
+      }
+    ]
+  },
+  "snip": {
+    "must_fail": [
+      {
+        "note": "The fan next to the tennis ball, wired straight to the outlet",
+        "parts": [
+          {"id": 102, "kind": "fan", "pos": [13.5, 4.25]}
+        ],
+        "links": [
+          {"kind": "wire", "a": {"part": 7}, "b": {"part": 102}}
+        ]
+      },
+      {
+        "note": "The fan on the other side of the wall, wired straight to the outlet",
+        "parts": [
+          {"id": 102, "kind": "fan", "pos": [11.5, 3.75]}
+        ],
+        "links": [
+          {"kind": "wire", "a": {"part": 7}, "b": {"part": 102}}
+        ]
+      }
+    ]
+  },
+  "domino_effect": {
+    "decoration": [7, 8],
+    "must_fail": [
+      {
+        "note": "A domino dropped onto the steel ball",
+        "parts": [
+          {"id": 101, "kind": "domino", "pos": [12.25, 6.5]}
+        ]
+      },
+      {
+        "note": "A single domino, over which the mouse gets to the steel ball",
+        "parts": [
+          {"id": 101, "kind": "domino", "pos": [9.75, 5.0]}
+        ]
+      },
+      {
+        "note": "A single domino where the mouse lands, as a bridge to the row",
+        "parts": [
+          {"id": 101, "kind": "domino", "pos": [7.5, 4.25]}
+        ]
+      }
+    ]
+  },
+  "what_goes_down": {
+    "must_fail": [
+      {
+        "note": "The bucket dropped onto the bowling ball",
+        "parts": [
+          {"id": 101, "kind": "bucket", "pos": [15.0, 10.55]}
+        ]
+      },
+      {
+        "note": "The bucket dropped past the edge of the roof onto the wheel",
+        "parts": [
+          {"id": 101, "kind": "bucket", "pos": [10.25, 7.8]}
+        ]
+      },
+      {
+        "note": "The bucket on the pulley, from where it tips against the wheel",
+        "parts": [
+          {"id": 102, "kind": "pulley", "pos": [9.75, 5.2]},
+          {"id": 101, "kind": "bucket", "pos": [10, 6.05]}
+        ]
+      }
+    ]
+  },
+  "winds_of_change": {
+    "must_fail": [
+      {
+        "note": "The fan wired straight to the outlet, past the switch",
+        "parts": [
+          {"id": 101, "kind": "windmill", "pos": [13, 1.88]}
+        ],
+        "links": [
+          {"kind": "belt", "a": {"part": 7}, "b": {"part": 101}},
+          {"kind": "wire", "a": {"part": 3}, "b": {"part": 5}}
+        ]
+      },
+      {
+        "note": "The windmill right in front of the fan, where it takes the wind from the balloon",
+        "parts": [
+          {"id": 101, "kind": "windmill", "pos": [11.25, 2.88]}
+        ],
+        "links": [
+          {"kind": "belt", "a": {"part": 7}, "b": {"part": 101}},
+          {"kind": "wire", "a": {"part": 3}, "b": {"part": 4}}
+        ]
+      }
+    ]
+  },
+  "night_light": {
+    "must_fail": [
+      {
+        "note": "The magnifier in the beam of the flashlight, without the lamp",
+        "parts": [
+          {"id": 102, "kind": "magnifier", "pos": [11.25, 2.45]}
+        ]
+      },
+      {
+        "note": "The solar panel wired to the lamp, without the magnifier",
+        "parts": [
+          {"id": 101, "kind": "solar_panel", "pos": [11.25, 2.15], "flip": true}
+        ],
+        "links": [
+          {"kind": "wire", "a": {"part": 101}, "b": {"part": 6}}
+        ]
+      }
+    ]
+  },
+  "slippery_slope": {
+    "must_fail": [
+      {
+        "note": "The motor wired straight to the outlet, past the button",
+        "parts": [
+          {"id": 102, "kind": "wood_plank", "pos": [16, 5.009], "angle": -15}
+        ],
+        "links": [
+          {"kind": "belt", "a": {"part": 7}, "b": {"part": 9}},
+          {"kind": "wire", "a": {"part": 3}, "b": {"part": 7, "socket": 1}}
+        ]
+      },
+      {
+        "note": "The crate on the wooden plank",
+        "parts": [
+          {"id": 102, "kind": "wood_plank", "pos": [5, 6.76], "angle": -15, "length": 5},
+          {"id": 101, "kind": "steel_beam", "pos": [16, 5.009], "angle": -15}
+        ],
+        "links": [
+          {"kind": "belt", "a": {"part": 7}, "b": {"part": 9}},
+          {"kind": "wire", "a": {"part": 3}, "b": {"part": 4}}
+        ]
+      },
+      {
+        "note": "A beam against the ball that sets it rolling without the conveyor",
+        "parts": [
+          {"id": 101, "kind": "steel_beam", "pos": [10, 8.28], "angle": 15},
+          {"id": 102, "kind": "wood_plank", "pos": [14.25, 6.38], "length": 5}
+        ]
+      }
+    ]
+  },
+  "see_through": {
+    "must_fail": [
+      {
+        "note": "The solar panel right below the flashlight, and the plank across the gap",
+        "parts": [
+          {"id": 101, "kind": "wood_plank", "pos": [9.5, 5.875], "length": 2},
+          {"id": 102, "kind": "solar_panel", "pos": [9.5, 7.4]}
+        ],
+        "links": [
+          {"kind": "wire", "a": {"part": 102}, "b": {"part": 11}}
+        ]
+      }
+    ]
+  },
+  "double_trouble": {
+    "must_fail": [
+      {
+        "note": "The motor wired straight to the outlet, without a button",
+        "parts": [
+          {"id": 102, "kind": "motor", "pos": [5, 5], "flip": true}
+        ],
+        "links": [
+          {"kind": "belt", "a": {"part": 102}, "b": {"part": 11}},
+          {"kind": "wire", "a": {"part": 9}, "b": {"part": 102, "socket": 1}},
+          {"kind": "wire", "a": {"part": 9}, "b": {"part": 14}}
+        ]
+      }
+    ]
+  },
+  "grand_finale": {
+    "decoration": [10],
+    "must_fail": [
+      {
+        "note": "The motor wired straight to the outlet, past the button",
+        "links": [
+          {"kind": "belt", "a": {"part": 19}, "b": {"part": 21}},
+          {"kind": "wire", "a": {"part": 18}, "b": {"part": 19, "socket": 1}}
+        ]
+      },
+      {
+        "note": "The lamp wired straight to the outlet, past hamster and generator",
+        "parts": [
+          {"id": 102, "kind": "magnifier", "pos": [7.75, 5.2]}
+        ],
+        "links": [
+          {"kind": "belt", "a": {"part": 19}, "b": {"part": 21}},
+          {"kind": "wire", "a": {"part": 18}, "b": {"part": 8}}
+        ]
+      },
+      {
+        "note": "Belts from the hamster wheel over the small gear to the conveyor",
+        "parts": [
+          {"id": 101, "kind": "small_gear", "pos": [10.5, 7.25]}
+        ],
+        "links": [
+          {"kind": "belt", "a": {"part": 3}, "b": {"part": 101}},
+          {"kind": "belt", "a": {"part": 101}, "b": {"part": 21}}
+        ]
+      },
+      {
+        "note": "The generator wired straight to the button",
+        "parts": [
+          {"id": 101, "kind": "small_gear", "pos": [2.2, 2.11]}
+        ],
+        "links": [
+          {"kind": "belt", "a": {"part": 3}, "b": {"part": 101}},
+          {"kind": "belt", "a": {"part": 19}, "b": {"part": 21}},
+          {"kind": "wire", "a": {"part": 6, "socket": 1}, "b": {"part": 13}}
+        ]
+      }
+    ]
+  },
+  "lean_on_me": {
+    "must_fail": [
+      {
+        "note": "The bucket on the slope of the ball, without the plank",
+        "parts": [
+          {"id": 101, "kind": "bucket", "pos": [4, 6.05]}
+        ],
+        "links": [
+          {"kind": "rope", "a": {"part": 4, "socket": 1}, "b": {"part": 101}}
+        ]
+      }
+    ]
+  },
+  "full_shift": {
+    "must_fail": [
+      {
+        "note": "The boxing glove below the hamster wheel, where it punches the bowling ball across the room",
+        "parts": [
+          {"id": 102, "kind": "boxing_glove", "pos": [8.5, 4.15]}
+        ]
+      }
+    ]
+  }
+}

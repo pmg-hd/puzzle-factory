@@ -1,14 +1,26 @@
 //! Checks every level of the campaign, so that no change to a level or to the
 //! simulation can make one unsolvable or solve it by itself.
 //!
-//! `PF_LEVELS=05,seesaw cargo test -p pf-core --test campaign -- --nocapture`
-//! checks only the files whose name contains one of the words and lists the
-//! outcome of every nudge, which helps while designing a level.
+//! `PF_LEVELS=5,seesaw cargo test -p pf-core --test campaign -- --nocapture`
+//! checks only the fifth level and those whose file name contains the word, and
+//! lists the outcome of every nudge, which helps while designing a level.
 
+// The explorer finds the shortcuts, this test keeps them closed.
+#[allow(dead_code)]
+#[path = "../examples/explore/attempt.rs"]
+mod attempt;
+#[allow(dead_code)]
+#[path = "../examples/explore/machinery.rs"]
+mod machinery;
+#[allow(dead_code)]
+#[path = "../examples/explore/trial.rs"]
+mod trial;
+
+use attempt::Build;
 use glam::Vec2;
 use pf_core::edit;
 use pf_core::level::Theme;
-use pf_core::{Goal, Level, LinkKind, Machine, PartId, PartKind, Placed, Sim, StockKind};
+use pf_core::{Goal, Level, Link, LinkKind, Machine, PartId, PartKind, Placed, Sim, StockKind};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::Write as _;
@@ -20,16 +32,17 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 /// Time after which a level counts as not solved.
 const TIME_LIMIT: f32 = 40.0;
 const AUTHOR: &str = "Pablo Medina";
-const CHAPTERS: [(&str, Theme); 4] = [
-    ("workshop", Theme::Workshop),
-    ("loft", Theme::Loft),
-    ("factory", Theme::Factory),
-    ("night", Theme::Night),
-];
-const LEVELS_PER_CHAPTER: usize = 8;
-/// For each chapter, how many neighbouring spots of the grid every part has to
-/// work from at least, and how many steps they have to extend in one direction.
-const ROOM_FOR_ERROR: [(usize, i32); 4] = [(15, 4), (9, 2), (9, 2), (9, 2)];
+/// Fewer levels do not make a chapter.
+const MIN_LEVELS_PER_CHAPTER: usize = 5;
+/// How many neighbouring spots of the grid every part has to work from at least,
+/// and how many steps they have to extend in one direction.
+const ROOM_FOR_ERROR: (usize, i32) = (9, 2);
+/// The same for the first chapter, up to its last level, which leads over to
+/// the others.
+const ROOM_FOR_BEGINNERS: (usize, i32) = (15, 4);
+/// From this chapter on, a part may fail one step of the grid beside its place
+/// in one of the directions. Counted from 0.
+const CHAPTER_WITH_CARE: usize = 2;
 /// Angles of the plank of the first level, and by how many steps of the grid
 /// it may be off to the sides and in height.
 const FIRST_LEVEL_PLAY: [(f32, RangeInclusive<i32>, RangeInclusive<i32>); 2] =
@@ -70,6 +83,47 @@ fn levels() -> Vec<(String, Level)> {
         .map(|name| {
             let level = Level::from_json(&read(&name)).unwrap_or_else(|e| panic!("{name}: {e}"));
             (name, level)
+        })
+        .collect()
+}
+
+/// A level at its place in the campaign.
+struct Entry {
+    /// As the player sees it.
+    number: usize,
+    /// Counted from 0.
+    chapter: usize,
+    /// Whether it is the last one of the first chapter or a later one.
+    advanced: bool,
+    name: String,
+    level: Level,
+}
+
+impl Entry {
+    /// Whether `PF_LEVELS` asks for it.
+    fn matches(&self, word: &str) -> bool {
+        match word.parse::<usize>() {
+            Ok(number) => number == self.number,
+            Err(_) => self.name.contains(word),
+        }
+    }
+}
+
+fn entries() -> Vec<Entry> {
+    let sizes: Vec<usize> = index().chapters.iter().map(|c| c.levels.len()).collect();
+    let chapters = sizes
+        .iter()
+        .enumerate()
+        .flat_map(|(at, n)| std::iter::repeat_n(at, *n));
+    (1..)
+        .zip(chapters)
+        .zip(levels())
+        .map(|((number, chapter), (name, level))| Entry {
+            number,
+            chapter,
+            advanced: number >= sizes[0],
+            name,
+            level,
         })
         .collect()
 }
@@ -249,7 +303,7 @@ fn check_play(chapter: usize, name: &str, level: &Level, log: &mut String) -> Ve
             let _ = write!(log, "  {label} {result}");
         }
         let _ = writeln!(log, "  {what}");
-        let may_fail = u32::from(chapter >= 2);
+        let may_fail = u32::from(chapter >= CHAPTER_WITH_CARE);
         if solved + may_fail < tried {
             problems.push(format!(
                 "{what} works in only {solved} of {tried} places next to it"
@@ -268,11 +322,11 @@ fn check_play(chapter: usize, name: &str, level: &Level, log: &mut String) -> Ve
 }
 
 /// Checks the levels that `PF_LEVELS` asks for on all processors.
-fn check_levels(check: impl Fn(usize, &str, &Level, &mut String) -> Vec<String> + Sync) {
+fn check_levels(check: impl Fn(&Entry, &mut String) -> Vec<String> + Sync) {
     let filter = std::env::var("PF_LEVELS").unwrap_or_default();
     let words: Vec<&str> = filter.split(',').filter(|w| !w.is_empty()).collect();
-    let mut levels: Vec<_> = levels().into_iter().enumerate().collect();
-    levels.retain(|(_, (name, _))| words.is_empty() || words.iter().any(|w| name.contains(w)));
+    let mut levels = entries();
+    levels.retain(|entry| words.is_empty() || words.iter().any(|w| entry.matches(w)));
 
     let next = AtomicUsize::new(0);
     let failures = Mutex::new(Vec::new());
@@ -280,16 +334,15 @@ fn check_levels(check: impl Fn(usize, &str, &Level, &mut String) -> Vec<String> 
     std::thread::scope(|scope| {
         for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get()) {
             scope.spawn(|| {
-                while let Some((index, (name, level))) =
-                    levels.get(next.fetch_add(1, Ordering::Relaxed))
-                {
+                while let Some(entry) = levels.get(next.fetch_add(1, Ordering::Relaxed)) {
                     let mut log = String::new();
-                    let problems = check(*index, name, level, &mut log);
+                    let problems = check(entry, &mut log);
                     if !log.is_empty() {
-                        logs.lock().unwrap().insert(*index, log);
+                        logs.lock().unwrap().insert(entry.number, log);
                     }
                     let mut failures = failures.lock().unwrap();
-                    failures.extend(problems.iter().map(|p| format!("{name}: {p}")));
+                    let line = |p| format!("{:02} {}: {p}", entry.number, entry.name);
+                    failures.extend(problems.iter().map(line));
                 }
             });
         }
@@ -304,9 +357,7 @@ fn check_levels(check: impl Fn(usize, &str, &Level, &mut String) -> Vec<String> 
 
 #[test]
 fn every_level_is_playable() {
-    check_levels(|index, name, level, log| {
-        check_play(index / LEVELS_PER_CHAPTER, name, level, log)
-    });
+    check_levels(|entry, log| check_play(entry.chapter, &entry.name, &entry.level, log));
 }
 
 /// Nobody should fail because of a hand's breadth, least of all at the start.
@@ -315,12 +366,22 @@ fn every_level_is_playable() {
 #[test]
 fn parts_have_room_for_error() {
     let full = std::env::var_os("PF_TOLERANCE").is_some();
-    check_levels(|index, name, level, log| {
-        let chapter = index / LEVELS_PER_CHAPTER;
-        let (min_spots, min_steps) = ROOM_FOR_ERROR[chapter];
+    check_levels(|entry, log| {
+        let Entry { name, level, .. } = entry;
         let machine = level.solved_machine();
         let mut problems = Vec::new();
         for part in level.solution.iter().flat_map(|s| &s.parts) {
+            // Pipes and gears end up where they join others, so what counts is
+            // that they are dropped near enough.
+            let joins = matches!(
+                part.kind,
+                PartKind::Pipe | PartKind::PipeElbow | PartKind::SmallGear | PartKind::LargeGear
+            );
+            let (min_spots, min_steps) = if entry.advanced || joins {
+                ROOM_FOR_ERROR
+            } else {
+                ROOM_FOR_BEGINNERS
+            };
             let enough = |spots: usize, width: i32, height: i32| {
                 spots >= min_spots && width.max(height) >= min_steps
             };
@@ -389,20 +450,23 @@ fn the_first_level_is_hard_to_get_wrong() {
 #[test]
 fn index_matches_the_files() {
     let index = index();
-    assert_eq!(index.chapters.len(), CHAPTERS.len());
-    for (chapter, (id, theme)) in index.chapters.iter().zip(CHAPTERS) {
-        assert_eq!((chapter.id.as_str(), chapter.theme), (id, theme));
-        assert_eq!(chapter.levels.len(), LEVELS_PER_CHAPTER, "{id}");
+    let mut ids = BTreeSet::new();
+    for chapter in &index.chapters {
+        let id = &chapter.id;
+        assert!(ids.insert(id), "{id} is there twice");
+        assert!(chapter.levels.len() >= MIN_LEVELS_PER_CHAPTER, "{id}");
         assert!(!chapter.title.is_empty() && !chapter.translations["es"].is_empty());
         for name in &chapter.levels {
             let level = Level::from_json(&read(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
-            assert_eq!(level.room.theme, theme, "{name}");
+            assert_eq!(level.room.theme, chapter.theme, "{name}");
         }
     }
-    let listed: Vec<String> = index.chapters.into_iter().flat_map(|c| c.levels).collect();
-    for (at, name) in listed.iter().enumerate() {
-        assert!(name.starts_with(&format!("{:02}_", at + 1)), "{name}");
+    let mut listed: Vec<String> = index.chapters.into_iter().flat_map(|c| c.levels).collect();
+    for name in &listed {
+        // Progress is kept under the name, and the place comes from the index.
+        assert!(name.starts_with(|c: char| c.is_ascii_lowercase()), "{name}");
     }
+    listed.sort();
     let mut files: Vec<String> = std::fs::read_dir(directory())
         .expect("the campaign exists")
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
@@ -478,7 +542,7 @@ fn every_kind_of_part_and_goal_appears() {
 /// also near the floor and among other parts.
 #[test]
 fn dropped_parts_end_up_where_they_are_allowed() {
-    check_levels(|_, _, level, _| {
+    check_levels(|Entry { level, .. }, _| {
         let room = &level.room;
         let mut problems = Vec::new();
         let kinds = level.stock.iter().filter_map(|stock| match stock.item {
@@ -503,5 +567,113 @@ fn dropped_parts_end_up_where_they_are_allowed() {
         }
         problems.truncate(5);
         problems
+    });
+}
+
+/// What `tests/data/shortcuts.json` knows about a level.
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields, default)]
+struct Shortcuts {
+    /// Machinery that the solution does not need, but that is meant to be
+    /// there: a trap, for example.
+    decoration: Vec<PartId>,
+    /// Cheap attempts that must not solve the level.
+    must_fail: Vec<Cheap>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Cheap {
+    note: String,
+    /// Dropped here or one step of the grid beside it.
+    #[serde(default)]
+    parts: Vec<Placed>,
+    #[serde(default)]
+    links: Vec<Link>,
+}
+
+fn shortcuts() -> BTreeMap<String, Shortcuts> {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/shortcuts.json");
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    serde_json::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+/// Whether the attempt solves the level, dropped where it says or a little to
+/// one side. Attempts that a level no longer allows do not.
+fn works_nearby(level: &Level, cheap: &Cheap, limit: f32) -> bool {
+    let steps: &[(f32, f32)] = match cheap.parts.len() {
+        0 => &[(0., 0.)],
+        _ => &[(0., 0.), (-1., 0.), (1., 0.), (0., 1.), (0., -1.)],
+    };
+    steps.iter().any(|&(x, y)| {
+        let mut build = Build {
+            parts: cheap.parts.clone(),
+            links: cheap.links.clone(),
+        };
+        for index in 0..build.parts.len() {
+            build.parts[index].pos += Vec2::new(x, y) * edit::GRID;
+            if !build.drop_part(level, index) {
+                return false;
+            }
+        }
+        let machine = build.machine(level);
+        machine.is_some_and(|m| trial::solve_time(level, &m, limit).is_some())
+    })
+}
+
+/// Cheap ways through a level that were found once stay closed, and links
+/// alone are never enough where parts are meant to be needed.
+#[test]
+fn shortcuts_stay_closed() {
+    let shortcuts = shortcuts();
+    let names: BTreeSet<String> = levels().into_iter().map(|(name, _)| name).collect();
+    for name in shortcuts.keys() {
+        assert!(names.contains(name), "shortcuts.json: there is no {name}");
+    }
+    check_levels(|Entry { name, level, .. }, _| {
+        let limit = trial::patience(solve_time(level, &level.solved_machine()));
+        let known = shortcuts.get(name);
+        let mut problems: Vec<String> = known
+            .iter()
+            .flat_map(|s| &s.must_fail)
+            .filter(|cheap| works_nearby(level, cheap, limit))
+            .map(|cheap| format!("still solved by a shortcut: {}", cheap.note))
+            .collect();
+        if level.solution.iter().any(|s| !s.parts.is_empty()) {
+            for links in attempt::wirings(level, &[]) {
+                let parts = Vec::new();
+                let machine = Build { parts, links }.machine(level);
+                let time = machine.and_then(|m| trial::solve_time(level, &m, limit));
+                if time.is_some() {
+                    problems.push("links alone solve it".into());
+                    break;
+                }
+            }
+        }
+        problems
+    });
+}
+
+/// Machinery that the solution would work without only misleads. Shelves,
+/// walls and the like may be there for the looks or to catch something.
+#[test]
+fn machinery_has_a_purpose() {
+    let shortcuts = shortcuts();
+    check_levels(|Entry { name, level, .. }, _| {
+        let solution = level.solution.clone().unwrap_or_default();
+        let machine = level.solved_machine();
+        let trace = trial::run(level, &machine, TIME_LIMIT);
+        let build = Build {
+            parts: solution.parts,
+            links: solution.links,
+        };
+        let limit = trial::patience(trace.solved);
+        let needs = machinery::needs(level, &build, &machine, &trace, limit, false);
+        let meant = shortcuts.get(name).map_or(&[][..], |s| &s.decoration);
+        let useless = needs.useless.iter().filter(|id| !meant.contains(id));
+        useless
+            .filter_map(|id| level.machine.part(*id))
+            .map(|p| format!("{} (part {}) has no purpose", p.kind.def().id, p.id.0))
+            .collect()
     });
 }

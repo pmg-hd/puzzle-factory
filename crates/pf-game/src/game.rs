@@ -15,17 +15,20 @@ use crate::screens::{
 use crate::share;
 use crate::sound::Sound;
 use crate::words;
-use glam::Vec2;
+use glam::{Vec2, vec2};
 use pf_audio::{MusicPhase, MusicState};
 use pf_core::level::MAX_JSON_BYTES;
 use pf_models::Models;
-use pf_scene::{Color, Scene};
-use pf_ui::{Rect, ToastKind, Ui, Words};
+use pf_scene::Scene;
+use pf_ui::{Motion, Rect, ToastKind, Ui, Words, ease_out};
 use std::collections::HashMap;
 use std::path::Path;
 
 /// Seconds that a screen takes to fade out and the next one to fade in.
 const FADE: f32 = 0.16;
+/// The same for a screen that lies over the same scene.
+const LEAVE: f32 = 0.08;
+const ARRIVE: f32 = 0.22;
 
 /// Seconds between complaints that nothing can be saved.
 const COMPLAIN_EVERY: f32 = 60.0;
@@ -43,7 +46,7 @@ pub struct Core {
     /// Parts copied in the editor, to paste them into any level.
     pub copied: Option<editor::Copied>,
     /// Named places on the screen, for scripted tests.
-    anchors: HashMap<String, Vec2>,
+    pub(crate) anchors: HashMap<String, Vec2>,
     /// Whether the program can be left from the menu.
     pub can_quit: bool,
 }
@@ -54,7 +57,11 @@ impl Core {
     }
 
     pub fn change_progress(&mut self, change: impl FnOnce(&mut Progress)) {
-        self.store.update_progress(&mut self.progress, change);
+        let campaign = &self.campaign;
+        self.store.update_progress(&mut self.progress, |progress| {
+            change(progress);
+            campaign.note_open(progress);
+        });
     }
 
     /// Lets scripts find a control by name.
@@ -143,6 +150,14 @@ pub struct Game {
     pending: Option<Go>,
     /// How black the screen is.
     cover: f32,
+    /// Where to go while the scene remains, and for how long the current
+    /// screen has been fading out.
+    leaving: Option<(Go, f32)>,
+    /// How far the current screen is there, and the side it comes from.
+    arrived: f32,
+    side: f32,
+    /// Whether everything is shown where it ends up, for pictures.
+    still: bool,
     quit: bool,
     /// Seconds until the player may hear again that nothing can be saved.
     patience: f32,
@@ -171,6 +186,10 @@ impl Game {
             stack: vec![Box::new(title::Title::new())],
             pending: None,
             cover: 1.0,
+            leaving: None,
+            arrived: 1.0,
+            side: 1.0,
+            still: false,
             quit: false,
             patience: 0.0,
             meter: Meter::default(),
@@ -183,6 +202,7 @@ impl Game {
 
     /// Goes straight to where the command line wants to be.
     pub fn open(&mut self, options: &Options) -> Result<(), String> {
+        self.still = options.is_still();
         let mut push = |screen: Box<dyn Screen>| self.stack.push(screen);
         match options.screen.unwrap_or(StartScreen::Title) {
             StartScreen::Title => return Ok(()),
@@ -249,7 +269,7 @@ impl Game {
             }
         };
         match level {
-            Ok(level) if self.pending.is_none() => {
+            Ok(level) if self.pending.is_none() && self.leaving.is_none() => {
                 self.go(Go::Open(Box::new(import::Import::new(level))));
             }
             Ok(_) => {}
@@ -302,7 +322,7 @@ impl Game {
             let text = tf("save.failed", &[("error", &error)]);
             self.ui.toast(ToastKind::Error, text);
         }
-        let leaving = self.pending.is_some();
+        let leaving = self.pending.is_some() || self.leaving.is_some();
         self.core.anchors.clear();
         // Nothing can be clicked twice while a screen fades out.
         let quiet;
@@ -327,6 +347,19 @@ impl Game {
             close: t("common.close").to_owned(),
             clear: t("common.clear").to_owned(),
         };
+        self.ui.set_motion(match self.core.settings.reduce_motion {
+            _ if self.still => Motion::Off,
+            true => Motion::Reduced,
+            false => Motion::Full,
+        });
+        self.arrived = if self.still {
+            1.0
+        } else {
+            (self.arrived + dt / ARRIVE).min(1.0)
+        };
+        let (alpha, offset) = self.presence();
+        self.ui.set_presence(alpha, offset);
+        self.ui.hold_entrances(self.cover > 0.4);
         self.ui.begin(&frame.ui);
         let top = self.stack.len() - 1;
         if !self.stack[top].has_scene()
@@ -347,7 +380,16 @@ impl Game {
             match go {
                 Go::Stay => {}
                 go if self.changes_scene(&go) => self.pending = Some(go),
-                go => self.go(go),
+                go if self.still => self.go(go),
+                go => self.leaving = Some((go, 0.0)),
+            }
+        }
+        if let Some((_, time)) = &mut self.leaving {
+            *time += dt;
+            if *time >= LEAVE
+                && let Some((go, _)) = self.leaving.take()
+            {
+                self.go(go);
             }
         }
         let (target, step) = if self.pending.is_some() {
@@ -359,10 +401,8 @@ impl Game {
         let step = step.min(0.34);
         self.cover += (target - self.cover).clamp(-step, step);
         if self.cover > 0.0 {
-            let screen = self.ui.screen();
-            let alpha = self.cover * self.cover * (3.0 - 2.0 * self.cover);
-            self.ui
-                .popup(|ui| ui.paint.rect(screen, 0.0, Color::BLACK.alpha(alpha)));
+            let strength = self.cover * self.cover * (3.0 - 2.0 * self.cover);
+            self.ui.curtain(strength);
         }
         if self.cover >= 1.0
             && let Some(go) = self.pending.take()
@@ -396,7 +436,27 @@ impl Game {
         }
     }
 
+    /// Opacity of the current screen, and how far it is from its place.
+    fn presence(&self) -> (f32, Vec2) {
+        let (shown, way) = match &self.leaving {
+            Some((_, time)) => (1.0 - (time / LEAVE).min(1.0), -8.0),
+            None => (ease_out(self.arrived), 26.0),
+        };
+        // The bars of a workshop stay at the edges.
+        let fixed = self.stack.last().is_some_and(|s| s.has_scene());
+        let way = match self.ui.motion() {
+            Motion::Full if !fixed => way * self.side * (1.0 - shown),
+            _ => 0.0,
+        };
+        (shown, vec2(way, 0.0))
+    }
+
     fn go(&mut self, go: Go) {
+        // A screen behind the curtain does not have to fade in as well.
+        if self.cover <= 0.0 {
+            self.arrived = 0.0;
+        }
+        self.side = if matches!(go, Go::Back) { -1.0 } else { 1.0 };
         if let Some(screen) = self.stack.last_mut() {
             screen.save(&mut self.core);
         }
@@ -432,7 +492,9 @@ impl Game {
 
     /// Whether anything goes on that has to be smooth without a touch.
     pub fn is_lively(&self) -> bool {
-        !self.is_settled() || self.stack.last().is_some_and(|s| s.is_lively())
+        !self.is_settled()
+            || self.ui.is_moving()
+            || self.stack.last().is_some_and(|s| s.is_lively())
     }
 
     /// Name of the level or editor that is open, for the log.
@@ -451,6 +513,10 @@ impl Game {
     }
 
     pub fn is_settled(&self) -> bool {
-        !self.core.pictures.is_waiting() && self.cover <= 0.0 && self.pending.is_none()
+        !self.core.pictures.is_waiting()
+            && self.cover <= 0.0
+            && self.pending.is_none()
+            && self.leaving.is_none()
+            && self.arrived >= 1.0
     }
 }

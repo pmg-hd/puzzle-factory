@@ -20,15 +20,17 @@
       { "id": 4, "kind": "hook", "pos": [8.33, 9.85] },
       { "id": 5, "kind": "steel_beam", "pos": [8.25, 10.2], "length": 3 },
       { "id": 6, "kind": "weight", "pos": [8.33, 3.4] },
-      { "id": 7, "kind": "outlet", "pos": [5.5, 1.4] },
+      { "id": 7, "kind": "outlet", "pos": [0.5, 0.65] },
       { "id": 8, "kind": "button", "pos": [8.25, 0.2] },
-      { "id": 9, "kind": "wood_plank", "pos": [11.5, 2.875] },
-      { "id": 10, "kind": "wood_plank", "pos": [14.5, 3.375] },
-      { "id": 11, "kind": "tennis_ball", "pos": [13.5, 3.7] },
-      { "id": 12, "kind": "brick_wall", "pos": [18, 0.25], "angle": 90, "length": 0.5 },
-      { "id": 13, "kind": "brick_wall", "pos": [18, 0.75], "length": 2 },
-      { "id": 14, "kind": "basket", "pos": [17.75, 1.55] },
-      { "id": 15, "kind": "brick_wall", "pos": [18.75, 3], "angle": 90, "length": 4 }
+      { "id": 16, "kind": "brick_wall", "pos": [7.25, 0.75], "angle": 90, "length": 1.5 },
+      { "id": 17, "kind": "brick_wall", "pos": [9.25, 0.75], "angle": 90, "length": 1.5 },
+      { "id": 9, "kind": "wood_plank", "pos": [14.5, 3.375], "length": 5 },
+      { "id": 18, "kind": "brick_wall", "pos": [12.25, 5], "angle": 90, "length": 3 },
+      { "id": 11, "kind": "tennis_ball", "pos": [16, 3.7] },
+      { "id": 12, "kind": "brick_wall", "pos": [18.25, 0.25], "angle": 90, "length": 0.5 },
+      { "id": 13, "kind": "brick_wall", "pos": [18.25, 0.75], "length": 1.5 },
+      { "id": 14, "kind": "basket", "pos": [18.25, 1.55] },
+      { "id": 15, "kind": "brick_wall", "pos": [19.25, 2.5], "angle": 90, "length": 5 }
     ],
     "links": [
       { "kind": "rope", "a": { "part": 4 }, "b": { "part": 6 } },
@@ -46,7 +48,7 @@
   "solution": {
     "parts": [
       { "id": 101, "kind": "scissors", "pos": [8, 7.13] },
-      { "id": 102, "kind": "fan", "pos": [11.75, 3.75] }
+      { "id": 102, "kind": "fan", "pos": [13.75, 4.25] }
     ],
     "links": [
       { "kind": "wire", "a": { "part": 8, "socket": 1 }, "b": { "part": 102 } }

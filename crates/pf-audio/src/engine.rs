@@ -58,11 +58,8 @@ pub struct Inbox {
     /// Finished work of the loader.
     pub bank: Option<Arc<Bank>>,
     pub deck: Option<Box<Deck>>,
-    /// Decks to be freed by the loader.
-    #[expect(
-        clippy::vec_box,
-        reason = "moving a box on the audio thread is cheaper than moving a deck"
-    )]
+    /// Decks to be freed by the loader. Boxed, because moving a box on the audio
+    /// thread is cheaper than moving a deck.
     pub retired: Vec<Box<Deck>>,
 }
 

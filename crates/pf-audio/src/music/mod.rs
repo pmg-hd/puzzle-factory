@@ -2,6 +2,8 @@
 
 pub mod arrange;
 pub mod director;
+pub mod drummer;
+pub mod drums;
 pub mod notation;
 pub mod pack;
 pub mod render;

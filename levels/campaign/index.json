@@ -8,14 +8,16 @@
       },
       "theme": "workshop",
       "levels": [
-        "01_mind_the_gap",
-        "02_over_the_wall",
-        "03_heave_ho",
-        "04_belt_drive",
-        "05_counterweight",
-        "06_burning_rope",
-        "07_fair_wind",
-        "08_lights_on"
+        "mind_the_gap",
+        "over_the_wall",
+        "burning_rope",
+        "fair_wind",
+        "belt_drive",
+        "heave_ho",
+        "glass_plumbing",
+        "counterweight",
+        "lights_on",
+        "direct_hit"
       ]
     },
     {
@@ -26,14 +28,15 @@
       },
       "theme": "loft",
       "levels": [
-        "09_glass_plumbing",
-        "10_snip",
-        "11_one_two_punch",
-        "12_domino_effect",
-        "13_hamster_power",
-        "14_wrong_way_round",
-        "15_what_goes_down",
-        "16_air_mail"
+        "domino_effect",
+        "one_two_punch",
+        "hamster_power",
+        "light_touch",
+        "what_goes_down",
+        "wrong_way_round",
+        "air_mail",
+        "solar_shift",
+        "snip"
       ]
     },
     {
@@ -44,14 +47,14 @@
       },
       "theme": "factory",
       "levels": [
-        "17_winds_of_change",
-        "18_solar_shift",
-        "19_blast_open",
-        "20_direct_hit",
-        "21_sorting_office",
-        "22_assembly_line",
-        "23_liftoff",
-        "24_full_shift"
+        "assembly_line",
+        "see_through",
+        "full_shift",
+        "sorting_office",
+        "liftoff",
+        "blast_open",
+        "winds_of_change",
+        "fireworks"
       ]
     },
     {
@@ -62,14 +65,11 @@
       },
       "theme": "night",
       "levels": [
-        "25_night_light",
-        "26_light_touch",
-        "27_slippery_slope",
-        "28_see_through",
-        "29_double_trouble",
-        "30_lean_on_me",
-        "31_fireworks",
-        "32_grand_finale"
+        "night_light",
+        "slippery_slope",
+        "double_trouble",
+        "lean_on_me",
+        "grand_finale"
       ]
     }
   ]

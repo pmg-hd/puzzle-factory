@@ -301,7 +301,8 @@ impl Board {
     }
 
     /// How much of the parts something at `rect` would hide, in square pixels.
-    /// What is selected and its buttons count a lot more.
+    /// What is selected, its buttons and the ends of a link that is being drawn
+    /// count a lot more.
     pub fn hidden_by(&self, rect: Rect) -> f32 {
         let overlap = |other: Rect| {
             let Rect { w, h, .. } = other.intersect(rect);
@@ -309,8 +310,18 @@ impl Board {
         };
         let parts = self.machine.parts.iter().map(|part| {
             let (lo, hi) = edit::bounds(part);
-            let selected = self.selection == Some(Selection::Part(part.id));
-            overlap(self.camera.rect(lo, hi)) * if selected { 100.0 } else { 1.0 }
+            let mut wanted = self.selection == Some(Selection::Part(part.id));
+            if let Some(tool) = self.tool {
+                let mut sockets = part.kind.def().sockets.iter();
+                wanted |= sockets.any(|s| links::fits(tool, s.kind));
+            }
+            let place = self.camera.rect(lo, hi);
+            if wanted {
+                // The marks on its sockets stand out a little.
+                100.0 * overlap(place.expand(8.0))
+            } else {
+                overlap(place)
+            }
         });
         let buttons = self.buttons.iter();
         let buttons = buttons.map(|(_, button)| 100.0 * overlap(button.expand(6.0)));

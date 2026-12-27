@@ -72,24 +72,24 @@ fn finish(samples: &mut [f32], looped: bool) {
     }
 }
 
-fn chain(stages: impl Into<Vec<Node>>) -> Node {
+pub(crate) fn chain(stages: impl Into<Vec<Node>>) -> Node {
     Node::Chain {
         stages: stages.into(),
     }
 }
 
-fn mix(inputs: impl Into<Vec<Node>>) -> Node {
+pub(crate) fn mix(inputs: impl Into<Vec<Node>>) -> Node {
     Node::Mix {
         inputs: inputs.into(),
     }
 }
 
-fn noise(color: NoiseColor) -> Node {
+pub(crate) fn noise(color: NoiseColor) -> Node {
     Node::Noise { color }
 }
 
 /// Shapes a source with an attack and a decay, at a level.
-fn hit(source: Node, attack: f32, decay: f32, level: f32) -> Node {
+pub(crate) fn hit(source: Node, attack: f32, decay: f32, level: f32) -> Node {
     let envelope = Node::Env {
         adsr: Adsr::new(attack, decay, 0.0, 0.01),
     };
@@ -101,20 +101,20 @@ fn hit(source: Node, attack: f32, decay: f32, level: f32) -> Node {
     ])
 }
 
-fn gain(amount: f32) -> Node {
+pub(crate) fn gain(amount: f32) -> Node {
     Node::Gain {
         amount: amount.into(),
     }
 }
 
-fn lowpass(cutoff: impl Into<Value>) -> Node {
+pub(crate) fn lowpass(cutoff: impl Into<Value>) -> Node {
     Node::Lowpass {
         cutoff: cutoff.into(),
         q: 0.7,
     }
 }
 
-fn highpass(cutoff: impl Into<Value>) -> Node {
+pub(crate) fn highpass(cutoff: impl Into<Value>) -> Node {
     Node::Highpass {
         cutoff: cutoff.into(),
         q: 0.7,
@@ -141,7 +141,7 @@ fn wander(from: f32, to: f32, rate: f32, seed: u64) -> Value {
     .into()
 }
 
-fn modes(base: f32, partials: &[(f32, f32, f32)]) -> Node {
+pub(crate) fn modes(base: f32, partials: &[(f32, f32, f32)]) -> Node {
     let modes = partials
         .iter()
         .map(|&(ratio, decay, gain)| Mode {

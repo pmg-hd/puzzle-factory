@@ -8,7 +8,7 @@ use glam::{Vec2, vec2};
 use pf_core::sim::GoalProgress;
 use pf_core::{Goal, Machine};
 use pf_scene::Color;
-use pf_ui::{Button, Icon, Rect, ScrollArea, TextStyle};
+use pf_ui::{Button, Icon, Rect, ScrollArea, Spring, TextStyle};
 
 /// Goals and speed. `quiet` tells that nothing happens any more.
 pub fn panel(
@@ -67,23 +67,28 @@ pub fn panel(
         .collect();
     let content = heights.iter().sum();
     ScrollArea::vertical("goals", content).show(ui, area, |ui, mut rest| {
+        let list = ui.id("list");
         for (index, ((text, progress), height)) in goals.iter().zip(&heights).enumerate() {
             let mut row = rest.cut_top(*height);
             row.cut_bottom(10.0);
             let id = ui.id(("goal", index));
-            let done = ui.animate(id, 0, f32::from(progress.met), 10.0);
-            let mark = row.cut_left(26.0);
-            let center = vec2(mark.center().x, mark.center().y);
-            let (faint, success) = (ui.theme.text_faint, ui.theme.success);
-            ui.paint.ring(center, 11.0, 2.0, faint);
-            if done > 0.01 {
-                ui.paint.circle(center, 12.0 * done, success);
-                let check = Rect::from_center(center, Vec2::splat(24.0));
-                ui.paint.icon(Icon::Check, check, 17.0 * done, Color::WHITE);
-            }
-            row.cut_left(8.0);
-            let color = if progress.met { success } else { ui.theme.text };
-            ui.label(row, text, style.color(color));
+            let done = ui.spring(id, 0, f32::from(progress.met), Spring::BOUNCY);
+            ui.stagger(list, 2 * index, vec2(24.0, 0.0), |ui| {
+                let mark = row.cut_left(26.0);
+                let center = vec2(mark.center().x, mark.center().y);
+                let (faint, success) = (ui.theme.text_faint, ui.theme.success);
+                ui.paint.ring(center, 11.0, 2.0, faint);
+                if done > 0.01 {
+                    ui.placed(Vec2::ZERO, center, done, |ui| {
+                        ui.paint.circle(center, 12.0, success);
+                        let check = Rect::from_center(center, Vec2::splat(24.0));
+                        ui.paint.icon(Icon::Check, check, 17.0, Color::WHITE);
+                    });
+                }
+                row.cut_left(8.0);
+                let color = if progress.met { success } else { ui.theme.text };
+                ui.label(row, text, style.color(color));
+            });
         }
     });
 }

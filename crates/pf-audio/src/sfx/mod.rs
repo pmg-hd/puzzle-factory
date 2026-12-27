@@ -1,7 +1,7 @@
 //! The catalogue of sound effects and how collisions map onto it.
 
 pub mod bank;
-mod synth;
+pub(crate) mod synth;
 
 /// Surface families with their own impact recordings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

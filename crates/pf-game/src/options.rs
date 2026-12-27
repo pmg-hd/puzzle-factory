@@ -38,6 +38,9 @@ pub struct Options {
     /// Defaults to the choice of the player or the system language.
     pub lang: Option<Lang>,
     pub quality: Option<Quality>,
+    /// Shows the movements of the interface also in runs that nobody watches,
+    /// which otherwise show at once how they end.
+    pub motion: bool,
     /// Shows the interface as on a touch screen.
     pub touch: bool,
     /// Pixels per logical pixel of the interface.
@@ -129,6 +132,7 @@ impl Options {
                     });
                 }
                 "--touch" => o.touch = true,
+                "--motion" => o.motion = true,
                 "--scale" => {
                     let scale: f32 = number(&value()?)?;
                     if !(0.25..=8.0).contains(&scale) {
@@ -159,6 +163,13 @@ impl Options {
         }
         Ok(o)
     }
+
+    /// Whether the interface shows how its movements end, so that pictures and
+    /// scripts are the same every time.
+    pub fn is_still(&self) -> bool {
+        let unattended = self.shot.is_some() || self.script.is_some() || self.frames.is_some();
+        unattended && !self.motion
+    }
 }
 
 #[cfg(test)]
@@ -185,6 +196,9 @@ mod tests {
         assert_eq!(o.file, Some("my.json".into()));
         assert_eq!(o.data, Some("/tmp/x".into()));
         assert_eq!(parse("").unwrap(), Options::default());
+        assert!(!parse("--level 3").unwrap().is_still());
+        assert!(parse("--level 3 --shot a.png").unwrap().is_still());
+        assert!(!parse("--shot a.png --motion").unwrap().is_still());
     }
 
     #[cfg(unix)]

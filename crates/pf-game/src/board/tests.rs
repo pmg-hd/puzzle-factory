@@ -259,6 +259,25 @@ fn a_press_that_is_cancelled_at_once_holds_nothing() {
 }
 
 #[test]
+fn what_a_rope_goes_to_must_not_be_hidden() {
+    let mut hand = Hand::new(vec![
+        Placed::new(1, PartKind::Pulley, 3.0, 9.0),
+        Placed::new(2, PartKind::BrickWall, 3.0, 2.0).with_length(6.0),
+    ]);
+    let hidden = |hand: &Hand| {
+        [1, 2].map(|id| {
+            let (lo, hi) = edit::bounds(hand.board.machine.part(PartId(id)).unwrap());
+            hand.board.hidden_by(hand.board.camera.rect(lo, hi))
+        })
+    };
+    let [pulley, wall] = hidden(&hand);
+    assert!(pulley < wall);
+    hand.board.set_tool(Some(LinkKind::Rope));
+    let [pulley, wall] = hidden(&hand);
+    assert!(pulley > wall);
+}
+
+#[test]
 fn ropes_are_drawn_over_pulleys() {
     let mut hand = Hand::new(vec![
         Placed::new(1, PartKind::Hook, 3.0, 8.0),

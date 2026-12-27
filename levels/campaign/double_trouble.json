@@ -1,0 +1,56 @@
+{
+  "format": 1,
+  "title": "Double Trouble",
+  "author": "Pablo Medina",
+  "objective": "Light the lamp and get the steel ball into the basket.",
+  "hint": "The outlet is a long way off, so the wire needs a stop on the way. Watch where the heavy ball comes to rest.",
+  "translations": {
+    "es": {
+      "title": "Doble problema",
+      "objective": "Enciende la lámpara y lleva la bola de acero a la canasta.",
+      "hint": "El enchufe queda muy lejos y el cable necesita una parada en el camino. Mira dónde se detiene la bola pesada."
+    }
+  },
+  "room": { "width": 22, "height": 12.375, "theme": "night" },
+  "machine": {
+    "parts": [
+      { "id": 1, "kind": "bowling_ball", "pos": [18.25, 9.58] },
+      { "id": 3, "kind": "wood_plank", "pos": [17, 8.5], "angle": 15, "length": 4 },
+      { "id": 4, "kind": "wood_plank", "pos": [12.25, 5], "angle": -15, "length": 4 },
+      { "id": 5, "kind": "brick_wall", "pos": [12.25, 0.25], "length": 2 },
+      { "id": 6, "kind": "brick_wall", "pos": [15.75, 0.25], "length": 2 },
+      { "id": 7, "kind": "ramp", "pos": [12.25, 1], "flip": true },
+      { "id": 8, "kind": "ramp", "pos": [15.75, 1] },
+      { "id": 9, "kind": "outlet", "pos": [21.5, 0.65] },
+      { "id": 10, "kind": "wood_plank", "pos": [5.5, 4.375], "length": 4 },
+      { "id": 11, "kind": "conveyor", "pos": [4.25, 8.55], "length": 4 },
+      { "id": 12, "kind": "steel_ball", "pos": [5.5, 9.15] },
+      { "id": 13, "kind": "basket", "pos": [1, 0.55] },
+      { "id": 14, "kind": "lamp", "pos": [8.5, 2.35] },
+      { "id": 15, "kind": "wood_plank", "pos": [8.5, 1.625], "length": 1.5 }
+    ]
+  },
+  "stock": [
+    { "item": { "part": "motor" }, "count": 1 },
+    { "item": { "part": "switch" }, "count": 1 },
+    { "item": { "part": "button" }, "count": 1 },
+    { "item": { "link": "belt" }, "count": 1 },
+    { "item": { "link": "wire" }, "count": 3 }
+  ],
+  "goals": [
+    { "type": "activate", "part": 14 },
+    { "type": "inside", "part": 12, "container": 13 }
+  ],
+  "solution": {
+    "parts": [
+      { "id": 101, "kind": "button", "pos": [14, 0.2] },
+      { "id": 102, "kind": "motor", "pos": [5, 5], "flip": true }
+    ],
+    "links": [
+      { "kind": "wire", "a": { "part": 9 }, "b": { "part": 101 } },
+      { "kind": "wire", "a": { "part": 101, "socket": 1 }, "b": { "part": 14 } },
+      { "kind": "wire", "a": { "part": 101, "socket": 1 }, "b": { "part": 102, "socket": 1 } },
+      { "kind": "belt", "a": { "part": 102 }, "b": { "part": 11 } }
+    ]
+  }
+}

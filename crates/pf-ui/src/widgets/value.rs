@@ -4,6 +4,7 @@ use crate::font::TextStyle;
 use crate::geom::{Axis, Rect};
 use crate::icons::Icon;
 use crate::id::Id;
+use crate::motion::Spring;
 use crate::ui::{Response, Sense, SoundCue, Ui};
 use glam::vec2;
 use pf_scene::Color;
@@ -56,7 +57,8 @@ impl<'a> Toggle<'a> {
                 SoundCue::ToggleOff
             });
         }
-        let on = ui.animate(id, 0, f32::from(*self.value), 18.0);
+        let on = ui.spring(id, 0, f32::from(*self.value), Spring::SNAPPY);
+        let held = ui.spring(id, 2, f32::from(response.held), Spring::SNAPPY);
         let hover = ui.animate(id, 1, f32::from(response.hovered || response.held), 16.0);
         let mut row = rect;
         let size = vec2(54.0, 30.0);
@@ -74,14 +76,16 @@ impl<'a> Toggle<'a> {
             let r = track.h * 0.5;
             ui.well(track, r);
             let lit = track.inset(2.0);
+            let glow = on.clamp(0.0, 1.0);
             ui.paint.gradient(
                 lit,
                 lit.h * 0.5,
-                t.accent_dark.alpha(on),
-                t.accent.alpha(on),
+                t.accent_dark.alpha(glow),
+                t.accent.alpha(glow),
             );
             let x = track.x + r + (track.w - 2.0 * r) * on;
-            knob(ui, vec2(x, track.center().y), r - 3.0, hover, false);
+            let radius = r - 3.0 + 1.5 * held;
+            knob(ui, vec2(x, track.center().y), radius, hover, false);
         });
         response
     }
@@ -253,6 +257,7 @@ impl<'a> Slider<'a> {
         // Stepped sliders glide between their positions.
         let shown = ui.animate(id, 0, fraction, if self.step > 0.0 { 35.0 } else { 90.0 });
         let hover = ui.animate(id, 1, f32::from(response.hovered || response.held), 16.0);
+        let held = ui.spring(id, 2, f32::from(response.held), Spring::BOUNCY);
 
         let t = ui.theme.clone();
         ui.faded(if self.enabled { 1.0 } else { 0.4 }, |ui| {
@@ -281,7 +286,7 @@ impl<'a> Slider<'a> {
                 ui.paint
                     .circle(vec2(x, y), KNOB + 7.0 * hover, t.accent.alpha(0.16 * hover));
             }
-            knob(ui, vec2(x, y), KNOB, hover, true);
+            knob(ui, vec2(x, y), KNOB + 2.5 * held, hover, true);
         });
         response
     }

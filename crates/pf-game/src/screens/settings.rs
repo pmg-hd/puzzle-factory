@@ -84,7 +84,7 @@ impl Screen for SettingsScreen {
                 area.cut_bottom(8.0);
                 let s = &mut core.settings;
                 let rows = match self.tab {
-                    0 => 2 + usize::from(!ANDROID),
+                    0 => 3 + usize::from(!ANDROID),
                     1 => 3,
                     // The display sets the pace of a phone anyway.
                     _ => 4 + usize::from(!ANDROID),
@@ -118,6 +118,11 @@ impl Screen for SettingsScreen {
                                 s.ui_scale = size;
                                 self.ui_scale = None;
                             }
+                            let row = rows.next(ROW);
+                            marks.push(("reduce-motion", row));
+                            Toggle::new("reduce motion", &mut s.reduce_motion)
+                                .label(t("settings.reduce_motion"))
+                                .show(ui, row);
                             if !ANDROID {
                                 Toggle::new("fullscreen", &mut s.fullscreen)
                                     .label(t("settings.fullscreen"))

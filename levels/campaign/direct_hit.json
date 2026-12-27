@@ -1,0 +1,41 @@
+{
+  "format": 1,
+  "title": "Direct Hit",
+  "author": "Pablo Medina",
+  "objective": "Launch the tennis ball into the marked area and ring the bell.",
+  "hint": "A candle can light the fuse of the cannon. One good shot does both jobs, and the ball flies in a high arc.",
+  "translations": {
+    "es": {
+      "title": "Blanco perfecto",
+      "objective": "Lanza la pelota de tenis hasta la zona marcada y haz sonar la campana.",
+      "hint": "Una vela puede encender la mecha del cañón. Un buen disparo hace las dos cosas, y la bala vuela en un arco alto."
+    }
+  },
+  "room": { "width": 20, "height": 11.25, "theme": "workshop" },
+  "machine": {
+    "parts": [
+      { "id": 1, "kind": "wood_plank", "pos": [3, 1.875], "length": 5 },
+      { "id": 2, "kind": "brick_wall", "pos": [12, 2.25], "angle": 90, "length": 4.5 },
+      { "id": 3, "kind": "crate", "pos": [12, 4.9] },
+      { "id": 4, "kind": "crate", "pos": [12, 5.7] },
+      { "id": 5, "kind": "brick_wall", "pos": [16.75, 0.25], "length": 4 },
+      { "id": 6, "kind": "seesaw", "pos": [16.75, 1], "flip": true },
+      { "id": 7, "kind": "tennis_ball", "pos": [18.25, 1.4] },
+      { "id": 9, "kind": "bell", "pos": [13.25, 0.5] }
+    ]
+  },
+  "stock": [
+    { "item": { "part": "candle" }, "count": 1 },
+    { "item": { "part": "cannon" }, "count": 1 }
+  ],
+  "goals": [
+    { "type": "reach", "part": 7, "min": [14, 3], "max": [19, 7] },
+    { "type": "activate", "part": 9 }
+  ],
+  "solution": {
+    "parts": [
+      { "id": 101, "kind": "candle", "pos": [2.5, 2.45] },
+      { "id": 102, "kind": "cannon", "pos": [3.5, 2.6] }
+    ]
+  }
+}

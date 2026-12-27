@@ -193,8 +193,8 @@ padding. The game finds the marker anywhere in a message and ignores line breaks
 
 ## Campaign index
 
-`levels/campaign/index.json` lists the chapters in order. Levels are named by
-file, without the extension:
+`levels/campaign/index.json` lists the chapters and their levels in order. Levels are
+named by file, without the extension:
 
 ```json
 {
@@ -204,11 +204,13 @@ file, without the extension:
       "title": "The Workshop",
       "translations": { "es": "El taller" },
       "theme": "workshop",
-      "levels": ["01_mind_the_gap", "02_over_the_wall"]
+      "levels": ["mind_the_gap", "over_the_wall"]
     }
   ]
 }
 ```
 
-The number in front only keeps the files sorted. Progress is stored under the
-rest of the name, so levels can be renumbered but should not be renamed.
+The number that players see is the place in this list, so a level can be moved or added
+anywhere. Progress and unfinished machines are stored under the name of the file, which
+therefore must never change once it was published. Chapters may have any number of
+levels.

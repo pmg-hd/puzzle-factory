@@ -5,6 +5,7 @@ use crate::font::TextStyle;
 use crate::geom::Rect;
 use crate::icons::Icon;
 use crate::id::Id;
+use crate::motion::Spring;
 use crate::ui::{Response, Sense, SoundCue, Ui};
 use glam::vec2;
 use pf_scene::Color;
@@ -129,7 +130,13 @@ impl<'a> Button<'a> {
             Some(id) => ui.claim(id),
             None => ui.claim(("button", self.text)),
         };
-        let look = key(ui, id, rect, self.kind, self.enabled, self.selected, None);
+        let (response, scale) = touch(ui, id, rect, self.enabled);
+        ui.zoomed(rect.center(), scale, |ui| self.draw(ui, response, rect));
+        response
+    }
+
+    fn draw(self, ui: &mut Ui, response: Response, rect: Rect) {
+        let look = key(ui, response, self.kind, self.enabled, self.selected, None);
         let style = self.style(rect.h).color(look.ink);
         let face = look.face;
         let icon_size = style.size * 1.3;
@@ -137,7 +144,7 @@ impl<'a> Button<'a> {
         let inner = face.inset_xy(pad, 0.0);
         let Some(icon) = self.icon else {
             ui.label(inner, self.text, style.centered());
-            return look.response;
+            return;
         };
         let gap = if self.text.is_empty() {
             0.0
@@ -160,7 +167,6 @@ impl<'a> Button<'a> {
             ui.paint
                 .text_layout(text_box(left + icon_size + gap), &text, &style);
         }
-        look.response
     }
 }
 
@@ -223,35 +229,52 @@ impl<'a> IconButton<'a> {
             None => ui.claim(("icon button", self.tooltip)),
         };
         let radius = self.round.then_some((rect.h - TRAVEL) * 0.5);
-        let look = key(ui, id, rect, self.kind, self.enabled, self.selected, radius);
-        let size = (rect.w.min(rect.h) * 0.5).clamp(14.0, 40.0);
-        ui.paint.icon(self.icon, look.face, size, look.ink);
-        ui.tooltip(&look.response, self.tooltip);
-        look.response
+        let (response, scale) = touch(ui, id, rect, self.enabled);
+        ui.zoomed(rect.center(), scale, |ui| {
+            let look = key(ui, response, self.kind, self.enabled, self.selected, radius);
+            let size = (rect.w.min(rect.h) * 0.5).clamp(14.0, 40.0);
+            ui.paint.icon(self.icon, look.face, size, look.ink);
+        });
+        ui.tooltip(&response, self.tooltip);
+        response
     }
 }
 
+/// Handles the interaction of a button. The second value is its size: it gives
+/// way under the finger and springs back.
+fn touch(ui: &mut Ui, id: Id, rect: Rect, enabled: bool) -> (Response, f32) {
+    /// How much smaller a button gets, in logical pixels.
+    const GIVE: f32 = 5.0;
+    let response = ui.interact(id, rect, if enabled { Sense::Click } else { Sense::Hover });
+    if response.clicked {
+        ui.cue(SoundCue::Click);
+    }
+    let spring = if response.held {
+        Spring::SNAPPY
+    } else {
+        Spring::BOUNCY
+    };
+    let squeeze = ui.spring(id, 3, f32::from(response.held), spring);
+    let give = (GIVE / rect.w.max(rect.h).max(1.0)).min(0.09);
+    (response, 1.0 - give * squeeze)
+}
+
 struct KeyLook {
-    response: Response,
     /// Where the content goes; moves with the key.
     face: Rect,
     ink: Color,
 }
 
-/// Draws the body of a button and handles its interaction.
+/// Draws the body of a button.
 fn key(
     ui: &mut Ui,
-    id: Id,
-    rect: Rect,
+    response: Response,
     kind: ButtonKind,
     enabled: bool,
     selected: bool,
     radius: Option<f32>,
 ) -> KeyLook {
-    let response = ui.interact(id, rect, if enabled { Sense::Click } else { Sense::Hover });
-    if response.clicked {
-        ui.cue(SoundCue::Click);
-    }
+    let Response { id, rect, .. } = response;
     let hover = ui.animate(id, 0, f32::from(response.hovered && enabled), 16.0);
     let press = ui.animate(
         id,
@@ -260,6 +283,9 @@ fn key(
         if response.held { 45.0 } else { 14.0 },
     );
     let glow = ui.animate(id, 2, f32::from(selected), 14.0);
+    // One button may turn into another, as Start into Stop.
+    let brass = ui.animate(id, 4, f32::from(kind == ButtonKind::Primary), 14.0);
+    let red = ui.animate(id, 5, f32::from(kind == ButtonKind::Danger), 14.0);
     let t = ui.theme.clone();
     let radius = radius.unwrap_or(t.radius_control.min(rect.h * 0.3));
 
@@ -276,30 +302,22 @@ fn key(
             t.text_faint.alpha(0.6)
         };
         let face = rect.translate(vec2(0.0, press));
-        return KeyLook {
-            response,
-            face,
-            ink,
-        };
+        return KeyLook { face, ink };
     }
 
-    let (top, bottom, lip, ink) = match kind {
-        ButtonKind::Primary => (
-            t.accent_light.mix(t.accent, 0.35),
-            t.accent_dark,
-            t.accent_lip,
-            t.on_accent,
-        ),
-        ButtonKind::Danger => (t.danger, t.danger_dark, t.danger_lip, Color::hex(0xfff3ee)),
-        _ => (t.raised_top, t.raised_bottom, t.raised_lip, t.text),
+    let blend = |neutral: Color, primary: Color, danger: Color| {
+        neutral.mix(primary, brass).mix(danger, red)
     };
+    let top = blend(t.raised_top, t.accent_light.mix(t.accent, 0.35), t.danger);
+    let bottom = blend(t.raised_bottom, t.accent_dark, t.danger_dark);
+    let lip = blend(t.raised_lip, t.accent_lip, t.danger_lip);
+    let ink = blend(t.text, t.on_accent, Color::hex(0xfff3ee));
     if !enabled {
         // A dead key: flush with the panel, with no travel left.
         let face = rect.inset_ltrb(0.0, TRAVEL * 0.5, 0.0, TRAVEL * 0.5);
         ui.paint.rect(face, radius, t.raised_bottom.alpha(0.45));
         ui.paint.border(face, radius, 1.0, Color::WHITE.alpha(0.05));
         return KeyLook {
-            response,
             face,
             ink: t.text_faint.alpha(0.75),
         };
@@ -348,19 +366,11 @@ fn key(
         face.w - radius * 1.6,
         1.0,
     );
-    let strength = if kind == ButtonKind::Secondary {
-        0.14
-    } else {
-        0.42
-    };
+    let strength = 0.14 + 0.28 * brass.max(red);
     ui.paint.rect(
         shine,
         0.5,
         Color::WHITE.alpha(strength * (1.0 - 0.7 * press)),
     );
-    KeyLook {
-        response,
-        face,
-        ink,
-    }
+    KeyLook { face, ink }
 }

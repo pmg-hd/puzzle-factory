@@ -11,7 +11,7 @@
       "hint": "Un golpe enciende la linterna. Apúntala al panel solar para dar corriente al motor."
     }
   },
-  "room": { "width": 20, "height": 11.25, "theme": "factory" },
+  "room": { "width": 20, "height": 11.25, "theme": "loft" },
   "machine": {
     "parts": [
       { "id": 1, "kind": "steel_ball", "pos": [1.25, 8.21] },

@@ -6,7 +6,8 @@
 //!
 //! Every theme goes through the phases of a level: building, running with more
 //! and more action, goals, the fanfare and back. A text file next to each WAV
-//! lists what happens when.
+//! lists what happens when. `THEME_start_stop.wav` is one short attempt: building,
+//! Start, running with a goal on the way, Stop, building.
 
 use anyhow::{Context, Result, ensure};
 use pf_audio::{
@@ -109,6 +110,41 @@ fn theme_tour(recorder: &mut Recorder, handle: &AudioHandle, theme: MusicTheme) 
     set(recorder, MusicPhase::Build, 0.0, 0.0, 10.0);
 }
 
+/// One attempt, with the clicks of the two buttons.
+fn start_stop(recorder: &mut Recorder, handle: &AudioHandle, theme: MusicTheme) {
+    let set = |phase, intensity, progress| {
+        handle.set_music(MusicState {
+            theme,
+            phase,
+            intensity,
+            progress,
+        });
+    };
+    recorder.note("building");
+    set(MusicPhase::Build, 0.3, 0.0);
+    recorder.run(6.3);
+    recorder.note("Start");
+    handle.play(Sfx::MachineStart, Play::default());
+    for (seconds, intensity, progress) in [
+        (3.0, 0.1, 0.0),
+        (3.5, 0.5, 0.0),
+        (4.0, 0.7, 0.5),
+        (4.5, 1.0, 0.5),
+    ] {
+        if progress > 0.0 && intensity < 1.0 {
+            recorder.note("a goal is met");
+            handle.stinger(Stinger::GoalMet);
+        }
+        recorder.note(&format!("intensity {intensity} progress {progress}"));
+        set(MusicPhase::Run, intensity, progress);
+        recorder.run(seconds);
+    }
+    recorder.note("Stop");
+    handle.play(Sfx::MachineStop, Play::default());
+    set(MusicPhase::Build, 0.3, 0.0);
+    recorder.run(6.7);
+}
+
 fn sfx_tour(recorder: &mut Recorder, handle: &AudioHandle) {
     for sfx in Sfx::all() {
         recorder.note(&sfx.name());
@@ -181,12 +217,12 @@ fn main() -> Result<()> {
     sfx_tour(&mut recorder, &handle);
     recorder.save(&out.join("sfx.wav"))?;
 
-    // Music alone, at the level of the game.
-    handle.set_volumes(Volumes {
-        sfx: 0.0,
-        ..Volumes::default()
-    });
     for theme in MusicTheme::ALL {
+        // Music alone, at the level of the game.
+        handle.set_volumes(Volumes {
+            sfx: 0.0,
+            ..Volumes::default()
+        });
         handle.set_music(MusicState {
             theme,
             phase: MusicPhase::Menu,
@@ -204,6 +240,12 @@ fn main() -> Result<()> {
         );
         theme_tour(&mut recorder, &handle, theme);
         recorder.save(&out.join(format!("{theme:?}.wav").to_lowercase()))?;
+        // Lets the building phase settle.
+        recorder.run(4.0);
+        recorder.samples.clear();
+        handle.set_volumes(Volumes::default());
+        start_stop(&mut recorder, &handle, theme);
+        recorder.save(&out.join(format!("{theme:?}_start_stop.wav").to_lowercase()))?;
     }
     Ok(())
 }

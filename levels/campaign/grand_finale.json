@@ -1,0 +1,73 @@
+{
+  "format": 1,
+  "title": "Grand Finale",
+  "author": "Pablo Medina",
+  "objective": "Launch the rocket and ring the bell to close the workshop.",
+  "hint": "Follow the power: hamster, gears, generator, lamp. One hot beam can do two things on its way. Then the button takes over.",
+  "translations": {
+    "es": {
+      "title": "Gran final",
+      "objective": "Lanza el cohete y haz sonar la campana para cerrar el taller.",
+      "hint": "Sigue la energía: hámster, engranajes, generador, lámpara. Un rayo ardiente puede hacer dos cosas en su camino. Después le toca al botón."
+    }
+  },
+  "room": { "width": 20, "height": 11.25, "theme": "night" },
+  "machine": {
+    "parts": [
+      { "id": 1, "kind": "bowling_ball", "pos": [7.25, 10.29] },
+      { "id": 2, "kind": "wood_plank", "pos": [6.25, 9.45], "angle": 15, "length": 3.5 },
+      { "id": 3, "kind": "hamster_wheel", "pos": [3.5, 6.9] },
+      { "id": 4, "kind": "wood_plank", "pos": [3.5, 5.875], "length": 2 },
+      { "id": 5, "kind": "large_gear", "pos": [1.25, 1.15] },
+      { "id": 6, "kind": "generator", "pos": [4.75, 1] },
+      { "id": 7, "kind": "brick_wall", "pos": [4.75, 0.25], "length": 2 },
+      { "id": 8, "kind": "lamp", "pos": [6.25, 5.1] },
+      { "id": 9, "kind": "wood_plank", "pos": [7, 4.375], "length": 3 },
+      { "id": 10, "kind": "hook", "pos": [9.5, 9.85] },
+      { "id": 11, "kind": "steel_beam", "pos": [9.5, 10.2], "length": 2 },
+      { "id": 12, "kind": "weight", "pos": [9.5, 2.15] },
+      { "id": 13, "kind": "button", "pos": [9.5, 0.2] },
+      { "id": 14, "kind": "brick_wall", "pos": [8.75, 1.25], "angle": 90, "length": 2.5 },
+      { "id": 15, "kind": "brick_wall", "pos": [10.25, 1.25], "angle": 90, "length": 2.5 },
+      { "id": 16, "kind": "rocket", "pos": [11, 6.2] },
+      { "id": 17, "kind": "steel_beam", "pos": [11, 5.35], "length": 1 },
+      { "id": 18, "kind": "outlet", "pos": [19.25, 1.15] },
+      { "id": 19, "kind": "motor", "pos": [18, 4.25], "flip": true },
+      { "id": 20, "kind": "wood_plank", "pos": [18, 3.625], "length": 2 },
+      { "id": 21, "kind": "conveyor", "pos": [17.25, 7.55], "length": 3 },
+      { "id": 22, "kind": "bowling_ball", "pos": [18.25, 8.27] },
+      { "id": 23, "kind": "seesaw", "pos": [13.25, 1] },
+      { "id": 24, "kind": "brick_wall", "pos": [13.25, 0.25], "length": 4 },
+      { "id": 25, "kind": "basketball", "pos": [11.75, 1.6] },
+      { "id": 26, "kind": "bell", "pos": [13, 4.75] },
+      { "id": 27, "kind": "wood_plank", "pos": [13, 5.375], "length": 2 }
+    ],
+    "links": [
+      { "kind": "rope", "a": { "part": 10 }, "b": { "part": 12 } },
+      { "kind": "belt", "a": { "part": 5 }, "b": { "part": 6 } },
+      { "kind": "wire", "a": { "part": 13, "socket": 1 }, "b": { "part": 19, "socket": 1 } }
+    ]
+  },
+  "stock": [
+    { "item": { "part": "small_gear" }, "count": 1 },
+    { "item": { "part": "magnifier" }, "count": 1 },
+    { "item": { "link": "belt" }, "count": 2 },
+    { "item": { "link": "wire" }, "count": 2 }
+  ],
+  "goals": [
+    { "type": "destroy", "part": 16 },
+    { "type": "activate", "part": 26 }
+  ],
+  "solution": {
+    "parts": [
+      { "id": 101, "kind": "small_gear", "pos": [2.2, 2.11] },
+      { "id": 102, "kind": "magnifier", "pos": [7.75, 5.2] }
+    ],
+    "links": [
+      { "kind": "belt", "a": { "part": 3 }, "b": { "part": 101 } },
+      { "kind": "wire", "a": { "part": 6, "socket": 1 }, "b": { "part": 8 } },
+      { "kind": "wire", "a": { "part": 18 }, "b": { "part": 13 } },
+      { "kind": "belt", "a": { "part": 19 }, "b": { "part": 21 } }
+    ]
+  }
+}

@@ -1,0 +1,46 @@
+{
+  "format": 1,
+  "title": "Blast Open",
+  "author": "Pablo Medina",
+  "objective": "Get the bowling ball into the basket.",
+  "hint": "Dynamite clears walls, but it takes everything made of wood along. Steel does not mind.",
+  "translations": {
+    "es": {
+      "title": "A lo grande",
+      "objective": "Lleva la bola de bolos a la canasta.",
+      "hint": "La dinamita despeja muros, pero también se lleva todo lo que es de madera. Al acero no le hace nada."
+    }
+  },
+  "room": { "width": 20, "height": 11.25, "theme": "factory" },
+  "machine": {
+    "parts": [
+      { "id": 1, "kind": "steel_ball", "pos": [9.05, 10.21] },
+      { "id": 2, "kind": "wood_plank", "pos": [7.55, 9.4], "angle": 15, "length": 4 },
+      { "id": 3, "kind": "flashlight", "pos": [5.25, 8.25], "angle": -45 },
+      { "id": 4, "kind": "steel_beam", "pos": [6.5, 5.8], "length": 1.5 },
+      { "id": 5, "kind": "steel_beam", "pos": [4.25, 4.95], "angle": -15, "length": 4 },
+      { "id": 6, "kind": "bowling_ball", "pos": [3.5, 5.75] },
+      { "id": 7, "kind": "steel_beam", "pos": [8, 3.85], "length": 3 },
+      { "id": 8, "kind": "brick_wall", "pos": [6.9, 4.5], "angle": 90, "length": 1 },
+      { "id": 11, "kind": "steel_beam", "pos": [14.25, 3], "angle": -15, "length": 3 },
+      { "id": 9, "kind": "basket", "pos": [17.5, 0.55] },
+      { "id": 10, "kind": "brick_wall", "pos": [18.5, 1.5], "angle": 90, "length": 3 }
+    ]
+  },
+  "stock": [
+    { "item": { "part": "magnifier" }, "count": 1 },
+    { "item": { "part": "dynamite" }, "count": 1 },
+    { "item": { "part": "wood_plank" }, "count": 1 },
+    { "item": { "part": "steel_beam" }, "count": 1 }
+  ],
+  "goals": [
+    { "type": "inside", "part": 6, "container": 9 }
+  ],
+  "solution": {
+    "parts": [
+      { "id": 101, "kind": "dynamite", "pos": [8.75, 4.45] },
+      { "id": 102, "kind": "magnifier", "pos": [6.5, 6.65] },
+      { "id": 103, "kind": "steel_beam", "pos": [11.25, 3.65] }
+    ]
+  }
+}

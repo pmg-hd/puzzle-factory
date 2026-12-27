@@ -1,0 +1,51 @@
+{
+  "format": 1,
+  "title": "Sorting Office",
+  "author": "Pablo Medina",
+  "objective": "Sort the balls: steel into the left basket, tennis into the right one.",
+  "hint": "Everything falls off the belt at the same place. Something there has to tell light from heavy.",
+  "translations": {
+    "es": {
+      "title": "Clasificación",
+      "objective": "Separa las bolas: las de acero a la canasta izquierda y las de tenis a la derecha.",
+      "hint": "Todo cae de la cinta en el mismo lugar. Allí hace falta algo que distinga lo ligero de lo pesado."
+    }
+  },
+  "room": { "width": 15, "height": 8.5, "theme": "factory" },
+  "machine": {
+    "parts": [
+      { "id": 1, "kind": "conveyor", "pos": [5, 6.55], "length": 6 },
+      { "id": 2, "kind": "steel_ball", "pos": [7.25, 7.1] },
+      { "id": 3, "kind": "tennis_ball", "pos": [6.25, 7.05] },
+      { "id": 4, "kind": "steel_ball", "pos": [5.25, 7.1] },
+      { "id": 5, "kind": "tennis_ball", "pos": [4.25, 7.05] },
+      { "id": 6, "kind": "outlet", "pos": [1.5, 3.9] },
+      { "id": 7, "kind": "wood_plank", "pos": [5.75, 3.875], "length": 4.5 },
+      { "id": 8, "kind": "basket", "pos": [9, 0.55] },
+      { "id": 9, "kind": "basket", "pos": [13.5, 0.55] },
+      { "id": 10, "kind": "wood_plank", "pos": [11.25, 2], "angle": -15, "length": 3 },
+      { "id": 12, "kind": "brick_wall", "pos": [14.5, 2.25], "angle": 90, "length": 4.5 }
+    ]
+  },
+  "stock": [
+    { "item": { "part": "fan" }, "count": 1 },
+    { "item": { "part": "motor" }, "count": 1 },
+    { "item": { "link": "belt" }, "count": 1 },
+    { "item": { "link": "wire" }, "count": 2 }
+  ],
+  "goals": [
+    { "type": "collect", "kind": "steel_ball", "count": 2, "container": 8 },
+    { "type": "collect", "kind": "tennis_ball", "count": 2, "container": 9 }
+  ],
+  "solution": {
+    "parts": [
+      { "id": 101, "kind": "fan", "pos": [7.25, 4.75] },
+      { "id": 102, "kind": "motor", "pos": [4.5, 4.5] }
+    ],
+    "links": [
+      { "kind": "wire", "a": { "part": 6 }, "b": { "part": 101 } },
+      { "kind": "wire", "a": { "part": 6 }, "b": { "part": 102, "socket": 1 } },
+      { "kind": "belt", "a": { "part": 102 }, "b": { "part": 1 } }
+    ]
+  }
+}

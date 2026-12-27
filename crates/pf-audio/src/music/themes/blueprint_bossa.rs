@@ -2,9 +2,10 @@
 
 use crate::music::MusicTheme;
 use crate::music::arrange::{Part, fifth, guide_line, harmonise, in_octave, voice_lead};
+use crate::music::drums::{Drum, DrumScore, LIGHT, Piece, RUN, Source};
 use crate::music::notation::{chords, melody};
 use crate::music::score::{
-    BEATS_PER_BAR, Layer, Score, arpeggio, comp, kit, nylon, reed, vibes, woodblock,
+    BEATS_PER_BAR, Layer, Score, arpeggio, comp, nylon, reed, vibes, woodblock,
 };
 use anyhow::Result;
 use tono_core::catalog::{Bass, Brass, ElectricPiano, Flute, Mallets, Strings};
@@ -64,19 +65,6 @@ pub fn score() -> Result<Score> {
         }
     }
 
-    let mut drums = Part::new(kit(), -29.0, 0.12);
-    let mut rim = Part::new(kit().pan(-0.25), -36.5, 0.25);
-    let mut shaker = Part::new(kit().pan(0.35), -42.0, 0.08);
-    for bar in 0..BARS {
-        drums.drum(bar, 36, "x..o x..o");
-        if bar % 8 == 7 {
-            drums.drum(bar, 47, ".... ..o. .... x.o-");
-            drums.drum(bar, 43, ".... .... ..o. ....");
-        }
-        rim.drum(bar, 37, if bar % 2 == 0 { "x..x..x." } else { "..x..x.." });
-        shaker.drum(bar, 42, "x-o-x-o- x-o-x-oo");
-    }
-
     let flute = Part::new(Flute::concert().pan(0.05), -26.0, 0.4).melody(&lead, 0.78, 0.97, 0);
     let shadow = Part::new(vibes().pan(0.2), -31.0, 0.4).melody(&lead, 0.62, 1.0, 0);
 
@@ -119,13 +107,6 @@ pub fn score() -> Result<Score> {
             },
         );
     }
-    let mut cabasa = Part::new(kit().pan(-0.35), -46.0, 0.1);
-    for bar in 0..BARS {
-        cabasa.drum(bar, 42, "-xo- xo-x -xo- xo-x");
-        if bar % 2 == 1 {
-            cabasa.drum(bar, 46, ".......o");
-        }
-    }
     let answers = arpeggio(
         Part::new(vibes().pan(-0.1), -34.0, 0.35),
         &chords,
@@ -148,11 +129,6 @@ pub fn score() -> Result<Score> {
             parts: vec![rhodes, strum, bass],
         },
         Layer {
-            name: "rhythm",
-            enter: 0.3,
-            parts: vec![drums, rim, shaker],
-        },
-        Layer {
             name: "lead",
             enter: 0.35,
             parts: vec![flute, shadow, breath],
@@ -165,7 +141,7 @@ pub fn score() -> Result<Score> {
         Layer {
             name: "extra",
             enter: 0.75,
-            parts: vec![agogo, cabasa, answers],
+            parts: vec![agogo, answers],
         },
         Layer {
             name: "triumph",
@@ -181,6 +157,125 @@ pub fn score() -> Result<Score> {
         lead,
         tonic: 7,
         minor: false,
+        drums: drums()?,
         layers,
     })
+}
+
+/// Hands and sticks: a surdo-like kick, the rim plays the clave, a shaker runs
+/// through, and congas talk back. With more to do it leans towards samba.
+fn drums() -> Result<DrumScore> {
+    use Drum::{Conga, Crash, Ghost, Hat, HighTom, Kick, LowTom, OpenHat, Rim, Shaker, Slap};
+    let kit = vec![
+        Piece::acoustic(Kick, 36, -12.0)
+            .ring(0.12)
+            .drive(3.0)
+            .room(0.05),
+        Piece::acoustic(Rim, 37, -5.5)
+            .pan(-0.25)
+            .room(0.22)
+            .takes(3),
+        Piece::new(Shaker, Source::Shaker, -9.5)
+            .pan(0.4)
+            .room(0.06)
+            .takes(3),
+        Piece::new(Conga, Source::Skin(228.0), -8.5)
+            .pan(0.25)
+            .drive(1.6)
+            .room(0.18)
+            .takes(2),
+        Piece::new(LowTom, Source::Skin(152.0), -9.0)
+            .pan(0.35)
+            .drive(2.2)
+            .room(0.18),
+        Piece::new(Slap, Source::SkinSlap(228.0), -7.0)
+            .pan(0.25)
+            .room(0.2)
+            .takes(2),
+        Piece::new(HighTom, Source::Skin(342.0), -9.0)
+            .pan(-0.3)
+            .drive(1.6)
+            .room(0.2),
+        Piece::new(Ghost, Source::BrushTap, -11.5)
+            .pan(-0.1)
+            .takes(3),
+        Piece::acoustic(Hat, 42, -15.5).pan(-0.35).takes(3),
+        Piece::acoustic(OpenHat, 46, -15.5).pan(-0.35).ring(0.12),
+        Piece::acoustic(Crash, 51, -13.5)
+            .pan(-0.2)
+            .ring(0.5)
+            .room(0.2),
+    ];
+    DrumScore::new(BARS, 0.5, 0.5, kit)
+        .lane(Kick, LIGHT, &["x..o x..o"])?
+        .lane(Rim, LIGHT, &["x..x..x.", "..x..x.."])?
+        .lane_in(Shaker, LIGHT..RUN, 0..BARS, &["x-o-x-o- x-o-x-oo"])?
+        .lane(Shaker, RUN, &["x-ox x-ox x-ox x-ox", "x-ox x-ox x-ox xoxo"])?
+        // The congas answer the clave.
+        .lane(Slap, RUN, &["....x... ........", "....x... ....-..."])?
+        .lane(Conga, RUN, &["-... ..-. .... x.x.", "-... ..-. ..o. x.x."])?
+        .lane(LowTom, RUN, &["........ ........", "........ x..o...."])?
+        // Brushes stir up the choruses.
+        .lane_in(Ghost, 0.5..2.0, 16..BARS, &["-.o- -.o- -.o- -.oo"])?
+        .lane(Ghost, 0.62, &["o.-x -.x- o.-x -.xo"])?
+        .lane(Hat, 0.7, &["-xo- xo-x -xo- xo-x"])?
+        .lane(OpenHat, 0.7, &["........", ".......o"])?
+        .lane(
+            HighTom,
+            0.78,
+            &["...o .... ..o. ....", ".... .... .... ...."],
+        )?
+        .small_fill(
+            2,
+            &[
+                (Conga, ".... .... x.xx ...."),
+                (LowTom, ".... .... .... x.x."),
+                (Shaker, ".... .... xoxo xoxo"),
+                (Kick, ".... .... x.....o."),
+            ],
+        )?
+        .small_fill(
+            1,
+            &[
+                (HighTom, ".... .... .... xx.."),
+                (Conga, ".... .... .... ..x."),
+                (LowTom, ".... .... .... ...X"),
+            ],
+        )?
+        .big_fill(
+            3,
+            &[
+                (HighTom, ".... X.xx .... ...."),
+                (Conga, ".... .... X.xx .x.."),
+                (LowTom, ".... .... .... X.xX"),
+                (Shaker, ".... xoxo xoxo xoxx"),
+                (Kick, ".... x..o x..o x..o"),
+            ],
+        )?
+        .big_fill(
+            2,
+            &[
+                (Rim, ".... .... x.xx .xx."),
+                (HighTom, ".... .... .x.. x..x"),
+                (LowTom, ".... .... x... ..X."),
+                (Shaker, ".... .... xoxo xoxx"),
+                (Kick, ".... .... x..o x..o"),
+            ],
+        )?
+        .entry(
+            &[
+                (HighTom, "x.x. ...."),
+                (Conga, "...x x.x."),
+                (LowTom, ".... ...X"),
+                (Shaker, "xoxo xoxX"),
+            ],
+            &[(Kick, 1.0), (Crash, 0.8), (Rim, 0.9)],
+        )?
+        .ending(&[
+            (HighTom, "x... ."),
+            (Conga, ".xx. ."),
+            (LowTom, "...x X"),
+            (Rim, ".... X"),
+            (Kick, ".... X"),
+        ])
 }

@@ -165,7 +165,7 @@ All files are JSON in the folder that SDL recommends:
 | File | Content |
 | --- | --- |
 | `settings.json` | Settings, place of the window, tips already read |
-| `progress.json` | Stars by level |
+| `progress.json` | Stars by level, and which levels were open once and stay it |
 | `machines/<level>.json` | What the player built in a level |
 | `levels/<name>.json` | The player's own levels, in the [level format](LEVEL_FORMAT.md) |
 | `unsaved.json` | Work in the editor that was not saved yet; a second game that runs at the same time uses `unsaved-2.json`. The `.lock` files next to them tell which ones are in use |
@@ -193,6 +193,30 @@ Interface textures are atlases that the game renders itself:
   in the level selection. `Pictures` makes them when they are first needed, one per
   frame, and gives the cell that was not used for longest to the next one.
 * Glyphs are rasterised by `pf-ui` when they are first used and uploaded in parts.
+
+## Movement of the interface
+
+`pf-ui/src/motion.rs` has all that widgets and screens need to come, go and answer:
+
+* `Ui::animate` eases and `Ui::spring` swings a value of a widget to its target,
+  `bump` answers a change, `appear`, `entrance` and `stagger` let things and lists
+  come in. State is kept by `Id` and slot, follows the clock and not the number of
+  frames, and starts anew when a widget was not shown in the frame before.
+* `Ui::moved`, `zoomed` and `placed` transform the finished quads of what is drawn
+  inside. Text and icons keep the glyphs of their real size, so growing something
+  never fills the atlas, and the pointer always finds widgets where they end up.
+* Every movement ends. `Ui::is_moving` tells whether something is on its way, which
+  asks for full speed (see Pace); after that the quads stay the same.
+* `Motion` says how much moves. The setting "Reduce motion" turns everything into
+  short fades, and `Motion::Off` shows at once how it ends, for pictures and tests.
+* `Game` fades from screen to screen with `Ui::set_presence` where the scene stays,
+  and through black where it changes.
+
+`screens/intro.rs` announces a level: name, objective and one medal per goal over the
+darkened room, with a light that flies to the place of each goal. How long it stays
+depends on the text. Then everything flies to its place in the bar. It has nothing to
+touch, so a press reaches whatever is below and only sends the announcement away
+sooner. It comes when a level is opened, and when the objective in the bar is touched.
 
 ## Languages
 
@@ -246,6 +270,7 @@ The command line of the game exists for screenshots and tests:
 | `--frames N` | Frames to run, 60 per second in a picture; then quits |
 | `--script FILE` | Plays scripted input, see below |
 | `--lang CODE`, `--quality low\|medium\|high` | Instead of the player's settings |
+| `--motion` | Shows the movements of the interface and the announcement of a level also with `--shot`, `--script` or `--frames`, which otherwise show at once how they end |
 | `--touch`, `--scale X`, `--insets L,T,R,B` | Look as on a phone: touch interface, interface scale, borders to leave free |
 | `--windowed`, `--fullscreen` | Instead of the player's setting |
 | `--data FOLDER` | Another save folder. With `--shot`, nothing is read or saved without it |
@@ -257,6 +282,10 @@ cargo run --release -- --shot level.png --level 5 --solution --run --frames 200
 
 A picture needs a Vulkan driver but no display. Software Vulkan such as Mesa's
 lavapipe is enough.
+
+Without `--shot` a script plays in a window at the speed of the display. With it, each
+frame is a sixtieth of a second, so a film of the announcement of a level needs
+`--shot end.png --motion --script film.txt` and a script full of `shot` and `wait`.
 
 A script has one command per line: `tap`, `drag`, `move`, `down`, `up`, `key`,
 `text`, `wheel`, `hold shift`, `release shift`, `paste`, `wait` and `shot`. A place
