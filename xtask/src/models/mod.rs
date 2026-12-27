@@ -58,7 +58,7 @@ const PART: Recipe = Recipe {
 };
 
 /// Has to agree with [`model_file::atlas`].
-const RECIPES: [Recipe; 16] = [
+const RECIPES: [Recipe; 17] = [
     Recipe {
         name: "lantern",
         cell: [0, 0, 512, 512],
@@ -116,10 +116,16 @@ const RECIPES: [Recipe; 16] = [
     },
     Recipe {
         name: "phonograph",
-        cell: [512, 512, 512, 512],
+        cell: [512, 512, 512, 256],
         triangles: [5000, 1300],
         saturation: 0.75,
         ..DECOR
+    },
+    Recipe {
+        name: "cat",
+        cell: [512, 768, 512, 256],
+        triangles: [6000, 1800],
+        ..PART
     },
     Recipe {
         name: "guitar",

@@ -105,7 +105,7 @@ pub fn build(
         Mirror => Box::new(mirror::Mirror::build(library)),
         Electromagnet => Box::new(electromagnet::Electromagnet::build(library)),
         Timer => Box::new(timer::Timer::build(library)),
-        RobotCat => Box::new(cat::RobotCat::build(library)),
+        RobotCat => Box::new(cat::RobotCat::build(library, assets)),
     }
 }
 

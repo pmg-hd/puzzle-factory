@@ -23,7 +23,7 @@ const VERTEX_BYTES: usize = 20;
 pub fn atlas(name: &str) -> Option<TextureId> {
     Some(match name {
         "lantern" | "bench" | "radio" | "toolbox" => TextureId::Props,
-        "glove" | "hamster" | "plant" | "phonograph" => TextureId::Props2,
+        "glove" | "hamster" | "plant" | "phonograph" | "cat" => TextureId::Props2,
         "guitar" | "drum" | "anvil" | "telescope" | "handtruck" | "extinguisher" | "globe"
         | "clock" => TextureId::Props3,
         _ => return None,

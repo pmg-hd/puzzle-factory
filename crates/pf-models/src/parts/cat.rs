@@ -1,9 +1,11 @@
-//! Robot cat on wheels.
+//! Robot cat.
 //!
-//! Its geometry and its behaviour are kept apart: [`Pieces`] has one mesh for each
-//! thing that moves on its own, [`Posture`] says how a cat in some mood holds itself.
+//! Its geometry and its behaviour are kept apart: [`Posture`] says how a cat in some
+//! mood holds itself, [`Walker`] is the cat from the file, which walks on its legs, and
+//! [`Pieces`] a simpler one on wheels made by code, for when the file is missing.
 
 use super::{PartModel, Stage};
+use crate::file;
 use crate::kit::{
     Curve, Extrude, MeshBuilder, Path, Shape, along_x, along_y, at, rot_x, rot_y, rot_z, smoothstep,
 };
@@ -11,7 +13,7 @@ use crate::materials;
 use crate::model::{Library, Mesh};
 use glam::{Mat4, Quat, Vec2, Vec3};
 use pf_core::sim::CatMood;
-use pf_scene::Material;
+use pf_scene::{AssetSource, Material};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 /// Where the wheels turn, by the simulation's radius.
@@ -48,49 +50,138 @@ struct Pieces {
     tail: Mesh,
 }
 
+/// Joints of the cat from the file, which stands on the ground in the middle of its
+/// box and looks along `+x`.
+const FILE_NECK: Vec3 = Vec3::new(0.255, 0.035, 0.0);
+const FILE_TAIL: Vec3 = Vec3::new(-0.165, -0.065, 0.0);
+/// Shoulders and hips, and how far those are above the ground.
+const FILE_LEGS: [f32; 2] = [-0.055, 0.275];
+const FILE_HIP: f32 = -0.095;
+const LEG: f32 = FILE_HIP - GROUND;
+/// The way of a step.
+const STEP: f32 = 0.26;
+
+/// The cat from the file, all pieces relative to their joints.
+struct Walker {
+    body: Mesh,
+    head: Mesh,
+    tail: Mesh,
+    /// Hind and front legs, away from the viewer first.
+    legs: [[Mesh; 2]; 2],
+    filling: Mesh,
+    bristle: Mesh,
+}
+
+enum Look {
+    File(Walker),
+    Tin(Pieces),
+}
+
 pub struct RobotCat {
-    pieces: Pieces,
+    look: Look,
     /// A pair of eyes for each mood, on the head.
     eyes: [Mesh; CatMood::ALL.len()],
 }
 
-impl RobotCat {
-    pub fn build(library: &mut Library) -> Self {
-        Self {
-            pieces: Pieces {
-                hips: library.mesh(hips),
-                chest: library.mesh(chest),
-                fold: library.mesh(|b| {
-                    b.material(tin()).tint(CREAM);
-                    b.place(
-                        along_x() * Mat4::from_scale(Vec3::new(0.68, 1.0, 1.0)),
-                        |b| b.torus(0.265, 0.042, 30, 6),
-                    );
-                }),
-                head: library.mesh(head),
-                ear: library.mesh(ear),
-                legs: [
-                    library.mesh(|b| legs(b, true)),
-                    library.mesh(|b| legs(b, false)),
-                ],
-                wheels: library.mesh(wheels),
-                bristle: library.mesh(|b| {
-                    b.material(tin());
-                    let blade = Curve::polygon(&[
-                        (-0.022, -0.025, 0.0),
-                        (0.022, -0.025, 0.0),
-                        (0.004, 0.085, 0.003),
-                        (-0.008, 0.085, 0.003),
-                    ]);
-                    b.extrude(&blade.into(), Extrude::new(0.05, 0.004).steps(1));
-                }),
-                tail: library.mesh(|b| {
-                    b.material(tin());
-                    b.capsule(0.036, 0.098, 3, 12);
-                }),
-            },
-            eyes: CatMood::ALL.map(|mood| library.mesh(|b| eyes(b, mood))),
+/// Reads the cat and takes it apart.
+fn walker(library: &mut Library, assets: Option<&dyn AssetSource>) -> Option<Walker> {
+    let mut hulls = file::load(assets, "cat", [0.0; 3])?;
+    for hull in &mut hulls {
+        // The file looks along `+z` and stands a little askew.
+        let size = Mat4::from_scale(Vec3::splat(0.474));
+        file::transform(hull, at(0.06, 0.0, 0.0) * size * rot_y(FRAC_PI_2 + 0.12));
+        file::merge_small_sections(hull);
+        for section in &mut hull.sections {
+            section.material.metallic *= 0.3;
+            section.material.clearcoat = 0.6;
         }
+    }
+    let mut take = |joint: Vec3, wanted: &dyn Fn(Vec3) -> bool| {
+        let pieces = hulls.iter_mut().map(|hull| {
+            let mut piece = file::cut_out(hull, wanted);
+            file::transform(&mut piece, Mat4::from_translation(-joint));
+            piece
+        });
+        library.levels(pieces.collect::<Vec<_>>())
+    };
+    let head = take(FILE_NECK, &|p| p.x > 0.15 && p.y > 0.012);
+    let tail = take(FILE_TAIL, &|p| p.x < -0.165);
+    let legs = FILE_LEGS.map(|x| {
+        [-1.0f32, 1.0].map(|side| {
+            take(Vec3::new(x, FILE_HIP, 0.0), &|p| {
+                (p.x > 0.12) == (x > 0.12)
+                    && p.z * side > 0.0
+                    && (p.y < -0.222
+                        || p.z.abs() > 0.105 && p.y < -0.03
+                        || p.z.abs() > 0.05 && p.y < -0.155 && (p.x - x).abs() < 0.11)
+            })
+        })
+    });
+    // Closes the body where the legs were cut off.
+    let filling = library.mesh(|b| {
+        b.material(tin()).tint(CREAM);
+        b.place(at(0.10, -0.105, 0.0), |b| {
+            egg(b, Vec3::new(0.245, 0.105, 0.105), 6)
+        });
+    });
+    Some(Walker {
+        body: library.levels(hulls),
+        head,
+        tail,
+        legs,
+        filling,
+        bristle: library.mesh(bristle),
+    })
+}
+
+fn bristle(b: &mut MeshBuilder) {
+    b.material(tin());
+    let blade = Curve::polygon(&[
+        (-0.022, -0.025, 0.0),
+        (0.022, -0.025, 0.0),
+        (0.004, 0.085, 0.003),
+        (-0.008, 0.085, 0.003),
+    ]);
+    b.extrude(&blade.into(), Extrude::new(0.05, 0.004).steps(1));
+}
+
+impl RobotCat {
+    pub fn build(library: &mut Library, assets: Option<&dyn AssetSource>) -> Self {
+        let look = walker(library, assets).map_or_else(|| Look::Tin(pieces(library)), Look::File);
+        let sockets = match look {
+            Look::File(_) => [-1.0, 1.0].map(file_socket),
+            Look::Tin(_) => [-1.0, 1.0].map(|side| socket(side) * at(0.0, 0.0, 0.013)),
+        };
+        Self {
+            look,
+            eyes: CatMood::ALL.map(|mood| library.mesh(|b| eyes(b, mood, sockets))),
+        }
+    }
+}
+
+fn pieces(library: &mut Library) -> Pieces {
+    Pieces {
+        hips: library.mesh(hips),
+        chest: library.mesh(chest),
+        fold: library.mesh(|b| {
+            b.material(tin()).tint(CREAM);
+            b.place(
+                along_x() * Mat4::from_scale(Vec3::new(0.68, 1.0, 1.0)),
+                |b| b.torus(0.265, 0.042, 30, 6),
+            );
+        }),
+        head: library.mesh(head),
+        ear: library.mesh(ear),
+        legs: [
+            library.mesh(|b| legs(b, true)),
+            library.mesh(|b| legs(b, false)),
+        ],
+        wheels: library.mesh(wheels),
+        bristle: library.mesh(bristle),
+        tail: library.mesh(|b| {
+            b.material(tin());
+            b.capsule(0.036, 0.098, 3, 12);
+        }),
     }
 }
 
@@ -244,7 +335,99 @@ impl PartModel for RobotCat {
         let (time, running) = (stage.time(), stage.is_running());
         let power = stage.view.power;
         let posture = Posture::new(mood, power, running, time);
-        let pieces = &self.pieces;
+        let (head, tall) = match &self.look {
+            Look::File(walker) => (walker.emit(stage, &posture, power), FILE_EYE.y),
+            Look::Tin(pieces) => (pieces.emit(stage, &posture), EYE.y),
+        };
+        let blink = Mat4::from_translation(Vec3::Y * tall)
+            * Mat4::from_scale(Vec3::new(1.0, posture.lids, 1.0))
+            * Mat4::from_translation(Vec3::NEG_Y * tall);
+        let bright = match mood {
+            CatMood::Asleep => 0.12,
+            _ => 0.4 + 0.6 * smoothstep(0.0, 0.4, power),
+        };
+        stage.mesh(self.eyes[mood as usize], head * blink).glow = bright;
+        let shine = match mood {
+            CatMood::Chasing => Vec3::new(0.03, 0.12, 0.015),
+            CatMood::Scared => Vec3::new(0.02, 0.09, 0.16),
+            _ => Vec3::ZERO,
+        };
+        stage.light(Vec3::new(0.45, 0.15, 0.35), shine * power, 0.7);
+    }
+}
+
+impl Walker {
+    /// Returns where the head is.
+    fn emit(&self, stage: &mut Stage, posture: &Posture, power: f32) -> Mat4 {
+        let run = smoothstep(0.5, 1.0, power);
+        let asleep = 1.0 - smoothstep(0.0, 0.5, power);
+        // It lies down to sleep, with its paws in front.
+        let fold = 1.05 * asleep;
+        let short = 1.0 - 0.2 * asleep;
+        let height = LEG * (short * fold.cos() - 1.0) + 0.5 * posture.lift * (1.0 - asleep);
+        let body = at(0.0, height + posture.leap, 0.0)
+            * rot_z(posture.pitch)
+            * Mat4::from_scale(Vec3::new(1.0 - 0.06 * posture.arch, 1.0, 1.0));
+        let breath = Mat4::from_scale(Vec3::new(1.0, 1.0, 1.0 + 0.03 * posture.breath));
+        stage.mesh(self.body, body * breath);
+        stage.mesh(self.filling, body * breath);
+
+        // Trots with opposite legs together, as far as it really gets.
+        let phase = stage.spin() * WHEEL * PI / STEP;
+        for (i, (x, pair)) in FILE_LEGS.into_iter().zip(self.legs).enumerate() {
+            for (j, leg) in pair.into_iter().enumerate() {
+                let turn = if i == j { 0.0 } else { PI };
+                let swing = 0.55 * run * (phase + turn).sin();
+                let joint = Vec3::new(x, FILE_HIP, 0.0);
+                stage.mesh(
+                    leg,
+                    body * Mat4::from_translation(joint)
+                        * rot_z(swing + fold)
+                        * Mat4::from_scale(Vec3::new(1.0, short, 1.0)),
+                );
+            }
+        }
+
+        if posture.bristles > 0.05 {
+            for i in 0..BRISTLES {
+                let t = i as f32 / (BRISTLES - 1) as f32;
+                let x = -0.13 + 0.30 * t;
+                let place = body
+                    * at(x, 0.0 - 0.03 * (2.0 * t - 1.0).powi(2), 0.0)
+                    * rot_z(1.2 * (1.0 - posture.bristles) + 0.2 - 0.4 * t)
+                    * Mat4::from_scale(Vec3::splat(1.15 * posture.bristles));
+                stage.mesh(self.bristle, place).tint = BROWN;
+            }
+        }
+
+        // The tail stands up, streams behind or lies on the ground.
+        let chase = if posture.arch > 0.0 { 0.0 } else { run };
+        let sway = posture.tail[3].x - posture.tail[0].x + 0.15;
+        let bend = 0.75 * chase + 1.42 * asleep
+            - 0.12 * posture.arch
+            - 0.8 * sway * (1.0 - chase) * (1.0 - asleep) * (1.0 - posture.arch);
+        let thick = Vec3::new(posture.fluff, 1.0, posture.fluff);
+        let tail = body
+            * Mat4::from_translation(FILE_TAIL)
+            * rot_y(1.15 * asleep)
+            * rot_z(bend)
+            * Mat4::from_scale(thick);
+        stage.mesh(self.tail, tail);
+
+        let head = body
+            * Mat4::from_translation(FILE_NECK + posture.head.extend(0.0))
+            * rot_y(-posture.yaw)
+            * rot_z(posture.nod)
+            * rot_x(posture.roll);
+        stage.mesh(self.head, head);
+        head
+    }
+}
+
+impl Pieces {
+    /// Returns where the head is.
+    fn emit(&self, stage: &mut Stage, posture: &Posture) -> Mat4 {
+        let pieces = self;
 
         // Paws and wheels stay on the ground.
         let spin = stage.spin();
@@ -305,15 +488,6 @@ impl PartModel for RobotCat {
                 * rot_y(-side * 0.25);
             stage.mesh(pieces.ear, ear);
         }
-        let blink = Mat4::from_translation(Vec3::Y * EYE.y)
-            * Mat4::from_scale(Vec3::new(1.0, posture.lids, 1.0))
-            * Mat4::from_translation(Vec3::NEG_Y * EYE.y);
-        let bright = match mood {
-            CatMood::Asleep => 0.12,
-            _ => 0.4 + 0.6 * smoothstep(0.0, 0.4, power),
-        };
-        stage.mesh(self.eyes[mood as usize], head * blink).glow = bright;
-
         let tail = Path::smooth(&posture.tail, false, 6).points;
         for i in 0..TAIL {
             let at = |i: usize| {
@@ -329,13 +503,7 @@ impl PartModel for RobotCat {
             let place = Mat4::from_scale_rotation_translation(size, turn, from.lerp(to, 0.5));
             stage.mesh(pieces.tail, body * place).tint = if i + 4 > TAIL { BROWN } else { CREAM };
         }
-
-        let shine = match mood {
-            CatMood::Chasing => Vec3::new(0.03, 0.12, 0.015),
-            CatMood::Scared => Vec3::new(0.02, 0.09, 0.16),
-            _ => Vec3::ZERO,
-        };
-        stage.light(Vec3::new(0.45, 0.15, 0.35), shine * power, 0.7);
+        head
     }
 }
 
@@ -398,6 +566,16 @@ fn socket(side: f32) -> Mat4 {
     let out = rot_y(FRAC_PI_2 - side * 0.38) * rot_x(-0.10);
     Mat4::from_translation(Vec3::new(0.182, EYE.y, side * EYE.z)) * out
 }
+
+/// The same in front of a glass eye of the cat from the file.
+fn file_socket(side: f32) -> Mat4 {
+    let out = rot_y(FRAC_PI_2 - side * 0.42) * rot_x(-0.05);
+    let size = Mat4::from_scale(Vec3::splat(0.80));
+    Mat4::from_translation(Vec3::new(FILE_EYE.x, FILE_EYE.y, side * FILE_EYE.z)) * out * size
+}
+
+/// An eye of the cat from the file, relative to its neck.
+const FILE_EYE: Vec3 = Vec3::new(0.197, 0.153, 0.072);
 
 /// Looks along `+x`, around the neck.
 fn head(b: &mut MeshBuilder) {
@@ -529,7 +707,7 @@ fn wheels(b: &mut MeshBuilder) {
 }
 
 /// What the screens of the eyes show, on the head.
-fn eyes(b: &mut MeshBuilder, mood: CatMood) {
+fn eyes(b: &mut MeshBuilder, mood: CatMood, sockets: [Mat4; 2]) {
     let color = match mood {
         CatMood::Asleep => 0x9FB4C4,
         CatMood::Alert => 0xFFC83A,
@@ -546,8 +724,8 @@ fn eyes(b: &mut MeshBuilder, mood: CatMood) {
         }));
         b.tube(&line, 0.0065, 5);
     };
-    for side in [-1.0f32, 1.0] {
-        b.place(socket(side) * at(0.0, 0.0, 0.013), |b| match mood {
+    for (side, socket) in [-1.0f32, 1.0].into_iter().zip(sockets) {
+        b.place(socket, |b| match mood {
             CatMood::Asleep => arc(b, -1.0),
             CatMood::Pleased => arc(b, 1.0),
             CatMood::Alert => pupil(b, 0.045, Vec2::new(0.010, 0.034)),
