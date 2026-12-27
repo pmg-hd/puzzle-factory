@@ -2,6 +2,7 @@
 
 use crate::environment::{self, EnvironmentMap};
 use crate::geometry::{MeshInfo, PackedMesh};
+use crate::gpu::Gpu;
 use crate::pipelines::{ColorKind, Formats};
 use crate::raw;
 use crate::settings::{OcclusionQuality, Quality};
@@ -315,13 +316,14 @@ impl SurfaceTextures {
     /// `progress` is called often with the finished part of the work.
     pub fn load(
         device: &Device,
+        gpu: &Gpu,
         assets: &dyn AssetSource,
         size: u32,
         progress: &mut dyn FnMut(f32),
     ) -> Result<Self> {
         let layers = TextureId::ALL.len() as u32;
         let levels = textures::mip_levels(size);
-        let (storage, formats, blocks) = choose_storage(device, assets);
+        let (storage, formats, blocks) = choose_storage(device, gpu, assets);
         log::debug!("textures: {storage:?} at {size}x{size}");
         let array = |format| {
             let info = TextureCreateInfo::new()
@@ -368,6 +370,7 @@ impl SurfaceTextures {
 /// returns the formats of both maps and the sides of their blocks.
 fn choose_storage(
     device: &Device,
+    gpu: &Gpu,
     assets: &dyn AssetSource,
 ) -> (Storage, [TextureFormat; 2], [u32; 2]) {
     let plain = [
@@ -386,6 +389,10 @@ fn choose_storage(
         )
     };
     match [astc_formats(blocks[0]), astc_formats(blocks[1])] {
+        // The Android emulator claims to read ASTC. Without a graphics card it
+        // then unpacks all layers in software for each part that is uploaded,
+        // which takes minutes.
+        _ if gpu.is_software => (Storage::DecodedAstc, plain, [1; 2]),
         [Some((color, _)), Some((_, data))] if supported(&color) && supported(&data) => {
             (Storage::Astc(blocks), [color, data], blocks)
         }

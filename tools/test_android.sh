@@ -40,4 +40,7 @@ adb shell pidof "$app" >/dev/null || { echo "test_android: the game closed" >&2;
 # Bytes 16 to 23 of a PNG hold its width and height.
 set -- "$2" $(od -An -j16 -N8 -tu1 "$2")
 [ $(($4 * 256 + $5)) -gt $(($8 * 256 + $9)) ] || { echo "test_android: not in landscape" >&2; exit 1; }
+# About 13 s are usual without a graphics card. Something is wrong with the way things are loaded if it takes this long.
+loaded=$(sed -n 's/.*loaded in \([0-9]*\) ms.*/\1/p' logcat.txt | head -1)
+[ "${loaded:-0}" -lt 60000 ] || { echo "test_android: loading took $loaded ms" >&2; exit 1; }
 echo "test_android: ok"

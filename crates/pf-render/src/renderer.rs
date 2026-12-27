@@ -390,6 +390,7 @@ impl Renderer {
         reached(0.35);
         let textures = SurfaceTextures::load(
             &device,
+            &gpu,
             assets,
             settings.quality.texture_size(),
             &mut |part| reached(0.35 + 0.65 * part),
@@ -463,6 +464,7 @@ impl Renderer {
             if self.textures.size != quality.texture_size() {
                 self.textures = SurfaceTextures::load(
                     &self.device,
+                    &self.gpu,
                     assets,
                     quality.texture_size(),
                     &mut |_| {},

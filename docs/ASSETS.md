@@ -96,7 +96,7 @@ test of `xtask` compares the files with the originals and fails when they are ou
   documented in `crates/pf-scene/src/texture_file.rs`, the size of the blocks and the settings
   of the encoder are in `xtask/src/compress.rs`.
 - The Android build contains only these files, all others only the JPEG and PNG files. When
-  a GPU has no ASTC, which is the case for most emulators, the game decodes them on the CPU.
+  a GPU has no ASTC, or is emulated in software as in most emulators, the game decodes them on the CPU.
 - With low and medium graphics, phones leave out the largest mipmap.
 
 ## Models
