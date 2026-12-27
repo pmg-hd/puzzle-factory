@@ -7,6 +7,7 @@
 
 use super::MUSIC_RATE;
 use super::arrange::Part;
+use super::loudness::Weighting;
 use super::notation;
 use super::render::Sheet;
 use super::room::add_room;
@@ -19,10 +20,6 @@ use tono_core::dsl::{Node, NoiseColor, SoundDoc};
 /// Steps of the drum grid.
 pub const STEPS_PER_BEAT: u32 = 4;
 pub const STEPS_PER_BAR: u32 = 16;
-/// Steps of the pick-up that leads into the groove.
-pub const PICKUP_STEPS: usize = 8;
-/// Steps of the ending, the last one being the final stroke.
-pub const ENDING_STEPS: usize = 5;
 
 /// The pieces of the kits. A theme uses some of them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,6 +45,27 @@ pub enum Drum {
     Conga,
     Slap,
     Anvil,
+}
+
+/// The kit comes in and goes away in three groups, one after the other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Group {
+    /// What rustles and ticks: first in, last out.
+    Air,
+    /// The pulse.
+    Low,
+    /// All that hits.
+    Body,
+}
+
+impl Drum {
+    pub fn group(self) -> Group {
+        match self {
+            Self::Hat | Self::OpenHat | Self::Pedal | Self::Ride | Self::Shaker => Group::Air,
+            Self::Kick => Group::Low,
+            _ => Group::Body,
+        }
+    }
 }
 
 /// Where the sound of a piece comes from.
@@ -176,10 +194,10 @@ pub struct DrumScore {
     pub small_fills: Vec<Fill>,
     /// In turn at the end of every eighth bar.
     pub big_fills: Vec<Fill>,
-    pub pickup: Vec<(Drum, [f32; PICKUP_STEPS])>,
-    /// First stroke of the groove after the pick-up, and of a new section.
+    /// A bar that stirs softly while the rest of the kit is on its way in or out.
+    pub lead_in: Vec<(Drum, [f32; STEPS_PER_BAR as usize])>,
+    /// Strokes that greet a goal or a new section.
     pub landing: Vec<(Drum, f32)>,
-    pub ending: Vec<(Drum, [f32; ENDING_STEPS])>,
 }
 
 /// Reads a pattern of accents, see [`notation::hit`]. Eighths fill every other
@@ -253,21 +271,18 @@ impl DrumScore {
         Ok(self)
     }
 
-    /// Two beats that lead to the landing.
-    pub fn entry(mut self, rows: &[(Drum, &str)], landing: &[(Drum, f32)]) -> Result<Self> {
+    /// The soft bar under the coming and going of the kit. It must have a stroke
+    /// at least every quarter of a second, since it is the first answer to Start.
+    pub fn lead_in(mut self, rows: &[(Drum, &str)]) -> Result<Self> {
         for (drum, pattern) in rows {
-            self.pickup.push((*drum, grid(pattern)?));
+            self.lead_in.push((*drum, grid(pattern)?));
         }
-        self.landing = landing.to_vec();
         Ok(self)
     }
 
-    /// One beat and the final stroke.
-    pub fn ending(mut self, rows: &[(Drum, &str)]) -> Result<Self> {
-        for (drum, pattern) in rows {
-            self.ending.push((*drum, grid(pattern)?));
-        }
-        Ok(self)
+    pub fn landing(mut self, strokes: &[(Drum, f32)]) -> Self {
+        self.landing = strokes.to_vec();
+        self
     }
 
     /// Every drum that some pattern asks for.
@@ -277,9 +292,8 @@ impl DrumScore {
             .iter()
             .map(|l| l.drum)
             .chain(fills.flat_map(|f| f.rows.iter().map(|r| r.0)))
-            .chain(self.pickup.iter().map(|r| r.0))
+            .chain(self.lead_in.iter().map(|r| r.0))
             .chain(self.landing.iter().map(|r| r.0))
-            .chain(self.ending.iter().map(|r| r.0))
             .collect()
     }
 
@@ -305,11 +319,21 @@ pub struct Take {
     pub gain: f32,
 }
 
+/// Velocities at which the loudness of a stroke is measured.
+const MEASURED: [f32; 4] = [0.25, 0.5, 0.75, 1.0];
+
+/// Low-pass coefficient of a stroke: soft ones are duller.
+pub fn openness(velocity: f32) -> f32 {
+    (0.15 + velocity).min(1.0)
+}
+
 /// A kit ready to be played.
 pub struct Kit {
     pub score: DrumScore,
     /// The takes of each piece of the score.
     pub takes: Vec<Vec<Take>>,
+    /// Weighted energy of a stroke of each piece, see [`MEASURED`].
+    energy: Vec<[f32; MEASURED.len()]>,
 }
 
 impl Kit {
@@ -319,18 +343,53 @@ impl Kit {
                 .piece(drum)
                 .with_context(|| format!("the kit has no {drum:?}"))?;
         }
-        let takes = score
+        let takes: Vec<Vec<Take>> = score
             .pieces
             .iter()
             .map(render_piece)
             .collect::<Result<_>>()?;
-        Ok(Self { score, takes })
+        // The takes are alike, so one stands for all.
+        let energy = takes.iter().map(|t| MEASURED.map(|v| energy(&t[0], v)));
+        let energy = energy.collect();
+        Ok(Self {
+            score,
+            takes,
+            energy,
+        })
+    }
+
+    /// Weighted energy of a stroke in seconds of full power.
+    pub fn energy(&self, piece: usize, velocity: f32) -> f32 {
+        let of = &self.energy[piece];
+        let at = (velocity * MEASURED.len() as f32 - 1.0).max(0.0);
+        let here = (at as usize).min(MEASURED.len() - 1);
+        let next = (here + 1).min(MEASURED.len() - 1);
+        // Per unit of velocity, since the filter moves much less than the level.
+        let share = |i: usize| of[i] / MEASURED[i].powi(2);
+        (share(here) + (share(next) - share(here)) * at.fract()) * velocity.powi(2)
     }
 
     pub fn bytes(&self) -> usize {
         let takes = self.takes.iter().flatten();
         takes.map(|t| t.frames.len() * size_of::<[i16; 2]>()).sum()
     }
+}
+
+fn energy(take: &Take, velocity: f32) -> f32 {
+    let mut weighting = Weighting::new();
+    let (open, mut low) = (openness(velocity), [0.0f32; 2]);
+    let sum: f64 = take
+        .frames
+        .iter()
+        .map(|frame| {
+            weighting.power([0, 1].map(|side| {
+                let x = f32::from(frame[side]) * take.gain * velocity;
+                low[side] += open * (x - low[side]);
+                low[side]
+            }))
+        })
+        .sum();
+    (sum / f64::from(MUSIC_RATE)) as f32
 }
 
 /// Longest stroke, and what is cut off its end, relative to its peak.

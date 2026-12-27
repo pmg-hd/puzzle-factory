@@ -8,7 +8,7 @@ simulation: the game's audio callback pulls interleaved stereo from
  game thread ──AudioHandle──► inbox ──► AudioEngine::fill (audio callback)
                     │                    ├─ Mixer: one-shots and keyed loops
                     ▼                    ├─ MusicPlayer ─► resampler (32 kHz ► device)
-              loader thread ──► inbox    └─ volumes ─► pause gate ─► limiter
+              loader thread ──► inbox    └─ volumes ─► density ─► pause gate ─► limiter
               decodes, renders themes
 ```
 
@@ -62,6 +62,12 @@ sound of the livelier one with the other underneath; rubber and soft surfaces
 damp their partner. Mass selects a light, medium or heavy recording and shifts
 the pitch, speed sets the loudness.
 
+A single effect is as loud as it is mixed. When many follow each other, as in the
+last levels, effects step back by up to 5 dB and the music under them by up to
+2.5 dB (`src/density.rs`). That takes half a second to begin and a few seconds to
+end, and it depends on the effects as they are heard, so a slider that is down
+ducks nothing.
+
 The limiter looks 4 ms ahead and keeps the output below 0.95.
 
 ## Music
@@ -77,8 +83,8 @@ performed by [tono](https://github.com/marmikshah/tono):
 | `Bossa` | Blueprint Bossa | G major, 128 bpm, 32 bars A B C C' |
 | `Clockwork` | Escapement | A minor, 116 bpm, 24 bars A A' B |
 
-A theme is up to six phase-locked stems and a drum kit. tono's `AdaptiveMusic`
-fades each stem in when the drive of the moment reaches its threshold:
+A theme is up to six phase-locked stems and a drum kit. While the machine runs, a
+stem is wanted when the drive of the moment reaches its threshold:
 
 | Stem | From drive | Content |
 | --- | --- | --- |
@@ -94,24 +100,79 @@ The director (`src/music/director.rs`) derives the drive from the game:
 * **Menu** plays up to the counter-lines.
 * **Build** keeps the bed alone and lets the counter-lines or a distant melody
   come and go every eight bars, so that long sessions stay fresh and quiet.
-* **Run** brings in the drum kit and the melody at once, then more with
-  `intensity` (the activity of the simulation, which ebbs over a few beats) and
-  `progress`. The stems step back by 1 to 4 dB, so that the kit adds drive more
-  than loudness: running is 1.5 to 4.5 LU louder than building.
+* **Run** brings in the drum kit and the melody, then more with `intensity` (the
+  activity of the simulation, which ebbs over a few beats) and `progress`.
 * **Solved** waits for the next beat, plays a two-bar fanfare in the key of the
   theme and restarts the piece from the top with everything on. After 16 bars it
   settles down.
 
-The change between building and running should feel like entering and leaving
-combat in an action game: quick, but never a cut. The answer to Start is heard at
-once (a swell or pick-up), the kit is in within about a second, on the beat, while
-the building layers give way over a beat or two instead of stopping. After Stop
-the kit thins out and rings off within a bar or two, a little slower than it came,
-and the piece itself goes on without a jump. Starting again during that time
-simply turns the movement around from where it is.
+Goal chimes and placed notes land on the next half beat and are built from the
+chord that sounds there.
 
-Layers enter on beats and leave on bars. Goal chimes and placed notes land on the
-next half beat and are built from the chord that sounds there.
+### The change between building and running
+
+One piece gains energy; nothing is switched on. What was heard while building
+goes on, whatever else happens, and the rest joins one by one:
+
+| After Start | What happens |
+| --- | --- |
+| next sixteenth, at most 0.3 s | a shaker, hat or ride, softly |
+| 0.8 to 2.7 s | the kick grows in |
+| 1.6 to 4 s | snare, rim, congas and the rest of the kit |
+| from the second beat, over 1.6 s | the comping (`rhythm`) |
+| from the third beat, over 1.3 s | the melody, a breath before the first note of a bar that begins a phrase or follows a rest |
+| from the fourth beat, over 2 s | counter-lines and extras, if the drive asks for them |
+
+* Two layers never enter on the same beat. All fades follow curves of equal power
+  (`src/music/glide.rs`), and gains only ever move along slopes.
+* The bed carries on under all of it. It makes room for the others by about 4 dB,
+  over four seconds. If it fell further, the new layers would replace the music
+  that was there instead of joining it.
+* There is no crash and no accent at the entrance. Crashes wait for a goal or the
+  celebration, fills until the complete kit has played two plain bars: a roll three
+  seconds after Start would sound like a landing.
+* If the counter-lines or the distant melody sounded, they stay for at least eight
+  bars, even if the drive would not ask for them.
+* The tone opens: while building, everything above 2.2 kHz is 6 dB softer.
+* Stop is the mirror image, a little slower. The kit thins out from the body over
+  the kick to the shaker within seven beats, the layers fade over 2.5 to 4 s. There
+  is no final figure, and the piece goes on without a jump.
+* Start and Stop in quick succession turn the slopes around from where they are.
+
+### Loudness
+
+Energy comes from rhythm, density and brightness, not from level. The director
+(`Deck::wanted_balance`) holds stems and drums together at the loudness of the
+phase:
+
+| Phase | In the mix (LUFS) | Default volumes |
+| --- | --- | --- |
+| Build | -19.6 | -21.4 |
+| Run | -18.8 to -18.5 | -20.6 |
+| Celebration, then settled | -16.4, -18.3 | -18.4, -20.2 |
+| Menu | as the score is mixed | -17.7 |
+
+There is no compressor, which would pump with the kick. When a theme is rendered,
+the K-weighted power (ITU-R BS.1770, `src/music/loudness.rs`) of every stem around
+every beat and of a stroke of each drum is measured. From these numbers and the
+gains of the moment the loudness is known in advance, to within 1 LU for the kit,
+and one slow gain for stems and drums makes up for the difference. That is also why
+a layer that comes in makes room for itself.
+
+The fanfare is set to a fixed loudest moment, about 2 LU above those of a run.
+
+`tests/transition.rs` holds the limits, measured through the real director at
+several start moments in all themes: on average a run is 0.5 to 1 LU louder than
+the same bars of the building phase, the short-term loudness from building through
+running to building stays within 2.4 LU (2 is the aim), entries are apart, no gain
+steps, and the bed never falls by more than 6.5 dB.
+Plucked notes make the momentary loudness swing by several LU even if nothing
+starts, so its rise around Start is compared with that of the same piece left
+alone, and may exceed it by 1.2 LU.
+
+LUFS says little about how full the music is. A model of the ear (ISO 532-1) puts a
+run 2 to 4 phon above the building phase although it is less than 1 LU louder,
+because the drums fill the gaps between the notes. Raise `RUN_LUFS` with care.
 
 ### Drums
 
@@ -120,9 +181,12 @@ each, and `src/music/drummer.rs` strikes them live on exact frames of the clock 
 the stems. That takes about 2 MB instead of the 2 to 7 MB of loops as long as
 the tune, never repeats a bar exactly, and lets the drums react within a beat:
 
-* On Start a pick-up begins with the next sixteenth and leads into the groove,
-  which lands on the first half bar that is at least 0.45 beats away, 0.2 to 1.3 s
-  after the button.
+* One number, the *presence*, says how much of the kit is there. It rises within
+  eight beats after Start and falls within seven after Stop. What rustles comes
+  first and goes last, then the pulse, then all that hits; strokes on the way are
+  softer and duller. Until the kit is complete it plays the plain groove without
+  fills. Themes without a shaker of their own have a soft `lead_in` bar that
+  swells below the change, so that something answers the button at once.
 * The *heat*, which is the drive of the director, opens lanes: 0.3 is the light
   beat of the menu, 0.4 the plain groove of a machine that runs, and from about
   0.5 to 0.8 hats, ghost notes, toms and claps join. More comes in at a half bar,
@@ -131,10 +195,6 @@ the tune, never repeats a bar exactly, and lets the drums react within a beat:
   several take turns. Middle parts of a tune have lanes of their own.
 * A goal ducks the kit under its chime and is cheered with a crash on the next
   half bar. The fanfare has its own drums and cuts the kit.
-* On Stop the kit thins out to the plain groove and ends with a short figure on a
-  half bar, 1 to 3 beats later. A start during that time carries on with the
-  groove; a stop during the pick-up is resolved by one soft stroke, or by nothing
-  if no stroke was heard yet.
 
 | Theme | Kit and groove |
 | --- | --- |

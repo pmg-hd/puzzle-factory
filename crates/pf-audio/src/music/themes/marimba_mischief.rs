@@ -2,7 +2,7 @@
 
 use crate::music::MusicTheme;
 use crate::music::arrange::{Part, guide_line, voice_lead};
-use crate::music::drums::{Drum, DrumScore, LIGHT, Piece, RUN};
+use crate::music::drums::{Drum, DrumScore, LIGHT, Piece, RUN, Source};
 use crate::music::notation::{chords, melody};
 use crate::music::score::{
     BEATS_PER_BAR, Layer, Score, arpeggio, comp, pizzicato, reed, two_feel, vibes, walk_fill,
@@ -173,8 +173,14 @@ pub fn score() -> Result<Score> {
 /// A small swing kit that has seen a few circus tents: a bouncing kick, a loose
 /// snare with chatter, a ride cymbal, and toms for the middle part.
 fn drums() -> Result<DrumScore> {
-    use Drum::{Clap, Crash, Ghost, HighTom, Kick, LowTom, MidTom, OpenHat, Pedal, Ride, Snare};
+    use Drum::{
+        Clap, Crash, Ghost, HighTom, Kick, LowTom, MidTom, OpenHat, Pedal, Ride, Shaker, Snare,
+    };
     let kit = vec![
+        Piece::new(Shaker, Source::Shaker, -13.0)
+            .pan(-0.35)
+            .room(0.1)
+            .takes(3),
         Piece::acoustic(Kick, 36, -15.0)
             .ring(0.15)
             .drive(3.0)
@@ -281,21 +287,6 @@ fn drums() -> Result<DrumScore> {
                 (Kick, ".... .... x... x..."),
             ],
         )?
-        .entry(
-            &[
-                (Snare, "o.x. ...."),
-                (HighTom, "..o. x..."),
-                (LowTom, ".... ..X."),
-                (Ghost, "...o .o.x"),
-                (Kick, "x... x..."),
-            ],
-            &[(Kick, 1.0), (Crash, 0.9)],
-        )?
-        .ending(&[
-            (HighTom, "x... ."),
-            (LowTom, "..X. ."),
-            (Snare, ".... x"),
-            (Kick, "x... X"),
-            (OpenHat, ".... x"),
-        ])
+        .landing(&[(Kick, 1.0), (Crash, 0.9)])
+        .lead_in(&[(Shaker, "x-o. o-o. x-o. o-o.")])
 }

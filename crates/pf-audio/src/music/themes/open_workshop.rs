@@ -191,9 +191,6 @@ fn drums() -> Result<DrumScore> {
                 (Kick, "........ x...x..."),
             ],
         )?
-        .entry(
-            &[(Snare, "o.oxo.xx"), (LowTom, "....x.x.")],
-            &[(Kick, 1.0), (Crash, 0.8)],
-        )?
-        .ending(&[(Snare, "x.oxx"), (Kick, "....X"), (LowTom, "..x.x")])
+        .landing(&[(Kick, 1.0), (Crash, 0.8)])
+        .lead_in(&[(Shaker, "o-o- o-o- o-o- o-o-")])
 }

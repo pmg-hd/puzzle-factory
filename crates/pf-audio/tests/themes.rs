@@ -102,10 +102,11 @@ fn attempt(audio: ThemeAudio) {
     let after = decibels(rms(&play(MusicPhase::Build, 0.3, 12)[4 * second..]));
     println!("{theme:?}: {before:.1} dB, running {calm:.1} and {busy:.1}, then {after:.1}");
     for running in [calm, busy] {
-        assert!((0.8..5.0).contains(&(running - before)), "{running} dB");
+        assert!((0.0..1.6).contains(&(running - before)), "{running} dB");
     }
-    // Later blocks of the building phase add a quiet second layer.
-    assert!((after - before).abs() < 1.8, "{after} dB after {before} dB");
+    // Later blocks of the building phase add a quiet second layer, which makes
+    // it no louder.
+    assert!((after - before).abs() < 0.8, "{after} dB after {before} dB");
 }
 
 #[test]

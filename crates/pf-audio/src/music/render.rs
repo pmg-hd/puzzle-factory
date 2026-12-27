@@ -6,10 +6,12 @@
 
 use super::arrange::{Part, chord_at, voice_lead};
 use super::drums::Kit;
-use super::notation::Chord;
+use super::layers::{TONE_DARK, tone_split};
+use super::loudness::{self, Weighting};
+use super::notation::{Chord, Event};
 use super::pack::{Cursor, Packed};
 use super::room::add_room;
-use super::score::{Layer, Score};
+use super::score::{BEATS_PER_BAR, Layer, Score};
 use super::{MUSIC_RATE, MusicTheme, SOLVED_ENTER, themes};
 use anyhow::{Result, anyhow};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -26,8 +28,10 @@ const HEADROOM: f32 = 0.2;
 /// Plucked strings are tuned to a whole number of samples, so they are
 /// rendered at a multiple of the rate and decimated to stay in tune.
 const PLUCK_OVERSAMPLING: u32 = 3;
-/// Peak level of the one-shots, which play on top of the loop.
-const CUE_PEAK: f32 = 0.42;
+/// Peak level of the chimes, which play on top of the loop.
+const CUE_PEAK: f32 = 0.36;
+/// Loudest moment of the fanfare in LUFS, a little above a machine that runs.
+const FANFARE_LUFS: f32 = -14.8;
 const PLUCK_DRIVE: f32 = 7.0;
 /// Loudness of a full arrangement without the drums and the solved layer.
 const TARGET_RMS_DB: f32 = -18.5;
@@ -39,9 +43,24 @@ pub struct Stem {
     pub data: Packed,
     /// Linear gain that restores the mix level.
     pub gain: f32,
+    /// Loudness around each beat as mean weighted power, first with the tone of
+    /// the building phase, then with the full one.
+    power: Vec<[f32; 2]>,
 }
 
 impl Stem {
+    /// Loudness around a beat as mean weighted power. `bright` goes from the
+    /// tone of the building phase to the full one.
+    pub fn power_at(&self, beat: f64, bright: f32) -> f32 {
+        let count = self.power.len().max(1);
+        let at = |beat: usize| {
+            let [dark, full] = self.power.get(beat % count).copied().unwrap_or_default();
+            dark + (full - dark) * bright
+        };
+        let (here, part) = (beat.max(0.0) as usize, beat.max(0.0).fract() as f32);
+        at(here) + (at(here + 1) - at(here)) * part
+    }
+
     /// One stereo frame at mix level. `cursor` belongs to this stem.
     pub fn frame(&self, cursor: &mut Cursor, index: usize) -> (f32, f32) {
         let [left, right] = cursor.frame(&self.data, index);
@@ -55,6 +74,8 @@ pub struct ThemeAudio {
     pub bpm: f32,
     pub frames: usize,
     pub beats: u32,
+    /// Beats at which the melody may come in, see [`entries`].
+    pub entries: Vec<f32>,
     pub stems: Vec<Stem>,
     pub kit: Kit,
     pub cues: Cues,
@@ -112,7 +133,10 @@ pub fn render_theme(
             let index = next.fetch_add(1, Ordering::Relaxed);
             if let Some(layer) = layers.get(index) {
                 let (left, right) = render_layer(&score, layer, index as u64)?;
-                share.stems.push((index, quantise(layer, &left, &right)));
+                let power = beat_powers(&left, &right, score.beats() as usize);
+                share
+                    .stems
+                    .push((index, quantise(layer, &left, &right, power)));
             } else if index == layers.len() {
                 share.cues = Some(render_cues(&score)?);
             } else if index == layers.len() + 1 {
@@ -143,9 +167,12 @@ pub fn render_theme(
     }
     stems.sort_by_key(|(index, _)| *index);
     let mut stems: Vec<Stem> = stems.into_iter().map(|(_, stem)| stem).collect();
-    let level = 10f32.powf(TARGET_RMS_DB / 20.0) / loudness(&stems).max(1e-6);
+    let level = 10f32.powf(TARGET_RMS_DB / 20.0) / level(&stems).max(1e-6);
     for stem in &mut stems {
         stem.gain *= level;
+        for power in stem.power.iter_mut().flatten() {
+            *power *= level * level;
+        }
     }
     let frames = loop_frames(&score);
     Ok(Some(ThemeAudio {
@@ -153,6 +180,7 @@ pub fn render_theme(
         bpm: score.bpm,
         frames,
         beats: score.beats() as u32,
+        entries: entries(&score.lead),
         stems,
         kit,
         cues,
@@ -160,7 +188,7 @@ pub fn render_theme(
 }
 
 /// RMS of all layers but the solved one playing together.
-fn loudness(stems: &[Stem]) -> f32 {
+fn level(stems: &[Stem]) -> f32 {
     let stems: Vec<&Stem> = stems.iter().filter(|s| s.enter < SOLVED_ENTER).collect();
     let frames = stems.first().map_or(0, |s| s.data.frames());
     let mut cursors: Vec<Cursor> = stems.iter().map(|_| Cursor::default()).collect();
@@ -175,6 +203,67 @@ fn loudness(stems: &[Stem]) -> f32 {
         energy += f64::from(left * left + right * right);
     }
     (0.5 * energy / frames.max(1) as f64).sqrt() as f32
+}
+
+/// Half the time over which the loudness is averaged, in beats. The whole is a
+/// little more than the three seconds of the short-term loudness.
+pub const AROUND: usize = 3;
+
+/// Weight of something so many beats away.
+pub fn nearness(beats: usize) -> f32 {
+    1.0 - beats as f32 / (AROUND + 1) as f32
+}
+
+/// Weighted power around each beat of a loop, with the tone of the building
+/// phase and with the full one.
+fn beat_powers(left: &[f32], right: &[f32], beats: usize) -> Vec<[f32; 2]> {
+    let (mut dark, mut full) = (Weighting::new(), Weighting::new());
+    let (split, mut low) = (tone_split(), [0.0f32; 2]);
+    let mut sums = vec![[0.0f64; 2]; beats.max(1)];
+    for (i, (l, r)) in left.iter().zip(right).enumerate() {
+        let frame = [*l, *r];
+        let muffled = [0, 1].map(|side| {
+            low[side] += split * (frame[side] - low[side]);
+            low[side] + (frame[side] - low[side]) * TONE_DARK
+        });
+        let sum = &mut sums[i * beats / left.len()];
+        sum[0] += dark.power(muffled);
+        sum[1] += full.power(frame);
+    }
+    let count = sums.len();
+    let share = count as f64 / left.len().max(1) as f64;
+    (0..count)
+        .map(|beat| {
+            let (mut around, mut weights) = ([0.0f64; 2], 0.0);
+            for offset in 0..=2 * AROUND {
+                let weight = f64::from(nearness(offset.abs_diff(AROUND)));
+                let sum = sums[(beat + offset + AROUND * count - AROUND) % count];
+                around[0] += weight * sum[0] * share;
+                around[1] += weight * sum[1] * share;
+                weights += weight;
+            }
+            around.map(|power| (power / weights) as f32)
+        })
+        .collect()
+}
+
+/// Beats at which a melody can come in without falling into the house: the
+/// first note of a bar after a rest or a held note, or of any phrase of two bars.
+pub fn entries(lead: &[Event]) -> Vec<f32> {
+    let bar = |beat: f32| (beat / BEATS_PER_BAR as f32) as u32;
+    let mut entries = Vec::new();
+    let mut last: Option<&Event> = None;
+    for note in lead {
+        let begins = last.is_none_or(|l| bar(l.beat) != bar(note.beat));
+        let breath = last.is_none_or(|l| {
+            l.beats >= 1.0 || note.beat - l.beat - l.beats >= 0.4 || bar(note.beat) % 2 == 0
+        });
+        if begins && breath {
+            entries.push(note.beat);
+        }
+        last = Some(note);
+    }
+    entries
 }
 
 fn loop_frames(score: &Score) -> usize {
@@ -442,11 +531,8 @@ fn decimate(input: &[f32], factor: usize) -> Vec<f32> {
         .collect()
 }
 
-fn quantise(layer: &Layer, left: &[f32], right: &[f32]) -> Stem {
-    let peak = left
-        .iter()
-        .chain(right)
-        .fold(1e-6f32, |peak, x| peak.max(x.abs()));
+fn quantise(layer: &Layer, left: &[f32], right: &[f32], power: Vec<[f32; 2]>) -> Stem {
+    let peak = peak(left, right);
     let mono = left
         .iter()
         .zip(right)
@@ -466,6 +552,7 @@ fn quantise(layer: &Layer, left: &[f32], right: &[f32]) -> Stem {
         enter: layer.enter,
         data: Packed::new(&data, if mono { 1 } else { 2 }),
         gain: peak / 32768.0,
+        power,
     }
 }
 
@@ -495,18 +582,28 @@ fn render_cues(score: &Score) -> Result<Cues> {
     })
 }
 
-/// Renders parts to a one-shot with a faded tail and a set peak level.
+/// Renders parts to a one-shot with a faded tail and a set loudness.
 fn cue(parts: &[Part], bpm: f32, secs: f32) -> Result<Stinger> {
     let frames = (secs * MUSIC_RATE as f32) as usize;
     let (mut left, mut right) = render_parts(parts, bpm, frames, frames, 7)?;
-    Ok(finish_cue(&mut left, &mut right, CUE_PEAK))
+    let frames: Vec<[f32; 2]> = left.iter().zip(&right).map(|(l, r)| [*l, *r]).collect();
+    let rate = MUSIC_RATE as usize;
+    let loudest = loudness::track(&frames, rate * 2 / 5, rate / 20)
+        .into_iter()
+        .fold(f32::NEG_INFINITY, f32::max);
+    let peak = peak(&left, &right);
+    let level = peak * 10f32.powf((FANFARE_LUFS - loudest) / 20.0);
+    Ok(finish_cue(&mut left, &mut right, level.min(0.8)))
+}
+
+fn peak(left: &[f32], right: &[f32]) -> f32 {
+    left.iter()
+        .chain(right)
+        .fold(1e-6f32, |peak, x| peak.max(x.abs()))
 }
 
 fn finish_cue(left: &mut [f32], right: &mut [f32], level: f32) -> Stinger {
-    let peak = left
-        .iter()
-        .chain(right.iter())
-        .fold(1e-6f32, |peak, x| peak.max(x.abs()));
+    let peak = peak(left, right);
     let fade = (MUSIC_RATE as usize / 3).min(left.len());
     let start = left.len() - fade;
     for channel in [&mut *left, &mut *right] {

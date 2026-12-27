@@ -1,5 +1,6 @@
 //! The engine on the audio thread and its remote control.
 
+use crate::density::Density;
 use crate::limiter::Limiter;
 use crate::loader::{self, Orders};
 use crate::mixer::{LOOPS, Mixer};
@@ -82,8 +83,11 @@ pub struct AudioEngine {
     player: MusicPlayer,
     resampler: Resampler,
     limiter: Limiter,
+    density: Density,
     volumes: Volumes,
     gains: [f32; 2],
+    /// How far music and effects step back in a crowd of effects.
+    room: [f32; 2],
     paused: bool,
     gate: f32,
     /// Private copies of the lists in the inbox.
@@ -136,8 +140,10 @@ impl AudioEngine {
             player: MusicPlayer::new(),
             resampler: Resampler::new(sample_rate),
             limiter: Limiter::new(sample_rate),
+            density: Density::new(sample_rate),
             volumes,
             gains: gains(volumes),
+            room: [1.0; 2],
             paused: false,
             gate: 1.0,
             plays: Vec::with_capacity(MAX_PLAYS),
@@ -263,6 +269,8 @@ impl AudioEngine {
         let targets = gains(self.volumes);
         let glide = (frames / (VOLUME_SECS * self.rate as f32)).min(1.0);
         let slopes = [0, 1].map(|i| (targets[i] - self.gains[i]) * glide / frames);
+        let room = self.density.follow(effects, self.gains[1]);
+        let steps = [0, 1].map(|i| (room[i] - self.room[i]) / frames);
         let gate_step = if self.paused { -1.0 } else { 1.0 } / (PAUSE_SECS * self.rate as f32);
         for ((out, music), effect) in out
             .as_chunks_mut::<2>()
@@ -273,9 +281,13 @@ impl AudioEngine {
         {
             self.gains[0] += slopes[0];
             self.gains[1] += slopes[1];
+            self.room[0] += steps[0];
+            self.room[1] += steps[1];
+            let (music_gain, effect_gain) =
+                (self.gains[0] * self.room[0], self.gains[1] * self.room[1]);
             self.gate = (self.gate + gate_step).clamp(0.0, 1.0);
-            out[0] = (music[0] * self.gains[0] + effect[0] * self.gains[1]) * self.gate;
-            out[1] = (music[1] * self.gains[0] + effect[1] * self.gains[1]) * self.gate;
+            out[0] = (music[0] * music_gain + effect[0] * effect_gain) * self.gate;
+            out[1] = (music[1] * music_gain + effect[1] * effect_gain) * self.gate;
         }
         self.limiter.process(out);
     }

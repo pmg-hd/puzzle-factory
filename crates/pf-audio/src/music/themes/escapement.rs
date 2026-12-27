@@ -180,9 +180,13 @@ pub fn score() -> Result<Score> {
 /// A tin soldier's march: a tight drum with ruffs, metallic hats that tick like
 /// the clock, a hammer on an anvil and low toms.
 fn drums() -> Result<DrumScore> {
-    use Drum::{Anvil, Crash, Ghost, Hat, Kick, LowTom, MidTom, OpenHat, Snare};
+    use Drum::{Anvil, Crash, Ghost, Hat, Kick, LowTom, MidTom, OpenHat, Shaker, Snare};
     let clockwork = |note| Source::Kit(Drums::tr808, note);
     let kit = vec![
+        Piece::new(Shaker, Source::Shaker, -13.0)
+            .pan(-0.35)
+            .room(0.1)
+            .takes(3),
         Piece::acoustic(Kick, 36, -12.5)
             .ring(0.13)
             .drive(3.2)
@@ -302,18 +306,6 @@ fn drums() -> Result<DrumScore> {
                 (Kick, ".... .... x... x..."),
             ],
         )?
-        .entry(
-            &[
-                (Snare, "o.oo oxxX"),
-                (LowTom, ".... x.x."),
-                (Hat, "x.x. x.x."),
-            ],
-            &[(Kick, 1.0), (Crash, 0.9), (Anvil, 0.6)],
-        )?
-        .ending(&[
-            (Snare, "x.ox X"),
-            (Kick, ".... X"),
-            (LowTom, "..x. x"),
-            (Anvil, ".... x"),
-        ])
+        .landing(&[(Kick, 1.0), (Crash, 0.9), (Anvil, 0.6)])
+        .lead_in(&[(Shaker, "o-o- o-o- o-o- o-o-")])
 }

@@ -206,7 +206,7 @@ fn drums() -> Result<DrumScore> {
             .ring(0.5)
             .room(0.2),
     ];
-    DrumScore::new(BARS, 0.5, 0.5, kit)
+    let score = DrumScore::new(BARS, 0.5, 0.5, kit)
         .lane(Kick, LIGHT, &["x..o x..o"])?
         .lane(Rim, LIGHT, &["x..x..x.", "..x..x.."])?
         .lane_in(Shaker, LIGHT..RUN, 0..BARS, &["x-o-x-o- x-o-x-oo"])?
@@ -262,20 +262,7 @@ fn drums() -> Result<DrumScore> {
                 (Kick, ".... .... x..o x..o"),
             ],
         )?
-        .entry(
-            &[
-                (HighTom, "x.x. ...."),
-                (Conga, "...x x.x."),
-                (LowTom, ".... ...X"),
-                (Shaker, "xoxo xoxX"),
-            ],
-            &[(Kick, 1.0), (Crash, 0.8), (Rim, 0.9)],
-        )?
-        .ending(&[
-            (HighTom, "x... ."),
-            (Conga, ".xx. ."),
-            (LowTom, "...x X"),
-            (Rim, ".... X"),
-            (Kick, ".... X"),
-        ])
+        .landing(&[(Kick, 1.0), (Crash, 0.8), (Rim, 0.9)]);
+    // Its shaker never rests, so there is no need for another one to lead in.
+    Ok(score)
 }

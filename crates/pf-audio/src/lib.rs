@@ -7,6 +7,7 @@
 //! longer than it takes to copy a few values. Decoding and composing happen on
 //! a loader thread; until a sound or theme is ready it is simply not heard.
 
+mod density;
 mod engine;
 mod limiter;
 mod loader;
