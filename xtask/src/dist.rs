@@ -154,7 +154,10 @@ fn stage(root: &Path, binary: &Path, platform: Platform, staging: &Path) -> Resu
     fsutil::remove_dir(staging)?;
     fsutil::copy_file(binary, &staging.join(platform.executable()))?;
     for directory in ["assets", "levels"] {
-        fsutil::copy_tree(&root.join(directory), &staging.join(directory), |_| true)?;
+        // The compressed textures are for phones.
+        fsutil::copy_tree(&root.join(directory), &staging.join(directory), |file| {
+            !file.starts_with("astc")
+        })?;
     }
     fsutil::copy_file(&root.join("LICENSE"), &staging.join("LICENSE.txt"))?;
     fsutil::copy_file(&root.join("README.md"), &staging.join("README.md"))?;
@@ -233,9 +236,11 @@ pub fn android_assets() -> Result<()> {
 
 fn copy_android_assets(root: &Path, destination: &Path) -> Result<usize> {
     fsutil::remove_dir(destination)?;
-    // Direct3D shaders are of no use there.
+    // Direct3D shaders and the textures of the desktop builds are of no use
+    // there.
     let assets = fsutil::copy_tree(&root.join("assets"), destination, |file| {
-        file.extension().is_none_or(|extension| extension != "dxil")
+        file.extension()
+            .is_none_or(|e| e != "dxil" && e != "jpg" && e != "png")
     })?;
     let levels = fsutil::copy_tree(&root.join("levels"), &destination.join("levels"), |_| true)?;
     Ok(assets + levels)
@@ -258,6 +263,8 @@ mod tests {
             ("assets/env/environment.bin", "env"),
             ("assets/shaders/a.dxil", "dxil"),
             ("assets/shaders/a.spv", "spirv"),
+            ("assets/textures/a.jpg", "jpeg"),
+            ("assets/astc/a.bin", "blocks"),
             ("levels/campaign/01.json", "{}"),
         ] {
             fsutil::write(&root.join(path), content.as_bytes()).unwrap();
@@ -296,6 +303,8 @@ mod tests {
                 .unwrap();
             assert_eq!(text, content);
         }
+        let phone = format!("{name}/assets/astc/a.bin");
+        assert!(archive.by_name(&phone).is_err());
     }
 
     #[test]
@@ -329,6 +338,7 @@ mod tests {
         copy_android_assets(&root, &destination).unwrap();
         let files = fsutil::files_below(&destination).unwrap();
         let expected: Vec<PathBuf> = [
+            "astc/a.bin",
             "env/environment.bin",
             "levels/campaign/01.json",
             "shaders/a.spv",

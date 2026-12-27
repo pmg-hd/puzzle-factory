@@ -7,7 +7,7 @@ use crate::music::{MusicPhase, MusicState, MusicTheme};
 use crate::sfx::bank::{Bank, Files};
 use std::sync::{Arc, Condvar, Mutex};
 
-/// Rendered themes kept in memory, at 45 to 57 MB each.
+/// Rendered themes kept in memory, at 30 to 40 MB each.
 const CACHED_THEMES: usize = 2;
 
 #[derive(Default)]
@@ -18,6 +18,8 @@ struct Wishes {
     preload: Vec<MusicTheme>,
     /// Rendered once from the menu, also in place of one that was played.
     next: Option<MusicTheme>,
+    /// Memory is short: only what plays stays.
+    trim: bool,
     quit: bool,
 }
 
@@ -48,6 +50,17 @@ impl Orders {
         self.changed.notify_one();
     }
 
+    /// Frees what is not playing. Nothing is prepared ahead from then on, or it
+    /// would be back at once.
+    pub fn trim(&self) {
+        let mut wishes = lock(&self.wishes);
+        wishes.trim = true;
+        wishes.preload.clear();
+        wishes.next = None;
+        drop(wishes);
+        self.changed.notify_one();
+    }
+
     pub fn quit(&self) {
         lock(&self.wishes).quit = true;
         self.changed.notify_one();
@@ -59,6 +72,8 @@ enum Job {
     /// Hand this theme to the engine.
     Deliver(MusicTheme),
     Preload(MusicTheme),
+    /// Forget all themes but the one that plays.
+    Trim,
 }
 
 /// Rendered themes, the most recently used one last.
@@ -89,6 +104,10 @@ impl<T> Cache<T> {
         }
     }
 
+    fn trim(&mut self, playing: Option<MusicTheme>) {
+        self.themes.retain(|(theme, _)| Some(*theme) == playing);
+    }
+
     fn put(&mut self, theme: MusicTheme, audio: T) {
         self.themes.push((theme, audio));
     }
@@ -104,6 +123,11 @@ pub fn run(files: Files, shared: &Shared, orders: &Orders) {
         let (theme, deliver) = match job {
             Job::Deliver(theme) => (theme, true),
             Job::Preload(theme) => (theme, false),
+            Job::Trim => {
+                cache.trim(delivered);
+                drop_retired(shared);
+                continue;
+            }
         };
         let audio = if let Some(audio) = cache.take(theme) {
             audio
@@ -170,6 +194,9 @@ fn next_job<T>(orders: &Orders, delivered: Option<MusicTheme>, cache: &Cache<T>)
         if wishes.quit {
             return None;
         }
+        if std::mem::take(&mut wishes.trim) {
+            return Some(Job::Trim);
+        }
         if let Some(job) = wishes.job(delivered, cache) {
             return Some(job);
         }
@@ -232,7 +259,9 @@ mod tests {
             loop {
                 let job = lock(&orders.wishes).job(delivered, &cache);
                 let Some(job) = job else { break };
-                let (Job::Deliver(theme) | Job::Preload(theme)) = job;
+                let (Job::Deliver(theme) | Job::Preload(theme)) = job else {
+                    unreachable!("only asked for by trim");
+                };
                 if cache.take(theme).is_none() {
                     cache.make_room(delivered);
                     rendered.push(theme);
@@ -276,6 +305,27 @@ mod tests {
         let rounds = [Marimba, Menu];
         let ready = rendered_with(&[], Some(Clockwork), &rounds);
         assert_eq!(ready, [Marimba, Menu, Clockwork]);
+    }
+
+    #[test]
+    fn short_memory_leaves_only_what_plays() {
+        use MusicTheme::{Bossa, Marimba, Menu};
+        let orders = Orders::default();
+        orders.want(Menu);
+        orders.expect(Bossa);
+        orders.preload(Marimba);
+        orders.trim();
+        let mut cache = Cache {
+            themes: vec![(Marimba, ()), (Menu, ())],
+        };
+        assert_eq!(next_job(&orders, Some(Menu), &cache), Some(Job::Trim));
+        cache.trim(Some(Menu));
+        assert!(cache.has(Menu) && !cache.has(Marimba));
+        // Nothing comes back by itself, but a level still gets its music.
+        assert_eq!(lock(&orders.wishes).job(Some(Menu), &cache), None);
+        orders.want(Marimba);
+        let next = next_job(&orders, Some(Menu), &cache);
+        assert_eq!(next, Some(Job::Deliver(Marimba)));
     }
 
     #[test]

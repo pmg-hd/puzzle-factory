@@ -75,6 +75,12 @@ impl Models {
         &self.meshes
     }
 
+    /// Hands the meshes over, to free their memory once the renderer has its own
+    /// copy. Everything else still works without them.
+    pub fn take_meshes(&mut self) -> Vec<MeshData> {
+        std::mem::take(&mut self.meshes)
+    }
+
     /// Draws one part.
     pub fn emit_part(&self, view: &PartView, out: &mut Emit) {
         self.parts[view.kind as usize].emit(&mut Stage::new(view, out));

@@ -217,6 +217,9 @@ pub struct Board {
     aimed: Option<(SocketRef, Result<Reached, LinkProblem>)>,
     pointer: Option<Vec2>,
     touch: bool,
+    /// How far parts go to a place where they fit. With `None` they go to the
+    /// grid and nowhere else, for whoever wants a gap where they would close it.
+    magnet: Option<f32>,
     /// Locked part that was touched, and for how long to show it.
     lock_flash: Option<(PartId, f32)>,
     clock: f32,
@@ -275,6 +278,7 @@ impl Board {
             aimed: None,
             pointer: None,
             touch: false,
+            magnet: None,
             lock_flash: None,
             clock: 0.0,
         }
@@ -460,6 +464,11 @@ impl Board {
     /// Whether a part, new or already in the machine, can be where it is.
     pub fn check(&self, placed: &Placed) -> Result<(), Refusal> {
         edit::can_place(&self.machine, placed, &self.room).map_err(Refusal::Placement)?;
+        self.check_links(placed)
+    }
+
+    /// Whether the links of a part reach it where it is.
+    fn check_links(&self, placed: &Placed) -> Result<(), Refusal> {
         if !self.machine.links.iter().any(|l| l.touches(placed.id)) {
             return Ok(());
         }
@@ -749,6 +758,12 @@ impl Board {
         let input = &frame.ui;
         self.clock += input.dt;
         self.touch = input.is_touch;
+        self.magnet = match rules.authoring() {
+            true => (!frame.shift).then_some(edit::MAGNET_AUTHOR),
+            // A finger hides what it does.
+            false if input.is_touch => Some(edit::MAGNET_TOUCH),
+            false => Some(edit::MAGNET),
+        };
         if let Some((_, left)) = &mut self.lock_flash {
             *left -= input.dt;
             if *left <= 0.0 {
@@ -1107,16 +1122,16 @@ impl Board {
         drag.lift += (wanted - drag.lift) * (1.0 - (-14.0 * dt).exp());
         drag.away = away;
         let pos = self.camera.to_world(at) + drag.grab + Vec2::Y * drag.lift;
-        let mut part = self.settled(Placed { pos, ..drag.part });
-        let mut fits = self.check(&part);
+        let held = (!drag.away && drag.fits.is_ok()).then_some(drag.part.pos);
+        let (mut part, mut fits) = self.settled(Placed { pos, ..drag.part }, held);
         // Pipes turn to where they join others: a finger that holds one has no
         // way to turn it.
         if matches!(part.kind, PartKind::Pipe | PartKind::PipeElbow) && !drag.turned {
             let joints = |part: &Placed, fits: bool| if fits { self.joints(part) } else { 0 };
             let mut best = joints(&part, fits.is_ok());
             for angle in [0.0, 90.0, 180.0, -90.0] {
-                let turned = self.settled(Placed { pos, ..drag.part }.angled(angle));
-                let turned_fits = self.check(&turned);
+                let (turned, turned_fits) =
+                    self.settled(Placed { pos, ..drag.part }.angled(angle), held);
                 let joined = joints(&turned, turned_fits.is_ok());
                 if joined > best {
                     (part, fits, best) = (turned, turned_fits, joined);
@@ -1127,17 +1142,25 @@ impl Board {
         self.drag = Some(Drag::Part(drag));
     }
 
-    /// The part on the grid or joined to others, and inside the room.
-    fn settled(&self, mut part: Placed) -> Placed {
-        part.pos = self.kept_in_room(&part);
-        let snapped = edit::snap(&self.machine, &part);
-        part.pos = snapped;
+    /// The part where it goes when it is held at its position, and whether it
+    /// fits there. `held` is where it went last.
+    fn settled(&self, part: Placed, held: Option<Vec2>) -> (Placed, Result<(), Refusal>) {
+        let reachable = |placed: &Placed| self.check_links(placed).is_ok();
+        if let Some(reach) = self.magnet
+            && let Some(pos) =
+                edit::settle(&self.machine, &self.room, &part, held, reach, reachable)
+        {
+            return (Placed { pos, ..part }, Ok(()));
+        }
+        let mut part = part;
+        part.pos = edit::keep_in_room(&part, &self.room);
+        part.pos = edit::snap(&self.machine, &part);
         // Steps of the grid may lead back into a wall.
-        let inside = self.kept_in_room(&part);
-        if inside.distance(snapped) > 1e-3 && inside.distance(snapped) < GRID {
+        let inside = edit::keep_in_room(&part, &self.room);
+        if inside.distance(part.pos) < GRID {
             part.pos = inside;
         }
-        part
+        (part, self.check(&part))
     }
 
     /// Number of pipes whose openings meet those of a pipe.
@@ -1153,20 +1176,6 @@ impl Board {
             edit::snap_pipe(&alone, part).is_some_and(|at| at.distance(part.pos) < 0.01)
         });
         joined.count()
-    }
-
-    /// Pushes a part that sticks out a little back into the room, so that it
-    /// can be put against walls and on the floor without aiming.
-    fn kept_in_room(&self, part: &Placed) -> Vec2 {
-        const HELP: f32 = 1.5;
-        let (lo, hi) = edit::bounds(part);
-        let size = vec2(self.room.width, self.room.height);
-        let shift = (-lo).max(Vec2::ZERO) - (hi - size).max(Vec2::ZERO);
-        if shift.is_finite() && shift.abs().max_element() <= HELP {
-            part.pos + shift
-        } else {
-            part.pos
-        }
     }
 
     fn drop_part(&mut self, events: &mut Vec<BoardEvent>) {

@@ -1,4 +1,4 @@
-//! The window on a PC, its place on the monitors and the pace of the frames.
+//! The window on a PC and its place on the monitors.
 
 use crate::save::Placement;
 use sdl3::VideoSubsystem;
@@ -237,52 +237,6 @@ fn usable_areas(video: &VideoSubsystem) -> Vec<Area> {
         .collect()
 }
 
-/// Keeps a frame limit without occupying a core.
-pub struct Pace {
-    next: Instant,
-}
-
-impl Default for Pace {
-    fn default() -> Self {
-        Self {
-            next: Instant::now(),
-        }
-    }
-}
-
-impl Pace {
-    pub fn wait(&mut self, fps: f32) {
-        let now = Instant::now();
-        if fps <= 0.0 {
-            self.next = now;
-            return;
-        }
-        let step = Duration::from_secs_f32(1.0 / fps);
-        self.next += step;
-        // A late frame may catch up, but after a long one the beat starts again.
-        if self.next + step < now {
-            self.next = now;
-        }
-        let rest = self.next.saturating_duration_since(now);
-        // SAFETY: only sleeps.
-        unsafe { sdl3::sys::timer::SDL_DelayPrecise(rest.as_nanos() as u64) };
-    }
-}
-
-/// Frames per second to wait for; 0 leaves the pace to the monitor.
-pub fn frame_limit(vsync: bool, refresh: f32, focused: bool) -> f32 {
-    if !focused {
-        // Behind another window nobody sees more.
-        return 30.0;
-    }
-    if vsync {
-        // Only a safeguard for drivers that ignore vsync.
-        return if refresh > 0.0 { refresh * 1.05 } else { 0.0 };
-    }
-    // Without vsync more frames mean less delay, but not without bounds.
-    (refresh * 2.0).clamp(120.0, 300.0)
-}
-
 /// Alt+Enter or F11.
 pub fn wants_fullscreen(key: Option<Keycode>, keymod: Mod) -> bool {
     match key {
@@ -326,13 +280,5 @@ mod tests {
         assert!((p.x + p.w as i32 / 2 - 960).abs() <= 1);
         let p = fit(Some(at(0, 40, 700, 400)), Some((1280, 720)), &[]);
         assert_eq!((p.w, p.h), (1280, 688));
-    }
-
-    #[test]
-    fn the_pace_follows_the_monitor() {
-        assert_eq!(frame_limit(true, 60.0, false), 30.0);
-        assert!(frame_limit(true, 60.0, true) > 60.0);
-        assert_eq!(frame_limit(true, 0.0, true), 0.0);
-        assert_eq!(frame_limit(false, 60.0, true), 120.0);
     }
 }

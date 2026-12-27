@@ -53,6 +53,19 @@ impl Frame {
     pub fn pressed(&self, key: Key) -> bool {
         self.keys.iter().any(|k| k.key == key && !k.repeat)
     }
+
+    /// Whether the player did anything, or still holds something down.
+    pub fn is_used(&self) -> bool {
+        let ui = &self.ui;
+        ui.down
+            || ui.pressed
+            || ui.released
+            || ui.cancelled
+            || ui.wheel != Vec2::ZERO
+            || !(ui.keys.is_empty() && ui.text.is_empty() && self.keys.is_empty())
+            || self.pan != Vec2::ZERO
+            || self.pinch != 1.0
+    }
 }
 
 #[derive(Clone, Copy, Debug)]

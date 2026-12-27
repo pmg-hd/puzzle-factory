@@ -114,6 +114,7 @@ fn expected_blocks(shader: ShaderInfo) -> Vec<(usize, Vec<(String, u32)>)> {
             shadow_size,
             environment,
             screen,
+            half_view,
             irradiance,
             light_position,
             light_color
@@ -137,13 +138,19 @@ fn expected_blocks(shader: ShaderInfo) -> Vec<(usize, Vec<(String, u32)>)> {
             view_up,
             view_back
         })],
-        "occlusion.frag" => vec![layout!(OcclusionUniforms { projection, target })],
-        "occlusion_blur.frag" => vec![layout!(BlurUniforms { blur })],
-        "bloom_down.frag" | "bloom_up.frag" => vec![layout!(BloomUniforms { bloom })],
+        "occlusion.frag" => vec![layout!(OcclusionUniforms {
+            projection,
+            target,
+            area
+        })],
+        "occlusion_blur.frag" => vec![layout!(BlurUniforms { blur, area })],
+        "bloom_down.frag" | "bloom_up.frag" => vec![layout!(BloomUniforms { bloom, area })],
         "post.frag" => vec![layout!(PostUniforms {
             background,
             grading,
-            outline
+            outline,
+            scene_area,
+            bloom_area
         })],
         "sprite.frag" => vec![frame()],
         name if name.starts_with("mesh_") || name == "glass.frag" || name == "ghost.frag" => {

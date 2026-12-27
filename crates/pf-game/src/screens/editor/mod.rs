@@ -22,6 +22,7 @@ use crate::board::{BoardEvent, Rules, Selection};
 use crate::game::{Context, Core, Go, Screen};
 use crate::i18n::{self, t, tf};
 use crate::input::{Key, KeyPress};
+use crate::performance::Place;
 use crate::pictures;
 use crate::save::Unsaved;
 use crate::stage::Stage;
@@ -780,8 +781,17 @@ impl Screen for Editor {
         true
     }
 
-    fn scene(&self, models: &Models, _aspect: f32) -> Option<Scene> {
-        Some(self.stage.scene(models))
+    fn scene(&self, models: &Models, _aspect: f32, scene: &mut Scene) -> bool {
+        self.stage.scene(models, scene);
+        true
+    }
+
+    fn is_lively(&self) -> bool {
+        self.stage.is_lively()
+    }
+
+    fn place(&self) -> Option<Place> {
+        Some(Place::Editor)
     }
 
     fn music(&self) -> Option<MusicState> {

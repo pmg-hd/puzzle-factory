@@ -16,6 +16,7 @@ These crates are part of the program.
 | [anyhow](https://crates.io/crates/anyhow) | 1.0.105 | MIT OR Apache-2.0 | [3](#text-3), [4](#text-4) |
 | [approx](https://crates.io/crates/approx) | 0.5.1 | Apache-2.0 | [5](#text-5) |
 | [arrayvec](https://crates.io/crates/arrayvec) | 0.7.9 | MIT OR Apache-2.0 | [5](#text-5), [6](#text-6) |
+| [astc-decode](https://crates.io/crates/astc-decode) | 0.3.1 | Apache-2.0 | [5](#text-5) |
 | [bitflags](https://crates.io/crates/bitflags) | 2.13.2 | MIT OR Apache-2.0 | [5](#text-5), [7](#text-7) |
 | [bytemuck](https://crates.io/crates/bytemuck) | 1.25.2 | Zlib OR Apache-2.0 OR MIT | [5](#text-5), [8](#text-8), [9](#text-9) |
 | [byteorder](https://crates.io/crates/byteorder) | 1.5.1 | Unlicense OR MIT | [10](#text-10), [11](#text-11), [12](#text-12) |

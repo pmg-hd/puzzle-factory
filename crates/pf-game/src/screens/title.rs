@@ -294,7 +294,7 @@ impl Screen for Title {
         true
     }
 
-    fn scene(&self, models: &Models, aspect: f32) -> Option<Scene> {
+    fn scene(&self, models: &Models, aspect: f32, scene: &mut Scene) -> bool {
         let room = &self.level.room;
         let size = vec2(room.width, room.height);
         let t = self.clock * 0.11;
@@ -307,7 +307,8 @@ impl Screen for Title {
         camera.target = middle + vec3(0.25 * (0.7 * t).sin(), 0.0, 0.0);
         camera.eye = middle + Vec3::Z * (camera.eye.z * 1.02) + sway;
         let shadows = (size * 0.5, size + 4.0);
-        Some(self.stage.scene_from(models, camera, shadows))
+        self.stage.scene_from(models, camera, shadows, scene);
+        true
     }
 
     fn music(&self) -> Option<MusicState> {

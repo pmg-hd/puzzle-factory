@@ -23,6 +23,14 @@
 //! 4. Bloom, tone mapping, outlines and the interface, straight into the
 //!    swapchain.
 //!
+//! Passes whose input did not change since the previous frame are left out, so
+//! that a machine at rest under a moving pointer costs little more than the
+//! interface. [`Renderer::set_dynamic_scale`] draws fewer pixels without
+//! allocating anything, for devices that do not keep up.
+//!
+//! Shaders use half precision for colours and weights on Vulkan. Numbers of type
+//! `real` must stay between about 0.0001 and 65000.
+//!
 //! Set the environment variable `PF_GPU_DEBUG=1` to turn on the validation
 //! layers of the graphics API, and `PF_GPU_STATS=1` to log the cost of every
 //! picture taken with [`Renderer::capture`].
@@ -30,6 +38,7 @@
 mod draw_list;
 mod environment;
 mod fallback;
+mod geometry;
 mod gpu;
 mod pipelines;
 mod raw;
@@ -45,5 +54,5 @@ mod uniforms;
 mod shader_tests;
 
 pub use gpu::Gpu;
-pub use renderer::{FrameStats, ICON_CELL, Renderer, Splash};
+pub use renderer::{FrameStats, ICON_CELL, MemoryStats, Renderer, Splash};
 pub use settings::{Quality, Settings};

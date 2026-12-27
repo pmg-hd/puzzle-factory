@@ -8,6 +8,7 @@
 
 use crate::graphics::Measured;
 use crate::i18n::Lang;
+use crate::pace::FrameRate;
 use pf_core::{Level, LevelProblem, Machine};
 use pf_render::Quality;
 use serde::de::DeserializeOwned;
@@ -64,7 +65,10 @@ pub struct Settings {
     /// What the automatic choice of the quality came to.
     pub measured: Option<Measured>,
     pub vsync: bool,
+    pub frame_rate: FrameRate,
     pub render_scale: f32,
+    /// Shows how fast the game runs, in a corner of the screen.
+    pub show_performance: bool,
     pub fullscreen: bool,
     pub ui_scale: f32,
     pub window: Option<Placement>,
@@ -86,6 +90,8 @@ impl Default for Settings {
             quality: Detail::Automatic,
             measured: None,
             vsync: render.vsync,
+            frame_rate: FrameRate::default(),
+            show_performance: false,
             render_scale: render.render_scale,
             fullscreen: true,
             ui_scale: 1.0,

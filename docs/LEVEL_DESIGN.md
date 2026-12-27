@@ -11,8 +11,12 @@ The format is described in [LEVEL_FORMAT.md](LEVEL_FORMAT.md).
 * Prefer mechanisms that work every time: contact, belts, wires, ropes and light.
   A ball that has to hit something needs a target at least as wide as the ball,
   or a wall behind it.
-* A player drops a part somewhere near the right place, not exactly there. The
-  solution has to survive being moved by one grid step.
+* A player drops a part somewhere near the right place, not exactly there. Leave
+  room for that: a gap wider or deeper than the plank that crosses it, a landing
+  that catches balls of any speed, a wall behind the target. The first chapter
+  has to be hard to get wrong; later ones may ask for some care, but never for
+  a single spot. The place in the solution should be in the middle of those
+  that work.
 * Give what is needed, plus at most three decoys. A decoy should be a tempting
   wrong idea, such as a switch where a button is needed, not clutter.
 * Look for the cheap way out: a ball dropped straight onto the bell, a candle
@@ -43,7 +47,19 @@ Useful numbers:
 
 The grid is 0.25 m. The game aligns the horizontal centre and the lower edge of a
 part with it, so shelves for the player's parts should have their upper side at a
-multiple of 0.25 m.
+multiple of 0.25 m. It also helps the hand (`settle` in `pf_core::edit`):
+
+* A part that does not fit where it is held goes to the closest place that does,
+  up to 0.4 m away, or 0.5 m under a finger.
+* Parts that stand are put on a surface below that is no further away than that.
+  Balloons, tilted planks and what hangs on the wall or on a rope stay in the air.
+* Planks close narrow gaps to the wall or plank beside them, and continue the
+  upper side of another plank, whatever its angle is.
+* Gears mesh, and pipes join their openings.
+
+The editor helps less, up to 0.24 m, so that a gap of one grid step stays open.
+Holding Shift while dragging leaves the part on the plain grid there, and the
+arrow keys move it by single steps without any of this.
 
 ## Checking a level
 
@@ -69,9 +85,20 @@ and lists the result of every attempt. For each level the test makes sure that
 * it is valid and does not solve itself within 40 s;
 * the solution works within 40 s, lies on the grid, and needs every one of its
   parts and links;
-* every part of the solution may be moved by one grid step in at least half of
-  the directions in which the game allows it;
+* every part of the solution may be dropped one grid step further to each side; in
+  the last two chapters one of the directions in which the game allows it may
+  fail;
+* every part works from many spots around its place: at least 15 that extend over
+  1 m in the first chapter, and at least 9 that extend over 0.5 m in the others;
 * the texts exist in English and Spanish and are short enough for a phone.
 
-It also compares `index.json` with the files and makes sure that every kind of
+To see how much room each part has, let the test measure all spots within 2 m and
+draw them, `@` being the place in the solution and `#` the others that work. In a
+release build this takes a minute or two for the whole campaign.
+
+```sh
+PF_TOLERANCE=1 PF_LEVELS=04 cargo test --release -p pf-core --test campaign room -- --nocapture
+```
+
+The test also compares `index.json` with the files and makes sure that every kind of
 part and goal appears somewhere.

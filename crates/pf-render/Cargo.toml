@@ -14,6 +14,8 @@ workspace = true
 
 [dependencies]
 anyhow.workspace = true
+# For GPUs that cannot read the textures of the Android build.
+astc-decode = "0.3"
 bytemuck.workspace = true
 glam.workspace = true
 image.workspace = true

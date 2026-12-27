@@ -16,7 +16,8 @@
     "parts": [
       { "id": 1, "kind": "brick_wall", "pos": [7, 0.25], "length": 4 },
       { "id": 2, "kind": "seesaw", "pos": [7, 1] },
-      { "id": 3, "kind": "basketball", "pos": [5.5, 1.6] }
+      { "id": 3, "kind": "basketball", "pos": [5.5, 1.6] },
+      { "id": 4, "kind": "brick_wall", "pos": [9.5, 3], "angle": 90, "length": 6 }
     ]
   },
   "stock": [
@@ -24,11 +25,11 @@
     { "item": { "part": "tennis_ball" }, "count": 1 }
   ],
   "goals": [
-    { "type": "reach", "part": 3, "min": [5.5, 4], "max": [10, 8] }
+    { "type": "reach", "part": 3, "min": [5.5, 4], "max": [9.25, 8] }
   ],
   "solution": {
     "parts": [
-      { "id": 101, "kind": "bowling_ball", "pos": [8.75, 6.42] }
+      { "id": 101, "kind": "bowling_ball", "pos": [8.5, 5.92] }
     ]
   }
 }

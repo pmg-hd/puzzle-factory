@@ -31,7 +31,7 @@ GPU or a sound card.
                                              pf-render ──► SDL_GPU
 ```
 
-`pf-game/src/app.rs` holds the main loop: wait for the frame limit, read the
+`pf-game/src/app.rs` holds the main loop: wait for the next frame, read the
 events, update the game, render. `game.rs` knows which screens are open,
 `screens/` has one file or folder for each of them, and `board/` is the
 workbench that the workshop and the level editor share.
@@ -71,6 +71,39 @@ worth, not the length of a step. The main loop also cuts frames at 0.1 s.
 Starting takes a few seconds for models, textures and pipelines.
 `Renderer::with_progress` calls back in between, and the game uses that to answer
 the window system and to draw the progress bar.
+
+## Pace and performance
+
+Phones decide how much the game may do, so it does little when little happens.
+
+* **Pace** (`pace.rs`). The setting "Frame rate" gives the goal: the pace of the
+  monitor on a PC, 60 on a phone also if its display can do more. `Rhythm` lowers
+  that three seconds after the last touch: to 30 on phones while only a flame or
+  the machine behind the menu moves, and to 30 and then 15 everywhere when nothing
+  moves at all. The wait for the next frame ends at the first touch. A running
+  machine always gets full speed.
+* **Unchanged frames** are not drawn. The loop compares the new `Scene` and the
+  quads of the interface with those of the frame before. Sprites and beams move in
+  the shader, so a scene with any of them always counts as changed.
+* **Quality** (`graphics.rs`). With "Automatic", `Resolution` lowers the size of the
+  3D view in small steps when two seconds in a row have fewer frames than they should, and raises
+  it again when there is room. An attempt that fails doubles the time until the next
+  one. If fewer pixels do not help it goes back to the full size. Only when the
+  smallest size is still too slow the quality goes down, for good.
+* **On Android** `MainActivity` tells the refresh rate, the game mode and the thermal
+  status. The game asks for a display mode of 60 Hz, and when the display is faster
+  anyway it uses the beat of the `Choreographer` to keep its frames at the same
+  distance to the refreshes. When the phone gets hot, "Automatic" means 30.
+* **Memory**. The meshes are freed once the renderer has them. Music is kept packed
+  without loss (`pf-audio/src/music/pack.rs`) and unpacked while it plays. When the
+  system is short of memory, only the theme that plays stays.
+* **Numbers** (`performance.rs`). "Show performance" in the settings shows frames per
+  second, the processor time of the main thread and what draws the picture. The log
+  gets a line about it every minute of play and on leaving a level. On a phone it is
+  read with `adb logcat -s SDL/APP`.
+
+`cargo run --release -p pf-game --example frame_cost` measures the time and the
+allocations that a frame costs the main thread on several screens.
 
 ## Screens
 

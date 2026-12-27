@@ -118,6 +118,7 @@ refuses licences that nobody has approved. The most important ones:
 | [lewton](https://github.com/RustAudio/lewton), ogg | Reading Ogg Vorbis | MIT or Apache 2.0, BSD 3-Clause |
 | [swash](https://github.com/dfrg/swash), skrifa, zeno | Text | MIT or Apache 2.0 |
 | [image](https://github.com/image-rs/image), png, zune-jpeg | Reading textures | MIT or Apache 2.0 |
+| [astc-decode](https://crates.io/crates/astc-decode) | Reading textures on phones without ASTC | Apache 2.0 |
 | [glam](https://github.com/bitshifter/glam-rs), [serde](https://serde.rs) | Mathematics, JSON | MIT or Apache 2.0 |
 
 What to keep in mind:

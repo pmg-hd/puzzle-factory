@@ -2,8 +2,9 @@
 
 use super::dialog_size;
 use crate::game::{Context, Go, Screen};
-use crate::graphics::Level;
+use crate::graphics;
 use crate::i18n::{self, Lang, t, tf};
+use crate::pace::FrameRate;
 use crate::save::Detail;
 use crate::window::ANDROID;
 use glam::vec2;
@@ -22,6 +23,13 @@ impl SettingsScreen {
         Self::default()
     }
 }
+
+const RATES: [FrameRate; 4] = [
+    FrameRate::Automatic,
+    FrameRate::Thirty,
+    FrameRate::Sixty,
+    FrameRate::Maximum,
+];
 
 const ROW: f32 = 46.0;
 /// Height of the explanation below the quality.
@@ -78,7 +86,8 @@ impl Screen for SettingsScreen {
                 let rows = match self.tab {
                     0 => 2 + usize::from(!ANDROID),
                     1 => 3,
-                    _ => 3,
+                    // The display sets the pace of a phone anyway.
+                    _ => 4 + usize::from(!ANDROID),
                 };
                 let note = if self.tab == 2 { NOTE + 8.0 } else { 0.0 };
                 let content = rows as f32 * (ROW + 8.0) + note;
@@ -148,12 +157,7 @@ impl Screen for SettingsScreen {
                             }
                             let note = match (s.quality, automatic) {
                                 (Detail::Automatic, level) => {
-                                    let name = match level {
-                                        Level::High => "settings.quality_high",
-                                        Level::Medium => "settings.quality_medium",
-                                        Level::Low => "settings.quality_low",
-                                        Level::Least => "settings.quality_least",
-                                    };
+                                    let name = graphics::name(s, level);
                                     tf("settings.quality_now", &[("quality", t(name))])
                                 }
                                 _ => t("settings.quality_fixed").to_owned(),
@@ -168,9 +172,36 @@ impl Screen for SettingsScreen {
                                 .step(0.05)
                                 .value_text(text)
                                 .show(ui, rows.next(ROW));
-                            Toggle::new("vsync", &mut s.vsync)
-                                .label(t("settings.vsync"))
-                                .show(ui, rows.next(ROW));
+                            let names = [
+                                t("settings.frame_rate_automatic"),
+                                "30",
+                                "60",
+                                t("settings.frame_rate_maximum"),
+                            ];
+                            let now = RATES.iter().position(|r| *r == s.frame_rate);
+                            // On a PC automatic is the maximum.
+                            let count = if ANDROID {
+                                RATES.len()
+                            } else {
+                                RATES.len() - 1
+                            };
+                            let now = now.filter(|n| *n < count).unwrap_or(0);
+                            let row = rows.next(ROW);
+                            if let Some(index) =
+                                choice(ui, row, "settings.frame_rate", &names[..count], now)
+                            {
+                                s.frame_rate = RATES[index];
+                            }
+                            if !ANDROID {
+                                Toggle::new("vsync", &mut s.vsync)
+                                    .label(t("settings.vsync"))
+                                    .show(ui, rows.next(ROW));
+                            }
+                            let row = rows.next(ROW);
+                            marks.push(("performance", row));
+                            Toggle::new("performance", &mut s.show_performance)
+                                .label(t("settings.performance"))
+                                .show(ui, row);
                         }
                     }
                 });

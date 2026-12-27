@@ -26,7 +26,7 @@ pub fn run(raw_dir: &Path, only: Option<&str>, preview: Option<&Path>) -> Result
     let scans = Scans { dir: raw_dir };
     let output = workspace_root().join("assets/textures");
     let mut total = 0;
-    for texture in select(only)? {
+    for texture in select(recipes(), only)? {
         let name = texture.name();
         let maps = build(texture, &scans)
             .with_context(|| format!("cannot build texture {name}"))?
@@ -65,10 +65,15 @@ pub fn run(raw_dir: &Path, only: Option<&str>, preview: Option<&Path>) -> Result
 
 const ATLASES: [TextureId; 3] = [TextureId::Props, TextureId::Props2, TextureId::Props3];
 
-fn select(only: Option<&str>) -> Result<Vec<TextureId>> {
-    // The atlases of the models come from `cargo xtask models`.
+/// All textures but the atlases of the models, which `cargo xtask models` makes.
+fn recipes() -> Vec<TextureId> {
     let mut known = TextureId::ALL.to_vec();
     known.retain(|texture| !ATLASES.contains(texture));
+    known
+}
+
+/// Finds the comma separated names in `only` among `known`, or takes them all.
+pub fn select(known: Vec<TextureId>, only: Option<&str>) -> Result<Vec<TextureId>> {
     let Some(only) = only else {
         return Ok(known);
     };
@@ -160,14 +165,14 @@ mod tests {
     #[test]
     fn textures_are_selected_by_name() {
         assert_eq!(
-            select(None).unwrap().len(),
+            select(recipes(), None).unwrap().len(),
             TextureId::ALL.len() - ATLASES.len()
         );
         assert_eq!(
-            select(Some("rope,smooth")).unwrap(),
+            select(recipes(), Some("rope,smooth")).unwrap(),
             [TextureId::Rope, TextureId::Smooth]
         );
-        let error = select(Some("marble")).unwrap_err().to_string();
+        let error = select(recipes(), Some("marble")).unwrap_err().to_string();
         assert!(error.contains("marble") && error.contains("wood_planks"));
     }
 

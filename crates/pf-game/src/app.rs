@@ -8,19 +8,23 @@ use crate::input::{Frame, InputState};
 use crate::journal;
 use crate::options;
 pub use crate::options::Options;
+use crate::pace::{self, Display, Motion, Pace, Rhythm};
+use crate::performance::{self, Sample};
 use crate::pictures;
 use crate::save::{Detail, Settings, Store};
 use crate::script::{Action, Place, Script};
 use crate::sound::Output;
-use crate::window::{ANDROID, Pace, Window, frame_limit, wants_fullscreen};
+use crate::window::{ANDROID, Window, wants_fullscreen};
 use anyhow::{Context as _, Result, anyhow};
 use glam::vec2;
+use pf_audio::AudioHandle;
 use pf_models::Models;
 use pf_render::{Gpu, Renderer, Splash};
-use pf_scene::Color;
+use pf_scene::{Camera, Color, Scene};
 use pf_ui::{ClipboardRequest, Fonts, Input, Insets, ProgressBar, Rect, TextStyle, Ui};
 use sdl3::event::{Event, WindowEvent};
 use std::path::Path;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
@@ -29,21 +33,47 @@ const TITLE: &str = "Puzzle Factory";
 const LONGEST_FRAME: f32 = 0.1;
 /// Failed frames in a row after which the graphics driver is given up.
 const HOPELESS: u32 = 400;
+/// Seconds after which a phone that nobody touches may turn off its screen,
+/// unless a machine runs.
+const FORGOTTEN: f32 = 240.0;
 
 static AWAY: AtomicBool = AtomicBool::new(false);
 static TIMES_AWAY: AtomicU32 = AtomicU32::new(0);
+/// For the watcher, which works while the main loop is held up.
+static AUDIO: Mutex<Option<AudioHandle>> = Mutex::new(None);
 
 /// SDL tells this only to watchers, never through the event queue. The next
 /// poll after it blocks until the player returns.
 fn watch_for_leaving(event: Event) {
+    if is_of_player(&event) {
+        pace::call();
+    }
     match event {
         Event::AppWillEnterBackground { .. } => {
             AWAY.store(true, Relaxed);
             TIMES_AWAY.fetch_add(1, Relaxed);
         }
         Event::AppDidEnterForeground { .. } => AWAY.store(false, Relaxed),
+        Event::AppLowMemory { .. } => {
+            log::info!("the system is short of memory");
+            let audio = AUDIO.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(audio) = &*audio {
+                audio.free_memory();
+            }
+        }
         _ => {}
     }
+}
+
+/// Whether the player may be waiting for an answer to this event.
+fn is_of_player(event: &Event) -> bool {
+    !matches!(
+        event,
+        Event::AudioDeviceAdded { .. }
+            | Event::AudioDeviceRemoved { .. }
+            | Event::ClipboardUpdate { .. }
+            | Event::Unknown { .. }
+    )
 }
 
 /// Reports an error that ends the game.
@@ -126,6 +156,25 @@ pub(crate) fn play_script(
     Ok(shots)
 }
 
+/// Where a screen writes its 3D view.
+fn empty_scene() -> Scene {
+    Scene::new(Camera::facing(glam::Vec2::ZERO, 10.0, 0.5))
+}
+
+/// Whether two scenes give the same picture. Sprites and beams move by
+/// themselves.
+fn looks_the_same(a: &Scene, b: &Scene) -> bool {
+    let is_animated = |s: &Scene| !s.particles.is_empty() || !s.beams.is_empty();
+    let view = |s: &Scene| (s.camera, s.sun, s.environment);
+    let shadows = |s: &Scene| (s.shadow_center, s.shadow_extent);
+    !is_animated(a)
+        && !is_animated(b)
+        && view(a) == view(b)
+        && shadows(a) == shadows(b)
+        && a.lights == b.lights
+        && a.instances == b.instances
+}
+
 /// Runs without a window and saves pictures. Needs no display.
 fn headless(options: &Options) -> Result<()> {
     let start = Instant::now();
@@ -163,8 +212,9 @@ fn headless(options: &Options) -> Result<()> {
 
     let mut script = read_script(options)?;
     let mut clipboard = String::new();
-    let shoot = |game: &mut Game, renderer: &mut Renderer, path: &Path| -> Result<()> {
-        let scene = game.scene(size.0 as f32 / size.1 as f32);
+    let mut scene = empty_scene();
+    let mut shoot = |game: &mut Game, renderer: &mut Renderer, path: &Path| -> Result<()> {
+        game.scene(size.0 as f32 / size.1 as f32, &mut scene);
         let image = renderer.capture(&scene, game.ui.output(), size.0, size.1)?;
         if let Some(folder) = path.parent() {
             std::fs::create_dir_all(folder)?;
@@ -175,6 +225,7 @@ fn headless(options: &Options) -> Result<()> {
         log::info!("saved {}", path.display());
         Ok(())
     };
+    let nothing = empty_scene();
     let wanted = options.frames.unwrap_or(60);
     let mut frames = 0;
     loop {
@@ -188,8 +239,7 @@ fn headless(options: &Options) -> Result<()> {
             }
         }
         // Uploads new glyphs; there is no window to show the scene in.
-        let scene = game.scene(1.0);
-        renderer.render(&scene, game.ui.output())?;
+        renderer.render(&nothing, game.ui.output())?;
         game.render_pictures(&mut renderer)?;
         for path in shots {
             shoot(&mut game, &mut renderer, &path)?;
@@ -344,7 +394,7 @@ fn windowed(options: &Options) -> Result<()> {
         pump(&mut events);
         std::thread::sleep(Duration::from_millis(5));
     }
-    let models = building
+    let mut models = building
         .join()
         .map_err(|_| anyhow!("the models could not be built"))?;
     log::info!("models after {} ms", start.elapsed().as_millis());
@@ -369,6 +419,8 @@ fn windowed(options: &Options) -> Result<()> {
         renderer.driver_name(),
         start.elapsed().as_millis()
     );
+    // The renderer has its own copy.
+    drop(models.take_meshes());
     pictures::render_icons(&mut renderer, &models)?;
     let automatic = Automatic::on(renderer.gpu(), settings.measured.as_ref());
     let mut game = Game::new(loading.ui, models, settings, store);
@@ -397,6 +449,7 @@ fn windowed(options: &Options) -> Result<()> {
     let started = Instant::now();
     let mut last = Instant::now();
     let mut pace = Pace::default();
+    let mut rhythm = Rhythm::new(ANDROID);
     let mut refresh = window.refresh_rate();
     let (mut frames, mut failures) = (0u32, 0u32);
     let mut applied = game.core.settings.clone();
@@ -413,10 +466,50 @@ fn windowed(options: &Options) -> Result<()> {
     let mut undrawn = true;
     // Seconds that the last frame took before it was drawn.
     let mut busy = 0.0;
+    let mut busy_thread = performance::thread_time();
+    // What is on the screen, and what comes next.
+    let (mut shown, mut scene) = (empty_scene(), empty_scene());
+    // Whether the window had no room for the last frame.
+    let mut missed = false;
+    // Whether the last frame was left out because it showed nothing new.
+    let mut skipped = false;
+    // Whether the screen may turn itself off.
+    let mut forgotten = false;
+    let mut phone = PhoneLink::default();
     'main: loop {
         // Waiting comes first, so that the frame shows the latest input.
-        pace.wait(frame_limit(applied.vsync, refresh, focused || ANDROID));
+        let state = pace::phone();
+        let goal = pace::goal(applied.frame_rate, ANDROID, state);
+        // Behind another window nobody sees more.
+        let goal = if focused || ANDROID { goal } else { 30.0 };
+        let wanted = goal.min(rhythm.most());
+        let is_easy = wanted < goal;
+        let display = Display {
+            refresh: if state.refresh > 0.0 {
+                state.refresh
+            } else {
+                refresh
+            },
+            // Without vsync a phone would only get hot.
+            vsync: applied.vsync || ANDROID,
+        };
+        let mut plan = pace::plan(wanted, display);
+        if skipped {
+            // The display does not hold back a frame that it never gets.
+            plan.step = plan.step.max(1.0 / 120.0);
+        }
+        phone.follow(goal, plan);
+        if pace.wait(plan, is_easy) && ANDROID {
+            // The event may arrive only after this frame.
+            rhythm.touch();
+        }
+        // Something may have been drawn over the window.
+        let mut exposed = std::mem::take(&mut missed);
         for event in events.poll_iter() {
+            if is_of_player(&event) {
+                rhythm.touch();
+            }
+            exposed |= matches!(event, Event::Window { .. } | Event::Display { .. });
             match &event {
                 // Android also ends a game that waits in the background; that
                 // one was saved on leaving.
@@ -488,6 +581,10 @@ fn windowed(options: &Options) -> Result<()> {
             }
             last = Instant::now();
             returned = Some(frames + 3);
+            rhythm.touch();
+            undrawn = true;
+            // Android forgets it with the window.
+            phone = PhoneLink::default();
         }
         if !ANDROID {
             window.track();
@@ -506,17 +603,56 @@ fn windowed(options: &Options) -> Result<()> {
         let time = FrameTime {
             whole: dt,
             other: busy,
-            refresh,
+            expected: pace::expected(wanted, display.refresh),
+            is_easy,
         };
-        // Behind other windows the pace is slow on purpose.
-        let counts = !undrawn && (focused || ANDROID);
-        judge(&mut game, renderer.gpu(), time, counts);
+        if undrawn || !focused && !ANDROID {
+            // Behind other windows the pace is slow on purpose.
+            game.core.automatic.pause();
+        } else if !skipped {
+            judge(&mut game, renderer.gpu(), time);
+        }
+        let used = performance::thread_time();
+        let sample = Sample {
+            whole: dt,
+            busy: match (used, busy_thread) {
+                (Some(now), Some(before)) => (now - before) as f32,
+                _ => busy,
+            },
+            is_easy: is_easy || skipped,
+        };
+        busy_thread = used;
+        let place = game.place();
+        let report = game
+            .meter
+            .frame(sample, place, applied.show_performance, || {
+                let level = game.core.automatic.level();
+                let scale = game.core.automatic.scale();
+                let (w, h) = window.sdl.size_in_pixels();
+                let (w, h) = graphics.scaled(w, h);
+                performance::Graphics {
+                    device: renderer.gpu().name.clone(),
+                    driver: renderer.driver_name(),
+                    quality: graphics::name(&applied, level),
+                    size: ((w as f32 * scale) as u32, (h as f32 * scale) as u32),
+                    scale,
+                    refresh: display.refresh,
+                    heat: state.heat,
+                }
+            });
+        if let Some(report) = report {
+            log::info!("{report}");
+        }
         let shots = play_script(&mut script, &game, &mut input, options.touch)?;
         input.ui().scale = interface(&window, game.core.settings.ui_scale);
         input.ui().safe_area = options.insets.unwrap_or_else(|| safe_area(&window.sdl));
         let frame: Frame = input.take(dt.min(LONGEST_FRAME));
+        if frame.is_used() {
+            rhythm.touch();
+        }
         let visible = ANDROID || !window.sdl.is_minimized();
-        if visible && std::mem::take(&mut undrawn) {
+        let anew = visible && std::mem::take(&mut undrawn);
+        if anew {
             game.ui.paint.fonts.invalidate_texture();
         }
         if !game.update(&frame) {
@@ -532,16 +668,45 @@ fn windowed(options: &Options) -> Result<()> {
             }
             game.core.automatic.pause();
         }
+        renderer.set_dynamic_scale(game.core.automatic.scale());
+        let (w, h) = window.sdl.size_in_pixels();
+        std::mem::swap(&mut shown, &mut scene);
+        game.scene(w.max(1) as f32 / h.max(1) as f32, &mut scene);
         busy = last.elapsed().as_secs_f32();
+
+        // A window that was covered or resized may have lost its picture.
+        let moved = anew || exposed || game.ui.has_changed() || !looks_the_same(&shown, &scene);
+        let motion = match moved {
+            _ if !game.is_settled() => Motion::Lively,
+            true if game.is_lively() => Motion::Lively,
+            true => Motion::Ambient,
+            false => Motion::Still,
+        };
+        rhythm.frame(dt, motion);
+        let forget = ANDROID && rhythm.untouched() > FORGOTTEN && motion != Motion::Lively;
+        if forgotten != forget {
+            forgotten = forget;
+            let done = if forgotten {
+                video.enable_screen_saver()
+            } else {
+                video.disable_screen_saver()
+            };
+            if let Err(error) = done {
+                log::warn!("screen saver: {error}");
+            }
+        }
+        // The screen keeps what it has. A picture that has just come to rest is
+        // drawn a few more times, until every buffer has it.
+        skipped = !moved && rhythm.is_resting() && shots.is_empty();
 
         if !visible {
             undrawn = true;
             std::thread::sleep(Duration::from_millis(30));
+        } else if skipped {
+            // Nothing to do.
         } else if !AWAY.load(Relaxed) {
-            let (w, h) = window.sdl.size_in_pixels();
-            let scene = game.scene(w.max(1) as f32 / h.max(1) as f32);
             match renderer.render(&scene, game.ui.output()) {
-                Ok(()) => failures = 0,
+                Ok(shown) => (failures, missed) = (0, !shown),
                 Err(error) => {
                     undrawn = true;
                     failures += 1;
@@ -568,6 +733,9 @@ fn windowed(options: &Options) -> Result<()> {
             undrawn = true;
         }
         frames += 1;
+        if frames == 1 {
+            log::info!("first frame after {} ms", start.elapsed().as_millis());
+        }
         if (frames <= 100 && frames % 20 == 0) || frames % 20_000 == 0 {
             let time = started.elapsed().as_secs_f32();
             log::info!("{frames} frames in {time:.1} s");
@@ -620,6 +788,7 @@ fn open_sound(audio: &sdl3::AudioSubsystem, game: &mut Game) -> Option<Output> {
         .ok()?;
     let core = &mut game.core;
     core.sound.connect(output.handle(), &core.settings);
+    *AUDIO.lock().unwrap_or_else(|e| e.into_inner()) = Some(output.handle());
     Some(output)
 }
 
@@ -674,12 +843,17 @@ fn serve(
     }
 }
 
-/// Lowers the quality of the graphics if it is left to the game and the last
-/// frame was one too many that took too long.
-fn judge(game: &mut Game, gpu: &Gpu, time: FrameTime, counts: bool) {
+/// Lowers the resolution or the quality of the graphics if that is left to the
+/// game and the last frame was one too many that took too long.
+fn judge(game: &mut Game, gpu: &Gpu, time: FrameTime) {
     let in_play = game.is_in_play();
     let core = &mut game.core;
-    if core.settings.quality != Detail::Automatic || !counts || !in_play {
+    if core.settings.quality != Detail::Automatic {
+        core.automatic.reset_scale();
+        core.automatic.pause();
+        return;
+    }
+    if !in_play {
         core.automatic.pause();
         return;
     }
@@ -696,10 +870,92 @@ fn judge(game: &mut Game, gpu: &Gpu, time: FrameTime, counts: bool) {
     core.store.save_settings(&core.settings);
 }
 
+/// What the game asks of the activity on Android; nothing elsewhere.
+#[derive(Default)]
+struct PhoneLink {
+    /// Pictures per second that the display was asked for.
+    asked: Option<i32>,
+    listened: Option<Instant>,
+}
+
+/// Commands for `MainActivity.onUnhandledMessage`.
+#[cfg(target_os = "android")]
+mod command {
+    /// The number is the wanted refresh rate, 0 for the best.
+    pub const DISPLAY_RATE: u32 = 0x8000;
+    pub const BEAT: u32 = 0x8001;
+}
+
+impl PhoneLink {
+    /// Has the display run no faster than the game, which saves more than
+    /// anything else, or else asks when it takes over pictures.
+    fn follow(&mut self, goal: f32, plan: pace::Plan) {
+        if !ANDROID {
+            return;
+        }
+        let rate = if goal.is_finite() { 60 } else { 0 };
+        if self.asked != Some(rate) {
+            self.asked = Some(rate);
+            #[cfg(target_os = "android")]
+            send(command::DISPLAY_RATE, rate);
+        }
+        let waited = self
+            .listened
+            .is_none_or(|at| at.elapsed() > Duration::from_millis(500));
+        if plan.in_step && waited && pace::wants_beat() {
+            self.listened = Some(Instant::now());
+            #[cfg(target_os = "android")]
+            send(command::BEAT, 0);
+        }
+    }
+}
+
+#[cfg(target_os = "android")]
+fn send(command: u32, number: i32) {
+    // SAFETY: only posts a message to the thread of the activity.
+    unsafe { sdl3::sys::system::SDL_SendAndroidMessage(command, number) };
+}
+
 /// Carries changed settings to the window.
 fn apply(applied: &mut Settings, wanted: &Settings, window: &mut Window) {
     if applied.fullscreen != wanted.fullscreen {
         window.set_fullscreen(wanted.fullscreen);
     }
     applied.clone_from(wanted);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pf_scene::{Instance, MeshId, Particle, ParticleKind};
+
+    #[test]
+    fn only_a_scene_without_movement_looks_the_same() {
+        let mut a = empty_scene();
+        a.instances
+            .push(Instance::new(MeshId(1), glam::Mat4::IDENTITY));
+        assert!(looks_the_same(&a, &a.clone()));
+        let changes: [fn(&mut Scene); 4] = [
+            |s| s.instances[0].glow = 0.1,
+            |s| s.camera.eye.x += 0.01,
+            |s| s.environment.exposure = 0.5,
+            |s| s.instances.clear(),
+        ];
+        for change in changes {
+            let mut b = a.clone();
+            change(&mut b);
+            assert!(!looks_the_same(&a, &b));
+        }
+        // Flames move by themselves.
+        a.particles.push(Particle {
+            kind: ParticleKind::Fire,
+            position: glam::Vec3::ZERO,
+            velocity: glam::Vec3::ZERO,
+            size: 1.0,
+            rotation: 0.0,
+            color: glam::Vec4::ONE,
+            seed: 0.0,
+        });
+        assert!(!looks_the_same(&a, &a.clone()));
+    }
 }

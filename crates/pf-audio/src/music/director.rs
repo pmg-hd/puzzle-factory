@@ -4,6 +4,7 @@
 //! cross-fades. The director decides how much of the arrangement the moment
 //! deserves, varies the building phase, and times the cues.
 
+use super::pack::Cursor;
 use super::render::ThemeAudio;
 use super::score::BEATS_PER_BAR;
 use super::{MUSIC_RATE, MusicPhase, MusicState, MusicTheme, Stinger};
@@ -38,25 +39,34 @@ impl Trim {
     }
 }
 
-/// Loops one 16-bit stem out of the shared theme.
+/// Loops one stem out of the shared theme.
 struct StemSource {
     audio: Arc<ThemeAudio>,
     index: usize,
     position: usize,
     trim: Trim,
     level: f32,
+    cursor: Cursor,
 }
+
+/// Below this level a stem is not heard.
+const INAUDIBLE: f32 = 1e-5;
 
 impl AudioSource for StemSource {
     fn fill(&mut self, out: &mut [f32]) -> usize {
         let stem = &self.audio.stems[self.index];
         let target = self.trim.get();
+        if target <= 0.0 && self.level < INAUDIBLE {
+            out.fill(0.0);
+            self.position = (self.position + out.len() / 2) % self.audio.frames.max(1);
+            return out.len() / 2;
+        }
         // Entries are prompt, exits linger.
         let seconds = if target > self.level { 0.25 } else { 0.6 };
         let ease = 1.0 / (seconds * MUSIC_RATE as f32);
         for frame in out.as_chunks_mut::<2>().0 {
             self.level += (target - self.level) * ease;
-            let (left, right) = stem.frame(self.position);
+            let (left, right) = stem.frame(&mut self.cursor, self.position);
             frame[0] = left * self.level;
             frame[1] = right * self.level;
             self.position += 1;
@@ -159,6 +169,7 @@ impl Deck {
                     position: 0,
                     trim,
                     level,
+                    cursor: Cursor::default(),
                 },
                 stem.enter,
             );

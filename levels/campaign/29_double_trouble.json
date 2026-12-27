@@ -20,9 +20,9 @@
       { "id": 4, "kind": "wood_plank", "pos": [17.9, 5.9], "angle": 15, "length": 4 },
       { "id": 5, "kind": "brick_wall", "pos": [10, 1.25], "angle": 90, "length": 2.5 },
       { "id": 6, "kind": "brick_wall", "pos": [11.25, 0.25], "length": 2 },
-      { "id": 7, "kind": "brick_wall", "pos": [14.25, 0.25], "length": 2 },
+      { "id": 7, "kind": "brick_wall", "pos": [14.75, 0.25], "length": 2 },
       { "id": 8, "kind": "ramp", "pos": [11.25, 1], "flip": true },
-      { "id": 9, "kind": "ramp", "pos": [14.25, 1] },
+      { "id": 9, "kind": "ramp", "pos": [14.75, 1] },
       { "id": 10, "kind": "outlet", "pos": [18, 1.9] },
       { "id": 11, "kind": "wood_plank", "pos": [8.5, 2.875] },
       { "id": 12, "kind": "conveyor", "pos": [7.5, 6.55], "length": 6 },
@@ -43,7 +43,7 @@
   ],
   "solution": {
     "parts": [
-      { "id": 101, "kind": "button", "pos": [12.75, 0.2] },
+      { "id": 101, "kind": "button", "pos": [13, 0.2] },
       { "id": 102, "kind": "motor", "pos": [8.25, 3.5], "flip": true }
     ],
     "links": [

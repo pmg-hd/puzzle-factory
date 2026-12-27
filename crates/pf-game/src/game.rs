@@ -6,6 +6,7 @@ use crate::graphics::Automatic;
 use crate::i18n::{self, Lang, t, tf};
 use crate::input::{Frame, Key};
 use crate::options::{Options, StartScreen};
+use crate::performance::{self, Meter, Place};
 use crate::pictures::Pictures;
 use crate::save::{Progress, Settings, Store};
 use crate::screens::{
@@ -102,7 +103,19 @@ pub trait Screen {
         false
     }
 
-    fn scene(&self, _models: &Models, _aspect: f32) -> Option<Scene> {
+    /// Writes the 3D view to `scene`, in place of what is there. Returns
+    /// whether there is one.
+    fn scene(&self, _models: &Models, _aspect: f32, _scene: &mut Scene) -> bool {
+        false
+    }
+
+    /// Whether the player watches something that has to move smoothly.
+    fn is_lively(&self) -> bool {
+        false
+    }
+
+    /// What the log calls a screen on which a machine is built or runs.
+    fn place(&self) -> Option<Place> {
         None
     }
 
@@ -133,6 +146,8 @@ pub struct Game {
     quit: bool,
     /// Seconds until the player may hear again that nothing can be saved.
     patience: f32,
+    /// How well the game runs.
+    pub meter: Meter,
 }
 
 impl Game {
@@ -158,6 +173,7 @@ impl Game {
             cover: 1.0,
             quit: false,
             patience: 0.0,
+            meter: Meter::default(),
         }
     }
 
@@ -353,6 +369,7 @@ impl Game {
         {
             self.go(go);
         }
+        performance::show(&mut self.ui, self.meter.lines());
         let music = self.stack.iter().rev().find_map(|s| s.music());
         if let Some(state) = music {
             self.core.sound.music(state);
@@ -405,12 +422,22 @@ impl Game {
     }
 
     /// The 3D view of the current screen, or of the nearest one behind it.
-    pub fn scene(&self, aspect: f32) -> Scene {
-        self.stack
-            .iter()
-            .rev()
-            .find_map(|s| s.scene(&self.models, aspect))
-            .unwrap_or_else(|| Scene::new(pf_scene::Camera::facing(Vec2::ZERO, 10.0, 0.5)))
+    /// Replaces what is in `scene`, whose memory is used again.
+    pub fn scene(&self, aspect: f32, scene: &mut Scene) {
+        let mut screens = self.stack.iter().rev();
+        if !screens.any(|s| s.scene(&self.models, aspect, scene)) {
+            scene.clear();
+        }
+    }
+
+    /// Whether anything goes on that has to be smooth without a touch.
+    pub fn is_lively(&self) -> bool {
+        !self.is_settled() || self.stack.last().is_some_and(|s| s.is_lively())
+    }
+
+    /// Name of the level or editor that is open, for the log.
+    pub fn place(&self) -> Option<Place> {
+        self.stack.iter().rev().find_map(|s| s.place())
     }
 
     /// Renders what the interface is still waiting for.

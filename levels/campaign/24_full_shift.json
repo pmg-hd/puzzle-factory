@@ -41,7 +41,7 @@
   "solution": {
     "parts": [
       { "id": 101, "kind": "fan", "pos": [10.5, 6.75] },
-      { "id": 102, "kind": "boxing_glove", "pos": [13.5, 2.4] }
+      { "id": 102, "kind": "boxing_glove", "pos": [13.75, 2.4] }
     ],
     "links": [
       { "kind": "belt", "a": { "part": 3 }, "b": { "part": 5 } },

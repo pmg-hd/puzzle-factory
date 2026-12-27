@@ -3,33 +3,35 @@
   "title": "Mind the Gap",
   "author": "Pablo Medina",
   "objective": "Get the bowling ball into the basket.",
-  "hint": "The plank from the parts bin fits right into the gap. Then press play!",
+  "hint": "Drag the plank from the parts bin into the gap, so that the ball lands on it. Then press play!",
   "translations": {
     "es": {
       "title": "Cuidado con el hueco",
       "objective": "Lleva la bola de bolos a la canasta.",
-      "hint": "La tabla de la caja de piezas cabe justo en el hueco. ¡Después toca el botón de inicio!"
+      "hint": "Arrastra la tabla de la caja de piezas al hueco para que la bola caiga sobre ella. ¡Después toca el botón de inicio!"
     }
   },
-  "room": { "width": 20, "height": 11.25, "theme": "workshop" },
+  "room": { "width": 16, "height": 9, "theme": "workshop" },
   "machine": {
     "parts": [
-      { "id": 1, "kind": "bowling_ball", "pos": [1.5, 7.47] },
-      { "id": 2, "kind": "wood_plank", "pos": [3, 6.5], "angle": -15, "length": 4 },
-      { "id": 3, "kind": "wood_plank", "pos": [6.5, 5.625] },
-      { "id": 4, "kind": "wood_plank", "pos": [13.5, 5.125], "length": 5 },
-      { "id": 5, "kind": "basket", "pos": [19.25, 0.55] }
+      { "id": 1, "kind": "bowling_ball", "pos": [1.25, 7.61] },
+      { "id": 2, "kind": "wood_plank", "pos": [2.25, 6.75], "angle": -15, "length": 3 },
+      { "id": 3, "kind": "wood_plank", "pos": [4.5, 6.125], "length": 2 },
+      { "id": 4, "kind": "brick_wall", "pos": [4, 3], "angle": 90, "length": 6 },
+      { "id": 5, "kind": "wood_plank", "pos": [10, 4.1], "angle": -15, "length": 4 },
+      { "id": 6, "kind": "basket", "pos": [12.75, 0.55] },
+      { "id": 7, "kind": "brick_wall", "pos": [13.75, 2.5], "angle": 90, "length": 5 }
     ]
   },
   "stock": [
     { "item": { "part": "wood_plank" }, "count": 1 }
   ],
   "goals": [
-    { "type": "inside", "part": 1, "container": 5 }
+    { "type": "inside", "part": 1, "container": 6 }
   ],
   "solution": {
     "parts": [
-      { "id": 101, "kind": "wood_plank", "pos": [9.5, 5.375] }
+      { "id": 101, "kind": "wood_plank", "pos": [6.75, 5.625] }
     ]
   }
 }

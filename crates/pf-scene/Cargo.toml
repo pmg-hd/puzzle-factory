@@ -16,3 +16,5 @@ workspace = true
 anyhow.workspace = true
 bytemuck.workspace = true
 glam.workspace = true
+# The levels of the compressed textures.
+miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }

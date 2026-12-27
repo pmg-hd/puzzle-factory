@@ -32,7 +32,7 @@
   ],
   "solution": {
     "parts": [
-      { "id": 101, "kind": "weight", "pos": [9.75, 5.4] }
+      { "id": 101, "kind": "weight", "pos": [9.75, 6.15] }
     ],
     "links": [
       { "kind": "rope", "a": { "part": 6 }, "b": { "part": 101 }, "via": [{ "part": 2 }, { "part": 3 }] }

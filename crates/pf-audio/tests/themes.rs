@@ -1,6 +1,7 @@
 //! Properties of the rendered soundtrack.
 
 use pf_audio::MusicTheme;
+use pf_audio::music::pack::Cursor;
 use pf_audio::music::render::{ThemeAudio, render_theme};
 use pf_audio::music::{MUSIC_RATE, SOLVED_ENTER};
 
@@ -12,8 +13,9 @@ fn decibels(x: f32) -> f32 {
 fn mix(audio: &ThemeAudio, drive: f32) -> Vec<[f32; 2]> {
     let mut out = vec![[0.0f32; 2]; audio.frames];
     for stem in audio.stems.iter().filter(|s| s.enter <= drive) {
+        let mut cursor = Cursor::default();
         for (i, frame) in out.iter_mut().enumerate() {
-            let (left, right) = stem.frame(i);
+            let (left, right) = stem.frame(&mut cursor, i);
             frame[0] += left;
             frame[1] += right;
         }
@@ -33,14 +35,9 @@ fn rms(frames: &[[f32; 2]]) -> f32 {
 fn check(theme: MusicTheme) {
     let audio = render_theme(theme, &|| false).unwrap().unwrap();
     println!("{theme:?}: {:.1} MB", audio.bytes() as f32 / 1e6);
-    assert!(audio.bytes() < 60_000_000, "{} bytes", audio.bytes());
+    assert!(audio.bytes() < 45_000_000, "{} bytes", audio.bytes());
     assert_eq!(audio.cues.goal_by_beat.len(), audio.beats as usize);
-    assert!(
-        audio
-            .stems
-            .iter()
-            .all(|s| s.data.len() == audio.frames * s.channels)
-    );
+    assert!(audio.stems.iter().all(|s| s.data.frames() == audio.frames));
 
     let full = mix(&audio, SOLVED_ENTER - 0.01);
     let level = decibels(rms(&full));

@@ -20,7 +20,8 @@ pub struct Vertex {
 /// Layers of the shared texture arrays. Every layer has an albedo map
 /// (`textures/<name>_albedo.jpg`, sRGB) and a packed surface map
 /// (`textures/<name>_surface.png`, linear: R,G = OpenGL-style tangent space
-/// normal xy, B = roughness, A = ambient occlusion).
+/// normal xy, B = roughness, A = ambient occlusion). The Android build has them
+/// in the form of [`texture_file`](crate::texture_file) instead.
 ///
 /// Textures listed as *neutral* have a near-white albedo so that materials can
 /// tint them to any colour.

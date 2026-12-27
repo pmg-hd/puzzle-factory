@@ -137,6 +137,19 @@ pub fn supports_samples(device: &Device, format: TextureFormat, samples: SampleC
     }
 }
 
+/// Bytes of one level with `layers` layers, packed without padding.
+pub fn level_bytes(format: TextureFormat, width: u32, height: u32, layers: u32) -> u32 {
+    // SAFETY: a pure function of numbers with a valid enumeration value.
+    unsafe {
+        sys::gpu::SDL_CalculateGPUTextureFormatSize(
+            SDL_GPUTextureFormat(format as i32),
+            width,
+            height,
+            layers,
+        )
+    }
+}
+
 /// Fills all mip levels from the first one.
 pub fn generate_mipmaps(commands: &CommandBuffer, texture: &Texture<'static>) {
     if texture.num_levels() > 1 {

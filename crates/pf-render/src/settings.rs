@@ -16,7 +16,8 @@ pub enum Quality {
 impl Quality {
     pub(crate) fn texture_size(self) -> u32 {
         // On the screen of a phone the full size only helps when zoomed in very
-        // far, and would take 180 MB of the memory shared with the system.
+        // far, and costs four times the memory: 36 instead of 9 MB, or 224
+        // instead of 56 MB without compressed textures.
         let phone = cfg!(target_os = "android");
         match self {
             Self::Low => crate::textures::FULL_SIZE / 2,
@@ -150,7 +151,7 @@ impl Settings {
     }
 
     /// Size of the 3D view for an output of `width` by `height` pixels.
-    pub(crate) fn scaled(&self, width: u32, height: u32) -> (u32, u32) {
+    pub fn scaled(&self, width: u32, height: u32) -> (u32, u32) {
         let pixels = width as f32 * height as f32 * self.render_scale.powi(2);
         let limit = (self.quality.pixel_budget() / pixels.max(1.0))
             .sqrt()

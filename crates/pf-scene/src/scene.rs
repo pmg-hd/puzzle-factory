@@ -4,7 +4,7 @@ use crate::mesh::MeshId;
 use glam::{Mat4, Vec2, Vec3, Vec4};
 
 /// Perspective camera.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Camera {
     pub eye: Vec3,
     pub target: Vec3,
@@ -59,7 +59,7 @@ impl Camera {
 }
 
 /// One drawn copy of a mesh.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Instance {
     pub mesh: MeshId,
     pub transform: Mat4,
@@ -108,7 +108,7 @@ pub enum Overlay {
 }
 
 /// Shadow-casting key light.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SunLight {
     /// Direction the light travels in.
     pub direction: Vec3,
@@ -117,7 +117,7 @@ pub struct SunLight {
 }
 
 /// Unshadowed local light with a smooth cut-off at `radius`.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PointLight {
     pub position: Vec3,
     pub color: Vec3,
@@ -125,7 +125,7 @@ pub struct PointLight {
 }
 
 /// Image based lighting and grading.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Environment {
     /// Multiplies the ambient light from the environment map.
     pub ambient: f32,

@@ -31,19 +31,45 @@
 #define PF_UNIFORMS_VERTEX(slot) register(b##slot, space1)
 #define PF_UNIFORMS_FRAGMENT(slot) register(b##slot, space3)
 
+// Half precision for colours, weights and everything else that neither needs
+// more than three digits nor leaves the range up to 65000. The GPUs of phones
+// calculate twice as fast with it, and vertices take less memory on their way
+// to the pixels. Desktop GPUs use full precision everywhere.
+#ifdef __spirv__
+typedef min16float real;
+typedef min16float2 real2;
+typedef min16float3 real3;
+typedef min16float4 real4;
+typedef min16float3x3 real3x3;
+#else
+typedef float real;
+typedef float2 real2;
+typedef float3 real3;
+typedef float4 real4;
+typedef float3x3 real3x3;
+#endif
+
 static const float PI = 3.14159265358979;
 
 float square(float x) { return x * x; }
 
+float pow5(float x) { return square(square(x)) * x; }
+
 float max3(float3 v) { return max(v.x, max(v.y, v.z)); }
 
-float luminance(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
+real luminance(real3 c) { return dot(c, real3(0.2126, 0.7152, 0.0722)); }
 
 // Interleaved gradient noise: cheap, and its error is spread so evenly that
 // small blurs or the eye average it out.
 float gradient_noise(float2 pixel)
 {
     return frac(52.9829189 * frac(dot(pixel, float2(0.06711056, 0.00583715))));
+}
+
+// Turns points by an angle whose cosine and sine are given.
+float2 turned(float2 p, float2 rotation)
+{
+    return float2(p.x * rotation.x - p.y * rotation.y, p.x * rotation.y + p.y * rotation.x);
 }
 
 // Point `i` of `count` on a unit disc, evenly spread along a golden spiral.
@@ -88,10 +114,21 @@ float fbm(float2 p)
     return sum / 0.9375;
 }
 
-float3 srgb_encode(float3 c)
+real3 srgb_encode(real3 c)
 {
     c = saturate(c);
-    return lerp(1.055 * pow(max(c, 1e-6), 1.0 / 2.4) - 0.055, 12.92 * c, step(c, 0.0031308));
+    real3 curve = real(1.055) * pow(max(c, real(1e-4)), real(1.0 / 2.4)) - real(0.055);
+    return lerp(curve, real(12.92) * c, step(c, real(0.0031308)));
+}
+
+// Unit vector from its octahedral mapping, see `geometry.rs`.
+float3 unfold(float2 e)
+{
+    float3 n = float3(e, 1.0 - abs(e.x) - abs(e.y));
+    float t = saturate(-n.z);
+    n.x += n.x >= 0.0 ? -t : t;
+    n.y += n.y >= 0.0 ? -t : t;
+    return normalize(n);
 }
 
 // Depth in [0, 1) as two 8-bit channels.

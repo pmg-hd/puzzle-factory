@@ -19,11 +19,11 @@
       { "id": 3, "kind": "motor", "pos": [5.65, 4.5] },
       { "id": 4, "kind": "wood_plank", "pos": [5.5, 3.875] },
       { "id": 5, "kind": "outlet", "pos": [3.5, 4.9] },
-      { "id": 6, "kind": "steel_beam", "pos": [11, 4.9], "angle": -30, "length": 6 },
-      { "id": 7, "kind": "basket", "pos": [14.75, 2.05] },
-      { "id": 8, "kind": "brick_wall", "pos": [14.75, 1.25], "length": 2 },
-      { "id": 9, "kind": "brick_wall", "pos": [14.5, 0.5], "angle": 90, "length": 1 },
-      { "id": 10, "kind": "brick_wall", "pos": [15.75, 3], "angle": 90, "length": 3 }
+      { "id": 6, "kind": "steel_beam", "pos": [10.75, 4], "angle": -30, "length": 6.5 },
+      { "id": 7, "kind": "basket", "pos": [14.75, 1.55] },
+      { "id": 8, "kind": "brick_wall", "pos": [14.75, 0.75], "length": 2 },
+      { "id": 9, "kind": "brick_wall", "pos": [14.5, 0.25], "angle": 90, "length": 0.5 },
+      { "id": 10, "kind": "brick_wall", "pos": [15.75, 2.5], "angle": 90, "length": 3 }
     ],
     "links": [
       { "kind": "wire", "a": { "part": 5 }, "b": { "part": 3, "socket": 1 } },
@@ -39,7 +39,7 @@
   ],
   "solution": {
     "parts": [
-      { "id": 101, "kind": "conveyor", "pos": [6.5, 6.55] }
+      { "id": 101, "kind": "conveyor", "pos": [6.5, 6.05] }
     ],
     "links": [
       { "kind": "belt", "a": { "part": 3 }, "b": { "part": 101 } }

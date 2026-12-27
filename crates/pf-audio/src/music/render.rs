@@ -6,6 +6,7 @@
 
 use super::arrange::{Part, chord_at, voice_lead};
 use super::notation::Chord;
+use super::pack::{Cursor, Packed};
 use super::room::add_room;
 use super::score::{Layer, Score};
 use super::{MUSIC_RATE, MusicTheme, SOLVED_ENTER, themes};
@@ -30,24 +31,20 @@ const PLUCK_DRIVE: f32 = 7.0;
 /// Loudness of a full arrangement without the solved layer.
 const TARGET_RMS_DB: f32 = -18.0;
 
-/// One layer as a loop. Mono and stereo interleaved data share the type.
+/// One layer as a loop.
 pub struct Stem {
     pub name: &'static str,
     pub enter: f32,
-    pub data: Vec<i16>,
-    pub channels: usize,
+    pub data: Packed,
     /// Linear gain that restores the mix level.
     pub gain: f32,
 }
 
 impl Stem {
-    /// One stereo frame at mix level.
-    pub fn frame(&self, index: usize) -> (f32, f32) {
-        let at = index * self.channels;
-        (
-            f32::from(self.data[at]) * self.gain,
-            f32::from(self.data[at + self.channels - 1]) * self.gain,
-        )
+    /// One stereo frame at mix level. `cursor` belongs to this stem.
+    pub fn frame(&self, cursor: &mut Cursor, index: usize) -> (f32, f32) {
+        let [left, right] = cursor.frame(&self.data, index);
+        (f32::from(left) * self.gain, f32::from(right) * self.gain)
     }
 }
 
@@ -75,7 +72,7 @@ pub struct Cues {
 
 impl ThemeAudio {
     pub fn bytes(&self) -> usize {
-        let stems: usize = self.stems.iter().map(|s| s.data.len() * 2).sum();
+        let stems: usize = self.stems.iter().map(|s| s.data.bytes()).sum();
         let cues: usize = self
             .cues
             .goal
@@ -154,12 +151,13 @@ pub fn render_theme(
 /// RMS of all layers but the solved one playing together.
 fn loudness(stems: &[Stem]) -> f32 {
     let stems: Vec<&Stem> = stems.iter().filter(|s| s.enter < SOLVED_ENTER).collect();
-    let frames = stems.first().map_or(0, |s| s.data.len() / s.channels);
+    let frames = stems.first().map_or(0, |s| s.data.frames());
+    let mut cursors: Vec<Cursor> = stems.iter().map(|_| Cursor::default()).collect();
     let mut energy = 0.0f64;
     for frame in 0..frames {
         let (mut left, mut right) = (0.0f32, 0.0f32);
-        for stem in &stems {
-            let (l, r) = stem.frame(frame);
+        for (stem, cursor) in stems.iter().zip(&mut cursors) {
+            let (l, r) = stem.frame(cursor, frame);
             left += l;
             right += r;
         }
@@ -440,7 +438,7 @@ fn quantise(layer: &Layer, left: &[f32], right: &[f32]) -> Stem {
         .all(|(l, r)| (l - r).abs() < peak * 1e-4);
     let scale = f32::from(i16::MAX) / peak;
     let convert = |x: f32| (x * scale).round() as i16;
-    let data = if mono {
+    let data: Vec<i16> = if mono {
         left.iter().map(|&x| convert(x)).collect()
     } else {
         left.iter()
@@ -451,8 +449,7 @@ fn quantise(layer: &Layer, left: &[f32], right: &[f32]) -> Stem {
     Stem {
         name: layer.name,
         enter: layer.enter,
-        data,
-        channels: if mono { 1 } else { 2 },
+        data: Packed::new(&data, if mono { 1 } else { 2 }),
         gain: peak / 32768.0,
     }
 }

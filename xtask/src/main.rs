@@ -1,5 +1,6 @@
 //! Developer automation, run with `cargo xtask <command>`.
 
+mod compress;
 mod dist;
 mod environment;
 mod fsutil;
@@ -20,6 +21,8 @@ Commands:
                               Build assets/textures from the downloaded scans.
                               --only rebuilds just the named textures and
                               --preview also writes 2x2 repeats for inspection
+  compress [--only name,name] Make the ASTC textures of the Android build from
+                              assets/textures. Run it after every change there
   models <name.glb>...        Reduce detailed models to assets/models and pack the
                               texture atlases they belong to
   environment <file.hdr|file.exr> [--rotate <degrees>] [--floor-chroma r,g,b]
@@ -56,6 +59,13 @@ fn main() -> Result<()> {
                 args.option("--only"),
                 args.option("--preview").map(Path::new),
             )
+        }
+        "compress" => {
+            let args = Arguments::parse(rest, &["--only"], &[])?;
+            if !args.positional.is_empty() {
+                bail!("`compress` takes only --only\n\n{USAGE}");
+            }
+            compress::run(args.option("--only"))
         }
         "models" => {
             let args = Arguments::parse(rest, &[], &[])?;

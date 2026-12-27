@@ -1,10 +1,11 @@
 //! Shader loading and graphics pipeline creation.
 
 use crate::draw_list::InstanceData;
+use crate::geometry::{PackedPosition, PackedSurface};
 use crate::settings::Quality;
 use crate::sprites::Sprite;
 use anyhow::{Context, Result, bail};
-use pf_scene::{AssetSource, UiQuad, Vertex};
+use pf_scene::{AssetSource, UiQuad};
 use sdl3::gpu::{
     BlendFactor, BlendOp, ColorTargetBlendState, ColorTargetDescription, CompareOp, CullMode,
     DepthStencilState, Device, FrontFace, GraphicsPipeline, GraphicsPipelineTargetInfo,
@@ -160,8 +161,13 @@ impl Layout {
                 .with_input_rate(rate)
         };
         match self {
-            Self::Mesh | Self::MeshPosition => vec![
-                buffer(0, size_of::<Vertex>(), VertexInputRate::Vertex),
+            Self::Mesh => vec![
+                buffer(0, size_of::<PackedPosition>(), VertexInputRate::Vertex),
+                buffer(1, size_of::<InstanceData>(), VertexInputRate::Instance),
+                buffer(2, size_of::<PackedSurface>(), VertexInputRate::Vertex),
+            ],
+            Self::MeshPosition => vec![
+                buffer(0, size_of::<PackedPosition>(), VertexInputRate::Vertex),
                 buffer(1, size_of::<InstanceData>(), VertexInputRate::Instance),
             ],
             Self::Sprite => vec![buffer(0, size_of::<Sprite>(), VertexInputRate::Instance)],
@@ -171,15 +177,15 @@ impl Layout {
     }
 
     fn attributes(self) -> Vec<VertexAttribute> {
-        use VertexElementFormat::{Float2, Float3, Float4, Ubyte4Norm, Uint};
+        use VertexElementFormat::{Float4, Short2Norm, Ubyte4Norm, Uint, Ushort4Norm};
         let rows = offset_of!(InstanceData, rows);
         let fields: Vec<(u32, VertexElementFormat, usize)> = match self {
             Self::Mesh => vec![
-                (0, Float3, offset_of!(Vertex, position)),
-                (0, Float3, offset_of!(Vertex, normal)),
-                (0, Float4, offset_of!(Vertex, tangent)),
-                (0, Float2, offset_of!(Vertex, uv)),
-                (0, Ubyte4Norm, offset_of!(Vertex, color)),
+                (0, Ushort4Norm, 0),
+                (2, Short2Norm, offset_of!(PackedSurface, normal)),
+                (2, Short2Norm, offset_of!(PackedSurface, tangent)),
+                (2, Short2Norm, offset_of!(PackedSurface, uv)),
+                (2, Ubyte4Norm, offset_of!(PackedSurface, color)),
                 (1, Float4, rows),
                 (1, Float4, rows + 16),
                 (1, Float4, rows + 32),
@@ -187,7 +193,7 @@ impl Layout {
                 (1, Float4, offset_of!(InstanceData, extra)),
             ],
             Self::MeshPosition => vec![
-                (0, Float3, offset_of!(Vertex, position)),
+                (0, Ushort4Norm, 0),
                 (1, Float4, rows),
                 (1, Float4, rows + 16),
                 (1, Float4, rows + 32),

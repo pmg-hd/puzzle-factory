@@ -1,32 +1,35 @@
 //! Turns a [`Scene`] into sorted, instanced draws. Pure CPU code.
 
+use crate::geometry::{MeshInfo, Packing};
 use crate::sprites::{self, Sprite};
-use crate::uniforms::MaterialUniforms;
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3, Vec4};
-use pf_scene::{Instance, MeshData, Overlay, Scene, Shading};
+use pf_scene::{Instance, Overlay, Scene, Shading};
 
 /// Per-instance vertex data, see `Input` in `mesh.vert.hlsl`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct InstanceData {
-    /// Rows of the affine transform.
+    /// Rows of the affine transform from packed positions to the world.
     pub rows: [[f32; 4]; 3],
     pub tint_glow: [f32; 4],
-    /// Overlay kind and sign of the determinant.
+    /// Overlay kind, sign of the determinant and size of the texture
+    /// coordinates.
     pub extra: [f32; 4],
 }
 
 impl InstanceData {
-    fn new(instance: &Instance, mirrored: bool) -> Self {
-        let m = instance.transform.transpose();
+    fn new(instance: &Instance, mirrored: bool, packing: &Packing) -> Self {
+        let unpack =
+            Mat4::from_translation(packing.offset) * Mat4::from_scale(Vec3::splat(packing.size));
+        let m = (instance.transform * unpack).transpose();
         Self {
             rows: [m.x_axis.into(), m.y_axis.into(), m.z_axis.into()],
             tint_glow: instance.tint.extend(instance.glow).into(),
             extra: [
                 overlay_code(instance.overlay),
                 if mirrored { -1.0 } else { 1.0 },
-                0.0,
+                packing.uv_size,
                 0.0,
             ],
         }
@@ -46,77 +49,6 @@ fn overlay_code(overlay: Overlay) -> f32 {
 
 fn is_ghost(overlay: Overlay) -> bool {
     matches!(overlay, Overlay::GhostValid | Overlay::GhostInvalid)
-}
-
-/// One material range of an uploaded mesh. Indices are relative to the shared
-/// index buffer.
-#[derive(Clone, Debug)]
-pub struct MeshSection {
-    pub first_index: u32,
-    pub index_count: u32,
-    pub shading: Shading,
-    pub material: MaterialUniforms,
-}
-
-/// Location of a mesh in the shared buffers, plus its bounding sphere.
-#[derive(Clone, Debug, Default)]
-pub struct MeshInfo {
-    pub vertex_offset: i32,
-    pub sections: Vec<MeshSection>,
-    pub center: Vec3,
-    pub radius: f32,
-    /// Index of a cheaper version for when this one is small.
-    pub coarse: Option<u32>,
-}
-
-impl MeshInfo {
-    /// Describes `mesh` stored at the given offsets. Sections that point
-    /// outside of the index data are clipped.
-    pub fn new(mesh: &MeshData, vertex_offset: i32, index_offset: u32) -> Self {
-        let mut min = Vec3::INFINITY;
-        let mut max = Vec3::NEG_INFINITY;
-        for v in &mesh.vertices {
-            min = min.min(v.position.into());
-            max = max.max(v.position.into());
-        }
-        let center = if mesh.vertices.is_empty() {
-            Vec3::ZERO
-        } else {
-            (min + max) * 0.5
-        };
-        let radius = mesh
-            .vertices
-            .iter()
-            .map(|v| center.distance_squared(v.position.into()))
-            .fold(0.0, f32::max)
-            .sqrt();
-        let available = mesh.indices.len() as u32;
-        let sections = mesh
-            .sections
-            .iter()
-            .filter_map(|s| {
-                let first = s.first_index.min(available);
-                let count = s.index_count.min(available - first);
-                (count >= 3).then(|| MeshSection {
-                    first_index: index_offset + first,
-                    index_count: count,
-                    shading: s.material.shading,
-                    material: MaterialUniforms::new(&s.material),
-                })
-            })
-            .collect();
-        Self {
-            vertex_offset,
-            sections,
-            center,
-            radius,
-            coarse: mesh.coarse.map(|id| id.0),
-        }
-    }
-
-    pub fn has(&self, shading: Shading) -> bool {
-        self.sections.iter().any(|s| s.shading == shading)
-    }
 }
 
 /// Consecutive instances of one mesh with the same winding.
@@ -141,7 +73,7 @@ pub enum Blended {
 }
 
 /// Everything the render passes need, with one shared instance array.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct DrawList {
     pub instances: Vec<InstanceData>,
     /// Visible solid parts, roughly front to back.
@@ -169,6 +101,22 @@ impl Detail {
     fn is_small(self, depth: f32) -> bool {
         self.scale < self.fine_from * depth
     }
+}
+
+fn instances_of<'a>(batch: &Batch, all: &'a [InstanceData]) -> &'a [InstanceData] {
+    &all[batch.first as usize..][..batch.count as usize]
+}
+
+/// Whether two lists of batches put the same shapes in the same places,
+/// whatever their colours are. Each comes with its instance array.
+pub fn same_shapes(a: (&[Batch], &[InstanceData]), b: (&[Batch], &[InstanceData])) -> bool {
+    a.0.len() == b.0.len()
+        && a.0.iter().zip(b.0).all(|(x, y)| {
+            (x.mesh, x.mirrored, x.count) == (y.mesh, y.mirrored, y.count) && {
+                let (x, y) = (instances_of(x, a.1), instances_of(y, b.1));
+                x.iter().zip(y).all(|(x, y)| x.rows == y.rows)
+            }
+        })
 }
 
 struct Candidate {
@@ -263,7 +211,9 @@ impl DrawList {
                 if mesh.has(Shading::Glass) {
                     let c = candidate();
                     let first = self.instances.len() as u32;
-                    self.instances.push(InstanceData::new(instance, c.mirrored));
+                    let packing = &meshes[c.mesh as usize].packing;
+                    self.instances
+                        .push(InstanceData::new(instance, c.mirrored, packing));
                     let batch = Batch {
                         mesh: c.mesh,
                         mirrored: c.mirrored,
@@ -284,7 +234,13 @@ impl DrawList {
             (&mut casters, &mut self.casters),
             (&mut outlined, &mut self.outlined),
         ] {
-            group(candidates, &scene.instances, &mut self.instances, batches);
+            group(
+                candidates,
+                &scene.instances,
+                meshes,
+                &mut self.instances,
+                batches,
+            );
         }
 
         let mut loose = Vec::with_capacity(scene.particles.len() + scene.beams.len());
@@ -323,6 +279,7 @@ impl DrawList {
 fn group(
     candidates: &mut [Candidate],
     source: &[Instance],
+    meshes: &[MeshInfo],
     instances: &mut Vec<InstanceData>,
     batches: &mut Vec<Batch>,
 ) {
@@ -334,7 +291,8 @@ fn group(
     let mut keyed: Vec<(f32, Batch)> = Vec::new();
     for c in candidates.iter() {
         let position = instances.len() as u32;
-        instances.push(InstanceData::new(&source[c.index], c.mirrored));
+        let packing = &meshes[c.mesh as usize].packing;
+        instances.push(InstanceData::new(&source[c.index], c.mirrored, packing));
         match keyed.last_mut() {
             Some((_, batch)) if batch.mesh == c.mesh && batch.mirrored == c.mirrored => {
                 batch.count += 1
@@ -368,8 +326,9 @@ pub fn sphere_in_frustum(planes: &[Vec4; 6], center: Vec3, radius: f32) -> bool 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::geometry::PackedMesh;
     use glam::{Vec2, vec3};
-    use pf_scene::{Camera, Material, MeshId, Particle, ParticleKind, Section, Vertex};
+    use pf_scene::{Camera, Material, MeshData, MeshId, Particle, ParticleKind, Section, Vertex};
 
     fn mesh(shadings: &[Shading]) -> MeshData {
         let vertex = |x: f32, y: f32| Vertex {
@@ -396,10 +355,9 @@ mod tests {
     }
 
     fn infos() -> Vec<MeshInfo> {
-        vec![
-            MeshInfo::new(&mesh(&[Shading::Opaque]), 0, 0),
-            MeshInfo::new(&mesh(&[Shading::Opaque, Shading::Glass]), 3, 3),
-        ]
+        [&[Shading::Opaque][..], &[Shading::Opaque, Shading::Glass]]
+            .map(|shadings| PackedMesh::new(&mesh(shadings), true).unwrap().info)
+            .to_vec()
     }
 
     fn scene() -> Scene {
@@ -556,22 +514,5 @@ mod tests {
         let mut s = scene();
         s.instances = vec![at(99, 0.0, 0.0), at(0, f32::NAN, 0.0), at(0, 0.0, 0.0)];
         assert_eq!(total(&build(&s).solid), 1);
-    }
-
-    #[test]
-    fn sections_outside_the_index_data_are_clipped() {
-        let mut data = mesh(&[Shading::Opaque]);
-        data.sections[0].index_count = 1000;
-        data.sections.push(Section {
-            material: Material::default(),
-            first_index: 50,
-            index_count: 3,
-        });
-        let info = MeshInfo::new(&data, 0, 10);
-        assert_eq!(info.sections.len(), 1);
-        assert_eq!(
-            (info.sections[0].first_index, info.sections[0].index_count),
-            (10, 3)
-        );
     }
 }

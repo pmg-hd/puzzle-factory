@@ -1,9 +1,9 @@
 //! Procedural stand-ins for texture files that are missing, so that tools and
 //! tests render something recognisable without any assets.
 
-use crate::textures::encode_srgb;
 use glam::{Vec2, Vec3, vec3};
 use pf_scene::TextureId;
+use pf_scene::texture_file::encode_srgb;
 use std::f32::consts::TAU;
 
 /// Side of the generated image before it is scaled up.

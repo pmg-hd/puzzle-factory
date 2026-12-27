@@ -10,6 +10,8 @@ libs=android/app/src/main/jniLibs
 export CARGO_TARGET_DIR="$PWD/target-android"
 # Phones with 16 KB memory pages refuse libraries aligned to 4 KB. CMake reads this for libSDL3.so; crates/pf-game/build.rs covers libmain.so.
 export LDFLAGS="-Wl,-z,max-page-size=16384 ${LDFLAGS:-}"
+# Slower to build, but smaller and a little faster, which phones notice most. Panics still unwind: the game shows their message before it ends.
+export CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
 for abi in "$@"; do
     case $abi in
         arm64-v8a) triple=aarch64-linux-android ;;

@@ -8,10 +8,11 @@
 use glam::Vec2;
 use pf_core::edit;
 use pf_core::level::Theme;
-use pf_core::{Goal, Level, LinkKind, Machine, PartId, PartKind, Sim, StockKind};
+use pf_core::{Goal, Level, LinkKind, Machine, PartId, PartKind, Placed, Sim, StockKind};
 use serde::Deserialize;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::Write as _;
+use std::ops::RangeInclusive;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -26,6 +27,13 @@ const CHAPTERS: [(&str, Theme); 4] = [
     ("night", Theme::Night),
 ];
 const LEVELS_PER_CHAPTER: usize = 8;
+/// For each chapter, how many neighbouring spots of the grid every part has to
+/// work from at least, and how many steps they have to extend in one direction.
+const ROOM_FOR_ERROR: [(usize, i32); 4] = [(15, 4), (9, 2), (9, 2), (9, 2)];
+/// Angles of the plank of the first level, and by how many steps of the grid
+/// it may be off to the sides and in height.
+const FIRST_LEVEL_PLAY: [(f32, RangeInclusive<i32>, RangeInclusive<i32>); 2] =
+    [(0.0, -4..=4, -2..=2), (-15.0, -4..=3, -1..=1)];
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -80,27 +88,119 @@ fn solve_time(level: &Level, machine: &Machine) -> Option<f32> {
     None
 }
 
-/// The machine with one part dropped a little to the side, following the
-/// placement rules of the game. `None` if the game would not allow it.
+/// The machine with one part dropped somewhere else, following the placement
+/// rules of the game. `None` if the game would not allow it.
+fn dropped(level: &Level, machine: &Machine, dropped: Placed) -> Option<Machine> {
+    let with = |placed: &Placed| {
+        let mut machine = machine.clone();
+        *machine.part_mut(dropped.id)? = *placed;
+        Some(machine)
+    };
+    let links_reach = |placed: &Placed| {
+        with(placed).is_some_and(|machine| {
+            machine.links.iter().all(|link| {
+                let max = match link.kind {
+                    LinkKind::Belt => edit::MAX_BELT_LENGTH,
+                    _ => edit::MAX_LINE_LENGTH,
+                };
+                edit::link_length(&machine, link).is_some_and(|length| length <= max)
+            })
+        })
+    };
+    let room = &level.room;
+    let pos = edit::settle(machine, room, &dropped, None, edit::MAGNET, links_reach)?;
+    with(&Placed { pos, ..dropped })
+}
+
+/// The machine with one part dropped a little to the side.
 fn nudged(level: &Level, machine: &Machine, id: PartId, offset: Vec2) -> Option<Machine> {
-    let mut machine = machine.clone();
     let mut placed = *machine.part(id)?;
     placed.pos += offset;
-    placed.pos = edit::snap(&machine, &placed);
-    edit::can_place(&machine, &placed, &level.room).ok()?;
-    *machine.part_mut(id)? = placed;
-    let fits = machine.links.iter().all(|link| {
-        let max = match link.kind {
-            LinkKind::Belt => edit::MAX_BELT_LENGTH,
-            _ => edit::MAX_LINE_LENGTH,
-        };
-        edit::link_length(&machine, link).is_some_and(|length| length <= max)
-    });
-    fits.then_some(machine)
+    dropped(level, machine, placed)
+}
+
+/// Where a part of the solution may be dropped while everything else stays.
+struct Play {
+    /// Spots on the grid that solve the level, linked to the place in the
+    /// solution by steps of the grid that all do.
+    spots: usize,
+    /// Different places at which the part ends up from there: it stands on
+    /// what is below it and joins pipes and gears.
+    places: usize,
+    /// Extent of the spots in steps of the grid.
+    width: i32,
+    height: i32,
+    /// `@` is the place in the solution, `#` solves the level, `.` does not,
+    /// at a space the part does not fit; the rows go from top to bottom.
+    map: String,
+}
+
+/// Looks for spots up to `reach` steps away. `enough` ends the search early.
+fn play(
+    level: &Level,
+    machine: &Machine,
+    id: PartId,
+    reach: i32,
+    enough: impl Fn(usize, i32, i32) -> bool,
+) -> Play {
+    let origin = machine.part(id).expect("the part exists").pos;
+    let mut results: BTreeMap<(i32, i32), char> = BTreeMap::from([((0, 0), '@')]);
+    // Many spots lead to the same place.
+    let mut places: Vec<(Vec2, bool)> = vec![(origin, true)];
+    let mut open = VecDeque::from([(0i32, 0i32)]);
+    let (mut spots, mut lo, mut hi) = (1, (0, 0), (0, 0));
+    while let Some((x, y)) = open.pop_front() {
+        for (x, y) in [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)] {
+            if x.abs() > reach || y.abs() > reach || results.contains_key(&(x, y)) {
+                continue;
+            }
+            let offset = Vec2::new(x as f32, y as f32) * edit::GRID;
+            let Some(moved) = nudged(level, machine, id, offset) else {
+                results.insert((x, y), ' ');
+                continue;
+            };
+            let at = moved.part(id).expect("it was only moved").pos;
+            let known = places.iter().find(|(p, _)| p.distance(at) < 0.01);
+            let solved = match known {
+                Some((_, solved)) => *solved,
+                None => {
+                    let solved = solve_time(level, &moved).is_some();
+                    places.push((at, solved));
+                    solved
+                }
+            };
+            results.insert((x, y), if solved { '#' } else { '.' });
+            if solved {
+                open.push_back((x, y));
+                spots += 1;
+                lo = (lo.0.min(x), lo.1.min(y));
+                hi = (hi.0.max(x), hi.1.max(y));
+            }
+        }
+        if enough(spots, hi.0 - lo.0, hi.1 - lo.1) {
+            break;
+        }
+    }
+    let mut map = String::new();
+    for y in (-reach..=reach).rev() {
+        let row: String = (-reach..=reach)
+            .map(|x| results.get(&(x, y)).copied().unwrap_or(' '))
+            .collect();
+        if !row.trim().is_empty() {
+            let _ = writeln!(map, "      |{row}|");
+        }
+    }
+    Play {
+        spots,
+        places: places.iter().filter(|(_, solved)| *solved).count(),
+        width: hi.0 - lo.0,
+        height: hi.1 - lo.1,
+        map,
+    }
 }
 
 /// Everything that is wrong with how the level plays.
-fn check_play(name: &str, level: &Level, log: &mut String) -> Vec<String> {
+fn check_play(chapter: usize, name: &str, level: &Level, log: &mut String) -> Vec<String> {
     let mut problems: Vec<String> = level.validate().iter().map(ToString::to_string).collect();
     if !problems.is_empty() {
         return problems;
@@ -118,9 +218,10 @@ fn check_play(name: &str, level: &Level, log: &mut String) -> Vec<String> {
 
     for part in &solution.parts {
         let what = format!("{} (part {})", part.kind.def().id, part.id.0);
-        let snapped = edit::snap(&machine, part);
-        if snapped.distance(part.pos) > 2e-3 {
-            problems.push(format!("{what} is off the grid; {snapped} is the closest"));
+        let settled = nudged(level, &machine, part.id, Vec2::ZERO).expect("the solution is valid");
+        let settled = settled.part(part.id).expect("it was only moved").pos;
+        if settled.distance(part.pos) > 2e-3 {
+            problems.push(format!("{what} cannot be put there but only at {settled}"));
         }
         let mut without = machine.clone();
         without.remove_part(part.id);
@@ -148,9 +249,10 @@ fn check_play(name: &str, level: &Level, log: &mut String) -> Vec<String> {
             let _ = write!(log, "  {label} {result}");
         }
         let _ = writeln!(log, "  {what}");
-        if solved * 2 < tried {
+        let may_fail = u32::from(chapter >= 2);
+        if solved + may_fail < tried {
             problems.push(format!(
-                "{what} works in only {solved} of {tried} places nearby"
+                "{what} works in only {solved} of {tried} places next to it"
             ));
         }
     }
@@ -165,23 +267,26 @@ fn check_play(name: &str, level: &Level, log: &mut String) -> Vec<String> {
     problems
 }
 
-#[test]
-fn every_level_is_playable() {
+/// Checks the levels that `PF_LEVELS` asks for on all processors.
+fn check_levels(check: impl Fn(usize, &str, &Level, &mut String) -> Vec<String> + Sync) {
     let filter = std::env::var("PF_LEVELS").unwrap_or_default();
     let words: Vec<&str> = filter.split(',').filter(|w| !w.is_empty()).collect();
-    let mut levels = levels();
-    levels.retain(|(name, _)| words.is_empty() || words.iter().any(|w| name.contains(w)));
+    let mut levels: Vec<_> = levels().into_iter().enumerate().collect();
+    levels.retain(|(_, (name, _))| words.is_empty() || words.iter().any(|w| name.contains(w)));
 
     let next = AtomicUsize::new(0);
     let failures = Mutex::new(Vec::new());
+    let logs = Mutex::new(BTreeMap::new());
     std::thread::scope(|scope| {
         for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get()) {
             scope.spawn(|| {
-                while let Some((name, level)) = levels.get(next.fetch_add(1, Ordering::Relaxed)) {
+                while let Some((index, (name, level))) =
+                    levels.get(next.fetch_add(1, Ordering::Relaxed))
+                {
                     let mut log = String::new();
-                    let problems = check_play(name, level, &mut log);
-                    if !words.is_empty() {
-                        print!("{log}");
+                    let problems = check(*index, name, level, &mut log);
+                    if !log.is_empty() {
+                        logs.lock().unwrap().insert(*index, log);
                     }
                     let mut failures = failures.lock().unwrap();
                     failures.extend(problems.iter().map(|p| format!("{name}: {p}")));
@@ -189,9 +294,96 @@ fn every_level_is_playable() {
             });
         }
     });
+    for log in logs.into_inner().unwrap().values() {
+        print!("{log}");
+    }
     let mut failures = failures.into_inner().unwrap();
     failures.sort();
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
+#[test]
+fn every_level_is_playable() {
+    check_levels(|index, name, level, log| {
+        check_play(index / LEVELS_PER_CHAPTER, name, level, log)
+    });
+}
+
+/// Nobody should fail because of a hand's breadth, least of all at the start.
+/// `PF_TOLERANCE=1` measures everything 2 m around instead of stopping when a
+/// part has enough room, and with `--nocapture` draws maps of the places.
+#[test]
+fn parts_have_room_for_error() {
+    let full = std::env::var_os("PF_TOLERANCE").is_some();
+    check_levels(|index, name, level, log| {
+        let chapter = index / LEVELS_PER_CHAPTER;
+        let (min_spots, min_steps) = ROOM_FOR_ERROR[chapter];
+        let machine = level.solved_machine();
+        let mut problems = Vec::new();
+        for part in level.solution.iter().flat_map(|s| &s.parts) {
+            let enough = |spots: usize, width: i32, height: i32| {
+                spots >= min_spots && width.max(height) >= min_steps
+            };
+            let reach = if full { 8 } else { 4 };
+            let play = play(level, &machine, part.id, reach, |spots, width, height| {
+                !full && enough(spots, width, height)
+            });
+            let line = format!(
+                "{} (part {}) works from {} spots over {:.2} x {:.2} m, in {} places",
+                part.kind.def().id,
+                part.id.0,
+                play.spots,
+                play.width as f32 * edit::GRID,
+                play.height as f32 * edit::GRID,
+                play.places,
+            );
+            let _ = write!(log, "{name}: {line}\n{}", play.map);
+            if !enough(play.spots, play.width, play.height) {
+                problems.push(format!(
+                    "{line}; {min_spots} and {min_steps} steps are needed"
+                ));
+            }
+        }
+        problems
+    });
+}
+
+/// The very first level works wherever the plank lies across the gap, and
+/// nowhere else.
+#[test]
+fn the_first_level_is_hard_to_get_wrong() {
+    let (name, level) = levels().swap_remove(0);
+    let machine = level.solved_machine();
+    let plank = level.solution.as_ref().unwrap().parts[0];
+    // Where the plank is dropped, and whether that solves the level.
+    let drops = |angle, xs: RangeInclusive<i32>, ys: RangeInclusive<i32>| -> Vec<(Vec2, bool)> {
+        xs.flat_map(|x| ys.clone().map(move |y| (x, y)))
+            .filter_map(|(x, y)| {
+                let offset = Vec2::new(x as f32, y as f32) * edit::GRID;
+                let held = Placed {
+                    pos: plank.pos + offset,
+                    angle,
+                    ..plank
+                };
+                let machine = dropped(&level, &machine, held)?;
+                Some((held.pos, solve_time(&level, &machine).is_some()))
+            })
+            .collect()
+    };
+    for (angle, x, y) in FIRST_LEVEL_PLAY {
+        let wanted = x.clone().count() * y.clone().count();
+        let mut around = drops(angle, x, y);
+        assert_eq!(around.len(), wanted, "{name}: the plank does not fit");
+        around.retain(|(_, solved)| !solved);
+        assert!(around.is_empty(), "{name} at {angle} degrees: {around:?}");
+    }
+    // On the floor, below the ceiling and beyond the gap.
+    for (xs, ys) in [(-20..=8, -23..=-20), (0..=16, 6..=9), (12..=16, 0..=4)] {
+        let mut elsewhere = drops(0.0, xs, ys);
+        assert!(!elsewhere.is_empty());
+        elsewhere.retain(|(_, solved)| *solved);
+        assert!(elsewhere.is_empty(), "{name} is solved by {elsewhere:?}");
+    }
 }
 
 #[test]

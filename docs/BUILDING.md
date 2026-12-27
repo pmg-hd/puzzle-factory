@@ -50,7 +50,8 @@ every download):
 tools/build_android.sh
 ```
 
-The script installs `cargo-ndk` if it is missing. The result is
+The script installs `cargo-ndk` if it is missing. It optimises more than an ordinary
+release build and takes a few minutes longer. The result is
 `dist/puzzle-factory.apk` for arm64-v8a; name other ABIs as arguments, such as
 `x86_64` for an emulator. Without the variables described in
 [RELEASING.md](RELEASING.md#signing-the-apk) the APK is signed with your local debug

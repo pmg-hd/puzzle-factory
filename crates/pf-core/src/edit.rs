@@ -424,8 +424,9 @@ fn openings(placed: &Placed) -> Vec<(Vec2, Vec2)> {
 }
 
 /// Position for a pipe dropped near the matching opening of another pipe.
+/// The reach is generous: openings that face each other are meant to join.
 pub fn snap_pipe(machine: &Machine, placed: &Placed) -> Option<Vec2> {
-    const REACH: f32 = 0.3;
+    const REACH: f32 = 0.45;
     let own = openings(placed);
     let mut best: Option<(f32, Vec2)> = None;
     for other in machine.parts.iter().filter(|other| other.id != placed.id) {
@@ -459,6 +460,411 @@ pub fn snap(machine: &Machine, placed: &Placed) -> Vec2 {
         pos.y = snap_to_grid(placed.pos - Vec2::new(0.0, bottom)).y + bottom;
     }
     pos
+}
+
+/// How far a part may be from the hand that holds it when it does not fit
+/// there, and for a finger, which hides what is below it.
+pub const MAGNET: f32 = 0.4;
+pub const MAGNET_TOUCH: f32 = 0.5;
+/// The same for whoever makes a level: less than a step of the grid, so that a
+/// part can hang that much above another one.
+pub const MAGNET_AUTHOR: f32 = 0.24;
+
+/// Position of a part that sticks out of the room a little pushed back into
+/// it, so that parts can be put against walls and on the floor without aiming.
+pub fn keep_in_room(placed: &Placed, room: &Room) -> Vec2 {
+    const HELP: f32 = 1.5;
+    let (lo, hi) = bounds(placed);
+    let size = Vec2::new(room.width, room.height);
+    let shift = (-lo).max(Vec2::ZERO) - (hi - size).max(Vec2::ZERO);
+    if shift.is_finite() && shift.abs().max_element() <= HELP {
+        placed.pos + shift
+    } else {
+        placed.pos
+    }
+}
+
+/// Finds the place for a part that is held at `placed.pos`, at most `reach`
+/// metres away: joined to a gear or pipe, in line with the end of a plank, or
+/// else on the grid. Parts that hover just above a surface are put on it, and
+/// narrow gaps between a plank and the wall or plank beside it are closed.
+/// `None` if nothing fits nearby, or if `accept` does not like what does.
+///
+/// `held` is where the part went last. It wins against places that are hardly
+/// closer, so that a trembling hand does not make the part jump. Apart from
+/// that the result depends on nothing but where the part is held.
+pub fn settle(
+    machine: &Machine,
+    room: &Room,
+    placed: &Placed,
+    held: Option<Vec2>,
+    reach: f32,
+    accept: impl Fn(&Placed) -> bool,
+) -> Option<Vec2> {
+    let wanted = keep_in_room(placed, room);
+    if !wanted.is_finite() {
+        return None;
+    }
+    let placed = Placed {
+        pos: wanted,
+        ..*placed
+    };
+    let at = |pos| Placed { pos, ..placed };
+    let joined = snap_gear(machine, &placed).or_else(|| snap_pipe(machine, &placed));
+    if let Some(pos) = joined
+        && can_place(machine, &at(pos), room).is_ok()
+        && accept(&at(pos))
+    {
+        return Some(pos);
+    }
+
+    let around = Surroundings::new(machine, room, &placed, reach);
+    let mut best = Best {
+        score: f32::INFINITY,
+        pos: None,
+    };
+    let mut offer = |pos: Vec2, effort: f32| {
+        let stays = held.is_some_and(|held| held.distance(pos) < 1e-3);
+        let score = effort - if stays { STICKINESS } else { 0.0 };
+        if pos.distance(wanted) <= reach && score < best.score && accept(&at(pos)) {
+            best = Best {
+                score,
+                pos: Some(pos),
+            };
+        }
+        best.score
+    };
+    for pos in around.ends_in_line() {
+        offer(pos, pos.distance(wanted) - END_BONUS);
+    }
+    let first = snap(&Machine::default(), &placed);
+    let steps = (reach / GRID).ceil() as i32 + 1;
+    let mut grid: Vec<Vec2> = (-steps..=steps)
+        .flat_map(|x| (-steps..=steps).map(move |y| first + Vec2::new(x as f32, y as f32) * GRID))
+        .map(|pos| {
+            // Steps of the grid may lead into a wall of the room.
+            let inside = keep_in_room(&at(pos), room);
+            if inside.distance(pos) < GRID {
+                inside
+            } else {
+                pos
+            }
+        })
+        .filter(|pos| pos.distance(wanted) <= reach + 0.5 * GRID)
+        .collect();
+    grid.sort_by(|a, b| a.distance(wanted).total_cmp(&b.distance(wanted)));
+    let mut score = f32::INFINITY;
+    for pos in grid {
+        let distance = pos.distance(wanted);
+        if distance - STICKINESS > score {
+            break;
+        }
+        if around.is_free(pos) {
+            // The way down to where it rests is no reason to choose another
+            // place, unless it is too long.
+            let closed = around.close_gaps(pos);
+            let near = closed.distance(wanted) <= reach;
+            score = offer(if near { closed } else { pos }, distance);
+        }
+    }
+    if best.pos.is_some() {
+        return best.pos;
+    }
+    // Between the lines of the grid there may be a place that fits exactly.
+    let mut nearest: Option<(f32, Vec2)> = None;
+    for from in [first, wanted] {
+        if nearest.is_some() {
+            break;
+        }
+        for direction in [Vec2::Y, Vec2::X, Vec2::NEG_X, Vec2::NEG_Y] {
+            let Some(pos) = around.push_out(from, direction, reach + GRID) else {
+                continue;
+            };
+            let distance = pos.distance(wanted);
+            if distance <= reach && nearest.is_none_or(|(d, _)| distance < d) && accept(&at(pos)) {
+                nearest = Some((distance, pos));
+            }
+        }
+    }
+    nearest.map(|(_, pos)| pos)
+}
+
+/// How much closer another place has to be than the one where the part is.
+const STICKINESS: f32 = 0.04;
+/// How much further away the end of a plank may be than the grid.
+const END_BONUS: f32 = 0.15;
+
+struct Best {
+    score: f32,
+    pos: Option<Vec2>,
+}
+
+struct Neighbour {
+    placed: Placed,
+    shapes: Vec<Shape>,
+    bounds: (Vec2, Vec2),
+}
+
+/// What is close to a part that is being moved.
+struct Surroundings<'a> {
+    room: &'a Room,
+    part: Placed,
+    /// The part where it is held.
+    shapes: Vec<Shape>,
+    bounds: (Vec2, Vec2),
+    neighbours: Vec<Neighbour>,
+    /// Whether it hangs on a rope.
+    hangs: bool,
+    /// How far it may be moved.
+    reach: f32,
+}
+
+impl<'a> Surroundings<'a> {
+    fn new(machine: &Machine, room: &'a Room, part: &Placed, reach: f32) -> Self {
+        let margin = Vec2::splat(reach + 2.0 * GRID);
+        let (lo, hi) = bounds(part);
+        let neighbours = machine
+            .parts
+            .iter()
+            .filter(|other| other.id != part.id)
+            .filter(|other| {
+                let (a, b) = bounds(other);
+                a.cmple(hi + margin).all() && b.cmpge(lo - margin).all()
+            })
+            .map(|other| Neighbour {
+                placed: *other,
+                shapes: outline(other),
+                bounds: bounds(other),
+            })
+            .collect();
+        Self {
+            room,
+            part: *part,
+            shapes: outline(part),
+            bounds: (lo, hi),
+            neighbours,
+            hangs: machine
+                .links
+                .iter()
+                .any(|link| link.kind == LinkKind::Rope && link.touches(part.id)),
+            reach,
+        }
+    }
+
+    /// The first neighbour that is deeper than `tolerance` in the part.
+    fn hit(&self, pos: Vec2, tolerance: f32) -> Option<&Neighbour> {
+        let offset = pos - self.part.pos;
+        let (lo, hi) = (self.bounds.0 + offset, self.bounds.1 + offset);
+        let mut close = self
+            .neighbours
+            .iter()
+            .filter(|other| {
+                let (a, b) = other.bounds;
+                a.cmplt(hi).all() && b.cmpgt(lo).all()
+            })
+            .peekable();
+        close.peek()?;
+        let moved: Vec<Shape> = self
+            .shapes
+            .iter()
+            .map(|s| s.map(false, |p| p + offset))
+            .collect();
+        close.find(|other| {
+            let mut theirs = other.shapes.iter();
+            theirs.any(|t| moved.iter().any(|s| s.penetration(t) > tolerance))
+        })
+    }
+
+    fn is_free(&self, pos: Vec2) -> bool {
+        fits_room(&Placed { pos, ..self.part }, self.room)
+            && self.hit(pos, TOUCH_TOLERANCE).is_none()
+    }
+
+    /// How far the part can slide before it touches something, if that is no
+    /// more than `reach`, and what it touches then.
+    fn slide(&self, pos: Vec2, direction: Vec2, reach: f32) -> Option<(f32, &Neighbour)> {
+        let mut free = 0.0;
+        let steps = (reach / PROBE).ceil() as i32;
+        for step in 1..=steps {
+            let distance = reach * step as f32 / steps as f32;
+            if self.hit(pos + direction * distance, CONTACT).is_none() {
+                free = distance;
+                continue;
+            }
+            let mut blocked = distance;
+            for _ in 0..7 {
+                let middle = 0.5 * (free + blocked);
+                if self.hit(pos + direction * middle, CONTACT).is_none() {
+                    free = middle;
+                } else {
+                    blocked = middle;
+                }
+            }
+            let hit = self.hit(pos + direction * blocked, CONTACT)?;
+            return Some((free, hit));
+        }
+        None
+    }
+
+    /// Height of the part above the closest thing on which it can stand.
+    fn height_above_support(&self, pos: Vec2) -> Option<f32> {
+        let plank = is_plank(self.part.kind);
+        if plank && !is_level(&self.part) || !plank && (!stands(self.part.kind) || self.hangs) {
+            return None;
+        }
+        if let Some((gap, below)) = self.slide(pos, Vec2::NEG_Y, self.reach) {
+            let holds = if plank {
+                // Planks a step above each other are stairs.
+                is_plank(below.placed.kind) && is_level(&below.placed) && gap < GRID - NARROW
+            } else {
+                !rolls(below.placed.kind)
+            };
+            return holds.then_some(gap);
+        }
+        let floor = bounds(&Placed { pos, ..self.part }).0.y;
+        (!plank && floor <= self.reach).then_some(floor)
+    }
+
+    /// How far to move a plank sideways so that it ends at the plank or wall
+    /// next to it.
+    fn way_to_side(&self, pos: Vec2) -> Option<f32> {
+        if !is_plank(self.part.kind) {
+            return None;
+        }
+        let (lo, hi) = bounds(&Placed { pos, ..self.part });
+        let ways = [-1.0, 1.0].map(|side| {
+            let (gap, beside) = self.slide(pos, Vec2::X * side, GRID - NARROW)?;
+            let (a, b) = bounds(&beside.placed);
+            let shared = hi.y.min(b.y) - lo.y.max(a.y);
+            // They have to face each other, not just touch with a corner.
+            let faces = shared > 0.6 * (hi.y - lo.y).min(b.y - a.y);
+            (faces && is_plank(beside.placed.kind)).then_some(side * gap)
+        });
+        let ways = ways.into_iter().flatten();
+        ways.min_by(|a, b| a.abs().total_cmp(&b.abs()))
+    }
+
+    /// Closes narrow gaps: parts that stand rest on what is just below, and
+    /// planks end at the wall or plank beside them.
+    fn close_gaps(&self, mut pos: Vec2) -> Vec2 {
+        if let Some(height) = self.height_above_support(pos)
+            && height > NARROW
+        {
+            pos.y -= height;
+        }
+        if let Some(way) = self.way_to_side(pos)
+            && way.abs() > NARROW
+        {
+            pos.x += way;
+        }
+        pos
+    }
+
+    /// Moves a part that overlaps something just as far as necessary.
+    fn push_out(&self, from: Vec2, direction: Vec2, reach: f32) -> Option<Vec2> {
+        let free = |distance: f32| {
+            let pos = from + direction * distance;
+            fits_room(&Placed { pos, ..self.part }, self.room) && self.hit(pos, CONTACT).is_none()
+        };
+        let steps = (reach / PROBE).ceil() as i32;
+        let step = |n: i32| reach * n as f32 / steps as f32;
+        let first = (0..=steps).find(|n| free(step(*n)))?;
+        let (mut blocked, mut clear) = (step((first - 1).max(0)), step(first));
+        for _ in 0..7 {
+            let middle = 0.5 * (blocked + clear);
+            if free(middle) {
+                clear = middle;
+            } else {
+                blocked = middle;
+            }
+        }
+        Some(from + direction * clear)
+    }
+
+    /// Places at which an end of the plank continues the upper side of
+    /// another plank, whatever their angles are.
+    fn ends_in_line(&self) -> Vec<Vec2> {
+        let mut found = Vec::new();
+        let Some([left, right]) = upper_ends(&self.part) else {
+            return found;
+        };
+        for other in &self.neighbours {
+            let Some([their_left, their_right]) = upper_ends(&other.placed) else {
+                continue;
+            };
+            for (ours, theirs, away) in [
+                (left, their_right, Vec2::X),
+                (right, their_left, Vec2::NEG_X),
+            ] {
+                let pos = self.part.pos + theirs - ours;
+                // Lower corners meet first where the planks form a valley.
+                if let Some(pos) = self.push_out(pos, away, 0.5 * GRID) {
+                    found.push(pos);
+                }
+            }
+        }
+        found
+    }
+}
+
+/// Steps in which something is moved to find out where it touches. They must not
+/// leap over thin parts.
+const PROBE: f32 = 0.0625;
+/// Gaps that nobody sees.
+const NARROW: f32 = 0.03;
+/// Depth at which parts touch.
+const CONTACT: f32 = 0.001;
+
+/// Straight parts that others lie on and that are put end to end.
+fn is_plank(kind: PartKind) -> bool {
+    use PartKind::*;
+    matches!(kind, WoodPlank | BrickWall | SteelBeam | Conveyor)
+}
+
+/// Parts that stand on something instead of being fixed to the wall.
+fn stands(kind: PartKind) -> bool {
+    use PartKind::*;
+    !is_plank(kind)
+        && !matches!(
+            kind,
+            Pipe | PipeElbow
+                | Balloon
+                | SmallGear
+                | LargeGear
+                | Windmill
+                | Outlet
+                | Hook
+                | Pulley
+                | Scissors
+        )
+}
+
+fn rolls(kind: PartKind) -> bool {
+    use PartKind::*;
+    matches!(
+        kind,
+        BowlingBall | Basketball | TennisBall | SteelBall | Balloon
+    )
+}
+
+fn is_level(placed: &Placed) -> bool {
+    placed.angle.rem_euclid(90.0) < 0.01
+}
+
+/// The left and right end of the upper side of a plank that is not steep.
+fn upper_ends(placed: &Placed) -> Option<[Vec2; 2]> {
+    if !is_plank(placed.kind) {
+        return None;
+    }
+    let up = rotate(unit_deg(placed.angle), Vec2::Y);
+    if up.y.abs() < 0.5 {
+        return None;
+    }
+    let half = placed.size() * 0.5;
+    let y = half.y * up.y.signum();
+    let mut ends = [-half.x, half.x].map(|x| placed.to_world(Vec2::new(x, y)));
+    ends.sort_by(|a, b| a.x.total_cmp(&b.x));
+    Some(ends)
 }
 
 #[cfg(test)]
@@ -682,5 +1088,154 @@ mod tests {
         let m = machine(vec![part(1, PartKind::Pipe, 5.0, 5.0)]);
         let elbow = part(2, PartKind::PipeElbow, 6.9, 4.7);
         assert!(snap(&m, &elbow).distance(Vec2::new(6.8, 4.8)) < 1e-4);
+    }
+
+    /// Where a part held at a place goes in an empty room with these parts.
+    fn settled(m: &Machine, held: &Placed) -> Option<Vec2> {
+        let pos = settle(m, &Room::default(), held, None, MAGNET, |_| true)?;
+        assert!(pos.distance(held.pos) <= MAGNET + 1e-3, "{held:?} to {pos}");
+        let there = Placed { pos, ..*held };
+        assert_eq!(can_place(m, &there, &Room::default()), Ok(()));
+        Some(pos)
+    }
+
+    #[track_caller]
+    fn assert_near(at: Option<Vec2>, x: f32, y: f32) {
+        let at = at.expect("there is a place");
+        assert!(at.distance(Vec2::new(x, y)) < 5e-3, "{at}");
+    }
+
+    #[test]
+    fn overlapping_parts_move_aside() {
+        let m = machine(vec![part(1, PartKind::Crate, 5.0, 0.4)]);
+        // Next to a crate, with no gap although the grid leaves one, and on it.
+        let next = settled(&m, &part(2, PartKind::Crate, 5.6, 0.4)).unwrap();
+        assert!((5.75..=6.0).contains(&next.x), "{next}");
+        assert_near(settled(&m, &part(2, PartKind::Crate, 5.0, 0.95)), 5.0, 1.2);
+        // Right into it there is no telling where it should go.
+        assert_eq!(settled(&m, &part(2, PartKind::Crate, 5.1, 0.5)), None);
+        // Nothing goes where it is not accepted.
+        let crate_ = part(2, PartKind::Crate, 9.0, 4.0);
+        let nowhere = settle(&m, &Room::default(), &crate_, None, MAGNET, |_| false);
+        assert_eq!(nowhere, None);
+    }
+
+    #[test]
+    fn a_plank_finds_a_gap_that_only_just_fits() {
+        // The gap is off the grid.
+        let wall = |id, x| part(id, PartKind::BrickWall, x, 5.0).with_length(2.0);
+        let m = machine(vec![wall(1, 4.1), wall(2, 9.1)]);
+        for (x, y) in [(6.4, 4.95), (6.6, 5.0), (6.8, 5.25), (6.45, 5.0)] {
+            let at = settled(&m, &part(3, PartKind::WoodPlank, x, y)).unwrap();
+            assert!((at.x - 6.6).abs() < 0.025, "{at}");
+        }
+    }
+
+    #[test]
+    fn parts_rest_on_what_is_below() {
+        let m = machine(vec![
+            part(1, PartKind::Crate, 5.0, 0.4),
+            part(2, PartKind::BowlingBall, 9.0, 5.0),
+        ]);
+        assert_near(settled(&m, &part(3, PartKind::Candle, 5.0, 1.5)), 5.0, 1.25);
+        assert_near(settled(&m, &part(3, PartKind::Candle, 2.0, 0.6)), 2.0, 0.45);
+        // Not on balls, and not from far above.
+        let above = settled(&m, &part(3, PartKind::Crate, 9.0, 6.0)).unwrap();
+        assert!(above.y > 5.85, "{above}");
+        let above = settled(&m, &part(3, PartKind::Candle, 5.0, 1.9)).unwrap();
+        assert!(above.y > 1.7, "{above}");
+        // What hangs on the wall stays there, and so does what has a rope.
+        let above = settled(&m, &part(3, PartKind::Hook, 5.0, 1.2)).unwrap();
+        assert!(above.y > 1.05, "{above}");
+        let mut m = machine(vec![
+            part(1, PartKind::Hook, 5.0, 3.0),
+            part(2, PartKind::Weight, 5.0, 0.65),
+        ]);
+        m.links.push(rope((1, 0), (2, 0)));
+        assert_near(settled(&m, &m.parts[1]), 5.0, 0.65);
+    }
+
+    #[test]
+    fn planks_join_end_to_end() {
+        for angle in [-30.0, -15.0, 15.0, 30.0] {
+            let slope = part(1, PartKind::WoodPlank, 5.0, 5.0).angled(angle);
+            let m = machine(vec![slope]);
+            let end = slope.to_world(Vec2::new(1.5, 0.125));
+            let wanted = end + Vec2::new(1.5, -0.125);
+            let held = Placed {
+                pos: wanted + Vec2::new(0.1, -0.07),
+                ..part(2, PartKind::WoodPlank, 0.0, 0.0)
+            };
+            let at = settled(&m, &held).unwrap();
+            // The upper sides meet, but for the corner where they form a valley.
+            assert!((at.y - wanted.y).abs() < 0.01, "{at} for {wanted}");
+            assert!((0.0..0.14).contains(&(at.x - wanted.x + 0.01)), "{at}");
+        }
+    }
+
+    #[test]
+    fn a_free_place_on_the_grid_is_kept() {
+        let m = machine(vec![part(1, PartKind::BrickWall, 5.0, 5.0)]);
+        for (x, y) in [(5.0, 6.0), (8.0, 5.0), (2.0, 7.25), (6.25, 4.0)] {
+            let plank = part(2, PartKind::WoodPlank, x, y + 0.125);
+            assert_near(settled(&m, &plank), x, y + 0.125);
+        }
+    }
+
+    #[test]
+    fn a_trembling_hand_does_not_move_the_part() {
+        let m = machine(vec![part(1, PartKind::Crate, 5.0, 0.4)]);
+        let room = Room::default();
+        let mut held = None;
+        let mut places = Vec::new();
+        for i in 0..40 {
+            // Halfway between two steps of the grid.
+            let x = 8.125 + if i % 2 == 0 { 0.015 } else { -0.015 };
+            let ball = part(2, PartKind::TennisBall, x, 3.0);
+            held = settle(&m, &room, &ball, held, MAGNET, |_| true);
+            places.push(held.unwrap());
+        }
+        assert!(places.windows(2).all(|p| p[0] == p[1]));
+    }
+
+    /// Dragging a part past others neither throws it about nor depends on how
+    /// often the pointer is looked at.
+    #[test]
+    fn dragging_is_steady_at_any_frame_rate() {
+        let m = machine(vec![
+            part(1, PartKind::Crate, 5.0, 0.4),
+            part(2, PartKind::WoodPlank, 8.0, 1.0).angled(-15.0),
+            part(3, PartKind::BrickWall, 11.0, 1.0).angled(90.0),
+        ]);
+        let room = Room::default();
+        let path = |t: f32| Vec2::new(2.0 + 11.0 * t, 1.4 + (t * 20.0).sin() * 0.8);
+        let mut ends = Vec::new();
+        for frames in [30, 60, 144, 1000] {
+            let mut held = None;
+            for i in 0..=frames {
+                let pos = path(i as f32 / frames as f32);
+                let candle = Placed {
+                    pos,
+                    ..part(4, PartKind::Candle, 0.0, 0.0)
+                };
+                held = settle(&m, &room, &candle, held, MAGNET, |_| true);
+                if let Some(at) = held {
+                    let kept = keep_in_room(&candle, &room);
+                    assert!(at.distance(kept) <= MAGNET + 1e-3, "{pos} to {at}");
+                }
+            }
+            ends.push(held);
+        }
+        assert!(ends.iter().all(|end| *end == ends[0]), "{ends:?}");
+    }
+
+    #[test]
+    fn nonsense_does_not_settle() {
+        let m = machine(vec![part(1, PartKind::Crate, 5.0, 0.4)]);
+        for (x, y) in [(f32::NAN, 1.0), (f32::INFINITY, 1.0), (1e30, -1e30)] {
+            let plank = part(2, PartKind::WoodPlank, x, y);
+            let at = settle(&m, &Room::default(), &plank, None, MAGNET, |_| true);
+            assert_eq!(at, None);
+        }
     }
 }

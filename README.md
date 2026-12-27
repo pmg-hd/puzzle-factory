@@ -74,6 +74,7 @@ The shield checks that your solution works and that the level does not solve its
 |---|---|
 | 1 to 4 | Mode |
 | Shift+click, drag an empty spot | Select several parts; on touch screens there is a button |
+| Shift while dragging | Stay on the grid, even if that leaves a narrow gap |
 | Ctrl+A | Select everything |
 | Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+D | Copy, cut, paste, duplicate |
 | P | Leave the selected part to the player, or not |

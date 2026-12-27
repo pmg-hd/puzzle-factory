@@ -1766,6 +1766,7 @@ allocator-api2 0.2.22: MIT OR Apache-2.0
 anyhow 1.0.105: MIT OR Apache-2.0
 approx 0.5.1: Apache-2.0
 arrayvec 0.7.9: MIT OR Apache-2.0
+astc-decode 0.3.1: Apache-2.0
 bitflags 2.13.2: MIT OR Apache-2.0
 bytemuck 1.25.2: Zlib OR Apache-2.0 OR MIT
 byteorder 1.5.1: Unlicense OR MIT
@@ -2285,10 +2286,10 @@ TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
 END OF TERMS AND CONDITIONS
 
 ==============================================================================
-approx, arrayvec, bitflags, bytemuck, cfg-if, downcast-rs, either, ena,
-equivalent, flate2, hashbrown, hashbrown, indexmap, itertools, log,
-matrixmultiply, num-complex, num-integer, num-rational, num-traits, once_cell,
-png, rawpointer, robust, smallvec, spade, stable_deref_trait,
+approx, arrayvec, astc-decode, bitflags, bytemuck, cfg-if, downcast-rs,
+either, ena, equivalent, flate2, hashbrown, hashbrown, indexmap, itertools,
+log, matrixmultiply, num-complex, num-integer, num-rational, num-traits,
+once_cell, png, rawpointer, robust, smallvec, spade, stable_deref_trait,
 static_assertions, swash, tinyvec, unicode-segmentation, yazi, zeno,
 zune-core, zune-jpeg
 ==============================================================================

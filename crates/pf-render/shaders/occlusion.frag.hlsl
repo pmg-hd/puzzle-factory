@@ -7,9 +7,15 @@ cbuffer OcclusionUniforms : PF_UNIFORMS_FRAGMENT(0)
 {
     float4 projection; // tan(fov / 2) in x and y, far plane, radius in metres
     float4 target;     // 1 / size, slices, steps
+    float4 area;       // used part of the textures and the centre of its last texel, in uv
 };
 
 PF_TEXTURE(Texture2D<float4>, scene_depth, 0);
+
+float2 fetch(float2 uv)
+{
+    return scene_depth.SampleLevel(scene_depth_sampler, min(uv * area.xy, area.zw), 0).xy;
+}
 
 float3 view_position(float2 uv, float depth)
 {
@@ -30,7 +36,7 @@ float3 unpack_normal(float packed)
 
 float4 main(float4 pixel : SV_Position, PF_LOCATION(0) float2 uv : TEXCOORD0) : SV_Target0
 {
-    float2 centre = scene_depth.SampleLevel(scene_depth_sampler, uv, 0).xy;
+    float2 centre = fetch(uv);
     float depth = centre.x;
     // Zero marks pixels without any solid surface.
     if (depth <= 0.0)
@@ -82,7 +88,7 @@ float4 main(float4 pixel : SV_Position, PF_LOCATION(0) float2 uv : TEXCOORD0) : 
             for (int k = 0; k < 2; ++k)
             {
                 float2 at = uv + (k == 0 ? offset : -offset);
-                float d = scene_depth.SampleLevel(scene_depth_sampler, at, 0).x;
+                float d = fetch(at).x;
                 float3 delta = view_position(at, d) - p;
                 float distance = length(delta);
                 float weight = saturate((radius - distance) / (radius - falloff_start));

@@ -1,15 +1,16 @@
 //! Frame orchestration.
 
-use crate::draw_list::{Batch, Blended, Detail, DrawList, MeshInfo};
+use crate::draw_list::{Batch, Blended, Detail, DrawList, same_shapes};
 use crate::environment::{self, EnvironmentMap};
+use crate::geometry::{IndexRange, MeshInfo, PackedPosition, PackedSurface, Ranges};
 use crate::gpu::Gpu;
 use crate::pipelines::{
     ColorKind, Formats, OutputPipelines, ScenePipelines, ShaderLoader, SharedPipelines,
 };
 use crate::raw::{self, WindowBinding};
 use crate::resources::{
-    BloomLevel, MeshStore, OcclusionTargets, Samplers, StreamBuffer, SurfaceTextures, Targets,
-    Texture2d, ViewKind, environment_texture, texture_2d, texture_from_pixels,
+    BloomLevel, Extent, MeshStore, OcclusionTargets, Samplers, StreamBuffer, SurfaceTextures,
+    Targets, Texture2d, ViewKind, environment_texture, texture_2d, texture_from_pixels,
 };
 use crate::settings::{Quality, Settings};
 use crate::shadow::ShadowFit;
@@ -24,8 +25,8 @@ use pf_scene::{AssetSource, ClipRect, MeshData, Scene, Shading, UiFrame, WALL_Z}
 use sdl3::VideoSubsystem;
 use sdl3::gpu::{
     BufferBinding, BufferUsageFlags, ColorTargetInfo, CommandBuffer, DepthStencilTargetInfo,
-    Device, GraphicsPipeline, IndexElementSize, LoadOp, RenderPass, SampleCount, Sampler, StoreOp,
-    Texture, TextureFormat, TextureRegion, TextureSamplerBinding, TextureTransferInfo, TextureType,
+    Device, GraphicsPipeline, LoadOp, RenderPass, SampleCount, Sampler, StoreOp, Texture,
+    TextureFormat, TextureRegion, TextureSamplerBinding, TextureTransferInfo, TextureType,
     TextureUsage, Viewport,
 };
 use sdl3::pixels::Color;
@@ -50,6 +51,10 @@ const BLOOM_STRENGTH: f32 = 0.10;
 const STILL_TIME: f32 = 7.3;
 /// After this many failed frames the swapchain is rebuilt from scratch.
 const FAILURES_BEFORE_RECLAIM: u32 = 3;
+/// Size of a vertex in both streams.
+const VERTEX_BYTES: usize = size_of::<PackedPosition>() + size_of::<PackedSurface>();
+/// Smallest value of [`Renderer::set_dynamic_scale`].
+const MIN_DYNAMIC_SCALE: f32 = 0.6;
 
 /// Draws scenes and interfaces. See the crate documentation for units.
 pub struct Renderer {
@@ -57,6 +62,7 @@ pub struct Renderer {
     window: Option<WindowBinding>,
     gpu: Gpu,
     settings: Settings,
+    dynamic_scale: f32,
     anisotropy_supported: bool,
     formats: Formats,
     shared: SharedPipelines,
@@ -83,6 +89,10 @@ pub struct Renderer {
     picture_atlas: Option<Texture2d>,
     targets: Option<Targets>,
     list: DrawList,
+    /// What the shadow map and `targets` still show, with the list that it
+    /// was drawn from.
+    drawn: Option<Drawn>,
+    drawn_list: DrawList,
     instance_buffer: StreamBuffer,
     sprite_buffer: StreamBuffer,
     ui_buffer: StreamBuffer,
@@ -103,6 +113,69 @@ pub struct FrameStats {
     /// What the passes write to memory, without multisampled and depth
     /// buffers that never leave the tile memory of a phone.
     pub written_bytes: u64,
+    /// What the mesh passes read at least: every vertex of a draw once.
+    pub vertex_bytes: u64,
+    /// Instances, sprites and interface quads sent to the GPU.
+    pub uploaded_bytes: u64,
+    /// Time that the processor needed to prepare and record the view.
+    pub record_micros: u32,
+}
+
+/// Memory of the GPU in bytes, without what the driver adds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MemoryStats {
+    /// The surface textures, the only ones that depend on the quality.
+    pub textures: u64,
+    pub meshes: u64,
+    /// Render targets of the window and the shadow map.
+    pub targets: u64,
+}
+
+/// Everything besides the draw list that decides what a view looks like.
+#[derive(Clone, Copy, PartialEq)]
+struct Drawn {
+    camera: Mat4,
+    light: Mat4,
+    size: Extent,
+    /// With the time left out.
+    frame: FrameUniforms,
+    background: Vec3,
+    exposure: f32,
+}
+
+/// Which passes have to be drawn again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Stale {
+    instances: bool,
+    shadow: bool,
+    prepass: bool,
+    /// Scene, bloom and outline mask.
+    scene: bool,
+}
+
+impl Stale {
+    const ALL: Self = Self {
+        instances: true,
+        shadow: true,
+        prepass: true,
+        scene: true,
+    };
+
+    /// Compares a view with the last one.
+    fn since(old: (&Drawn, &DrawList), new: (&Drawn, &DrawList)) -> Self {
+        let (was, is) = (old.0, new.0);
+        let (old, new) = (old.1, new.1);
+        let same = |a: &[Batch], b: &[Batch]| same_shapes((a, &old.instances), (b, &new.instances));
+        Self {
+            instances: old.instances != new.instances,
+            shadow: was.light != is.light || !same(&old.casters, &new.casters),
+            prepass: was.camera != is.camera
+                || was.size != is.size
+                || !same(&old.solid, &new.solid),
+            // Sprites move by themselves.
+            scene: was != is || old != new || !new.sprites.is_empty(),
+        }
+    }
 }
 
 /// Per-view values shared by the passes.
@@ -326,6 +399,7 @@ impl Renderer {
             window,
             gpu,
             settings,
+            dynamic_scale: 1.0,
             anisotropy_supported,
             formats,
             shared,
@@ -346,6 +420,8 @@ impl Renderer {
             picture_atlas: None,
             targets: None,
             list: DrawList::default(),
+            drawn: None,
+            drawn_list: DrawList::default(),
             instance_buffer: StreamBuffer::new(BufferUsageFlags::VERTEX),
             sprite_buffer: StreamBuffer::new(BufferUsageFlags::VERTEX),
             ui_buffer: StreamBuffer::new(BufferUsageFlags::VERTEX),
@@ -408,13 +484,26 @@ impl Renderer {
         Ok(())
     }
 
-    /// Draws one frame into the window. Frames are skipped without an error
-    /// while the window is minimised or hidden. An error may pass when the
-    /// window gets a new surface, so only many in a row mean that the graphics
-    /// device is lost.
-    pub fn render(&mut self, scene: &Scene, ui: &UiFrame) -> Result<()> {
+    /// Draws the 3D view with a part of the resolution that the settings give,
+    /// from 0.6 to 1 in each direction, until the next call. Unlike a change of
+    /// the settings this costs nothing, so it may be called for every frame to
+    /// keep up with the screen. The interface stays sharp, and icons and
+    /// pictures are not affected.
+    pub fn set_dynamic_scale(&mut self, scale: f32) {
+        self.dynamic_scale = if scale.is_finite() {
+            scale.clamp(MIN_DYNAMIC_SCALE, 1.0)
+        } else {
+            1.0
+        };
+    }
+
+    /// Draws one frame into the window and returns whether it gets there. Frames
+    /// are skipped without an error while the window is minimised or hidden. An
+    /// error may pass when the window gets a new surface, so only many in a row
+    /// mean that the graphics device is lost.
+    pub fn render(&mut self, scene: &Scene, ui: &UiFrame) -> Result<bool> {
         let Some(binding) = &mut self.window else {
-            return self.skip_frame(ui);
+            return self.skip_frame(ui).map(|()| false);
         };
         if !binding.is_claimed() || self.failures >= FAILURES_BEFORE_RECLAIM {
             self.failures = 0;
@@ -443,8 +532,9 @@ impl Renderer {
                     keep_alpha: false,
                 };
                 self.draw_main_view(&commands, scene, ui, &output)
+                    .map(|()| true)
             }
-            Ok(None) => self.upload_interface(&commands, ui),
+            Ok(None) => self.upload_interface(&commands, ui).map(|()| false),
             Err(error) => {
                 self.failures += 1;
                 let error = anyhow::Error::from(error).context("cannot get an image to draw to");
@@ -464,11 +554,14 @@ impl Renderer {
         output: &Output,
     ) -> Result<()> {
         let size = self.settings.scaled(output.size.0, output.size.1);
-        let targets = match self.targets.take() {
-            Some(targets) if targets.size == size && targets.kind == self.scene_kind => targets,
+        let mut targets = match self.targets.take() {
+            Some(targets) if targets.size.full == size && targets.kind == self.scene_kind => {
+                targets
+            }
             // Free the old set before allocating a new one.
             old => {
                 drop(old);
+                self.drawn = None;
                 let quality = self.settings.quality;
                 Targets::new(
                     &self.device,
@@ -480,6 +573,7 @@ impl Renderer {
                 )?
             }
         };
+        targets.set_scale(self.dynamic_scale);
         // Wraps after an hour, before the noise in the shaders loses precision.
         let time = (self.start.elapsed().as_secs_f64() % 3600.0) as f32;
         let result = self.draw_view(commands, scene, ui, &targets, output, time);
@@ -522,7 +616,7 @@ impl Renderer {
         )?;
         let size = self.settings.scaled(width, height);
         let quality = self.settings.quality;
-        let targets = Targets::new(
+        let mut targets = Targets::new(
             &self.device,
             &self.formats,
             quality,
@@ -530,6 +624,7 @@ impl Renderer {
             size,
             ViewKind::Full,
         )?;
+        targets.set_scale(self.dynamic_scale);
         let commands = self.device.acquire_command_buffer()?;
         let output = Output {
             texture: &image,
@@ -539,7 +634,7 @@ impl Renderer {
             load: LoadOp::DONT_CARE,
             keep_alpha: false,
         };
-        if let Err(error) = self.draw_view(&commands, scene, ui, &targets, &output, STILL_TIME) {
+        if let Err(error) = self.draw_still(&commands, scene, ui, &targets, &output) {
             commands.cancel();
             return Err(error);
         }
@@ -598,9 +693,7 @@ impl Renderer {
                 keep_alpha: true,
             };
             let commands = self.device.acquire_command_buffer()?;
-            if let Err(error) =
-                self.draw_view(&commands, scene, &empty_ui, &targets, &output, STILL_TIME)
-            {
+            if let Err(error) = self.draw_still(&commands, scene, &empty_ui, &targets, &output) {
                 commands.cancel();
                 return Err(error);
             }
@@ -693,7 +786,7 @@ impl Renderer {
         };
         let commands = self.device.acquire_command_buffer()?;
         let ui = UiFrame::default();
-        if let Err(error) = self.draw_view(&commands, scene, &ui, &targets, &output, STILL_TIME) {
+        if let Err(error) = self.draw_still(&commands, scene, &ui, &targets, &output) {
             commands.cancel();
             return Err(error);
         }
@@ -701,7 +794,24 @@ impl Renderer {
         Ok(())
     }
 
-    /// Records all passes for one view.
+    /// Records a view that has nothing to do with the last or the next one.
+    fn draw_still(
+        &mut self,
+        commands: &CommandBuffer,
+        scene: &Scene,
+        ui: &UiFrame,
+        targets: &Targets,
+        output: &Output,
+    ) -> Result<()> {
+        self.drawn = None;
+        let result = self.draw_view(commands, scene, ui, targets, output, STILL_TIME);
+        self.drawn = None;
+        result
+    }
+
+    /// Records the passes for one view, except for those whose results from the
+    /// last view are still right. That needs the same `targets` as before, or
+    /// `drawn` has to be reset.
     fn draw_view(
         &mut self,
         commands: &CommandBuffer,
@@ -711,39 +821,77 @@ impl Renderer {
         output: &Output,
         time: f32,
     ) -> Result<()> {
+        let began = Instant::now();
         self.stats.set(FrameStats::default());
         let data = self.frame_data(scene, targets, time);
+        std::mem::swap(&mut self.list, &mut self.drawn_list);
         self.list.build(
             scene,
             &self.meshes.meshes,
             &data.camera.view_projection,
             &data.light.view_projection,
             Detail {
-                scale: targets.size.1 as f32 * 0.5 / data.tangent.1,
+                // Not what is drawn right now, or shapes would keep changing.
+                scale: targets.size.full.1 as f32 * 0.5 / data.tangent.1,
                 fine_from: self.settings.quality.fine_meshes_from(),
             },
         );
-        self.instance_buffer
-            .write(&self.device, &self.list.instances)?;
+        let exposure = scene.environment.exposure * BASE_EXPOSURE;
+        let mut frame = data.frame;
+        frame.camera_position[3] = 0.0;
+        let drawn = Drawn {
+            camera: data.camera.view_projection,
+            light: data.light.view_projection,
+            size: targets.size,
+            frame,
+            background: scene.environment.background,
+            exposure,
+        };
+        // Forgotten until all passes are recorded.
+        let stale = match self.drawn.take() {
+            Some(old) => Stale::since((&old, &self.drawn_list), (&drawn, &self.list)),
+            None => Stale::ALL,
+        };
+
+        if stale.instances {
+            self.instance_buffer
+                .write(&self.device, &self.list.instances)?;
+        }
         self.sprite_buffer.write(&self.device, &self.list.sprites)?;
         self.ui_buffer.write(&self.device, &ui.quads)?;
+        let mut stats = self.stats.get();
+        stats.uploaded_bytes = [&self.instance_buffer, &self.sprite_buffer, &self.ui_buffer]
+            .iter()
+            .map(|b| u64::from(b.pending()))
+            .sum();
+        self.stats.set(stats);
         self.upload_interface(commands, ui)?;
 
-        self.shadow_pass(commands, &data)?;
-        if let Some(occlusion) = &targets.occlusion {
+        if stale.shadow {
+            self.shadow_pass(commands, &data)?;
+        }
+        if stale.prepass
+            && let Some(occlusion) = &targets.occlusion
+        {
             self.prepass(commands, &data, occlusion)?;
             self.occlusion_passes(commands, &data, occlusion)?;
         }
         let outlined = !output.keep_alpha && !self.list.outlined.is_empty();
-        if outlined {
-            self.mask_pass(commands, &data, targets)?;
-        }
-        self.scene_pass(commands, &data, targets, scene.environment.background)?;
-        if !targets.bloom.is_empty() {
-            let exposure = scene.environment.exposure * BASE_EXPOSURE;
-            self.bloom_passes(commands, targets, exposure)?;
+        if stale.scene {
+            if outlined {
+                self.mask_pass(commands, &data, targets)?;
+            }
+            self.scene_pass(commands, &data, targets, scene.environment.background)?;
+            if !targets.bloom.is_empty() {
+                self.bloom_passes(commands, targets, exposure)?;
+            }
         }
         self.output_pass(commands, scene, ui, targets, output, outlined)?;
+        self.drawn = Some(drawn);
+
+        let mut stats = self.stats.get();
+        stats.record_micros = began.elapsed().as_micros() as u32;
+        self.stats.set(stats);
         Ok(())
     }
 
@@ -751,6 +899,21 @@ impl Renderer {
     /// qualities without a GPU profiler.
     pub fn stats(&self) -> FrameStats {
         self.stats.get()
+    }
+
+    /// Memory in use on the GPU right now.
+    pub fn memory(&self) -> MemoryStats {
+        let shadow = raw::level_bytes(
+            self.formats.shadow,
+            self.shadow_map.width(),
+            self.shadow_map.height(),
+            1,
+        );
+        MemoryStats {
+            textures: self.textures.bytes,
+            meshes: self.meshes.bytes(),
+            targets: u64::from(shadow) + self.targets.as_ref().map_or(0, |t| t.bytes),
+        }
     }
 
     /// Notes the size of a pass that is about to be recorded.
@@ -773,7 +936,8 @@ impl Renderer {
 
     fn frame_data(&self, scene: &Scene, targets: &Targets, time: f32) -> FrameData {
         let camera = &scene.camera;
-        let aspect = targets.size.0 as f32 / targets.size.1 as f32;
+        let aspect = targets.size.full.0 as f32 / targets.size.full.1 as f32;
+        let texel = targets.size.texel();
         let view = camera.view();
         let projection = camera.projection(aspect);
         let resolution = self.settings.quality.shadow_resolution();
@@ -812,12 +976,16 @@ impl Renderer {
             shadow_matrix: shadow.world_to_uv,
             shadow_size: shadow.uniform(),
             environment: [cos, sin, lights.len() as f32, WALL_Z],
-            screen: [
-                1.0 / targets.size.0 as f32,
-                1.0 / targets.size.1 as f32,
-                prepass,
-                self.environment.scale,
-            ],
+            screen: [texel.0, texel.1, prepass, self.environment.scale],
+            half_view: targets.occlusion.as_ref().map_or([1.0; 4], |o| {
+                let Extent { full, used } = o.size;
+                [
+                    used.0 as f32,
+                    used.1 as f32,
+                    1.0 / full.0 as f32,
+                    1.0 / full.1 as f32,
+                ]
+            }),
             irradiance: self.environment.irradiance.map(|c| c.extend(0.0).into()),
             light_position,
             light_color,
@@ -842,14 +1010,10 @@ impl Renderer {
         let pass = self.device.begin_render_pass(commands, &[], Some(&depth))?;
         commands.push_vertex_uniform_data(0, &data.light);
         self.bind_geometry(&pass);
-        self.draw_batches(&pass, &self.list.casters, Shading::Opaque, |_| {
-            &self.shared.shadow
-        });
+        self.draw_casters(&pass, Shading::Opaque, &self.shared.shadow);
         // The dithering pattern only blends into a tint with the wide filters.
         if self.settings.quality > Quality::Low {
-            self.draw_batches(&pass, &self.list.casters, Shading::Glass, |_| {
-                &self.shared.shadow_glass
-            });
+            self.draw_casters(&pass, Shading::Glass, &self.shared.shadow_glass);
         }
         self.device.end_render_pass(pass);
         Ok(())
@@ -861,12 +1025,13 @@ impl Renderer {
         data: &FrameData,
         targets: &OcclusionTargets,
     ) -> Result<()> {
-        self.count_pass(targets.size, 8);
+        self.count_pass(targets.size.used, 8);
         let color = color_target(&targets.prepass, LoadOp::CLEAR);
         let depth = depth_target(&targets.depth, StoreOp::DONT_CARE);
         let pass = self
             .device
             .begin_render_pass(commands, &[color], Some(&depth))?;
+        self.set_area(&pass, targets.size);
         commands.push_vertex_uniform_data(0, &data.camera);
         let rows = data.view.transpose();
         commands.push_fragment_uniform_data(
@@ -891,7 +1056,8 @@ impl Renderer {
         data: &FrameData,
         targets: &OcclusionTargets,
     ) -> Result<()> {
-        let texel = (1.0 / targets.size.0 as f32, 1.0 / targets.size.1 as f32);
+        let texel = targets.size.texel();
+        let area = targets.size.uniform();
         let uniforms = OcclusionUniforms {
             projection: [
                 data.tangent.0,
@@ -905,6 +1071,7 @@ impl Renderer {
                 targets.quality.slices as f32,
                 targets.quality.steps as f32,
             ],
+            area,
         };
         let [first, second] = &targets.occlusion;
         let nearest = &self.samplers.nearest;
@@ -915,6 +1082,7 @@ impl Renderer {
             &targets.prepass,
             nearest,
             first,
+            targets.size,
             LoadOp::DONT_CARE,
         )?;
         for (source, target, step) in [
@@ -923,6 +1091,7 @@ impl Renderer {
         ] {
             let uniforms = BlurUniforms {
                 blur: [step[0], step[1], 200.0, 0.0],
+                area,
             };
             let pipeline = &self.shared.occlusion_blur;
             self.filter_pass(
@@ -932,6 +1101,7 @@ impl Renderer {
                 source,
                 nearest,
                 target,
+                targets.size,
                 LoadOp::DONT_CARE,
             )?;
         }
@@ -944,9 +1114,10 @@ impl Renderer {
         data: &FrameData,
         targets: &Targets,
     ) -> Result<()> {
-        self.count_pass(targets.size, 4);
+        self.count_pass(targets.size.used, 4);
         let color = color_target(&targets.mask, LoadOp::CLEAR);
         let pass = self.device.begin_render_pass(commands, &[color], None)?;
+        self.set_area(&pass, targets.size);
         commands.push_vertex_uniform_data(0, &data.camera);
         self.bind_geometry(&pass);
         for shading in [Shading::Opaque, Shading::Glass] {
@@ -981,11 +1152,12 @@ impl Renderer {
             None => color_target(&targets.color, LoadOp::CLEAR),
         }
         .with_clear_color(clear);
-        self.count_pass(targets.size, texel_bytes(targets.kind.format));
+        self.count_pass(targets.size.used, texel_bytes(targets.kind.format));
         let depth = depth_target(&targets.depth, StoreOp::DONT_CARE);
         let pass = self
             .device
             .begin_render_pass(commands, &[color], Some(&depth))?;
+        self.set_area(&pass, targets.size);
         commands.push_vertex_uniform_data(0, &data.camera);
         commands.push_fragment_uniform_data(0, &data.frame);
 
@@ -1002,9 +1174,11 @@ impl Renderer {
             Some(Shading::Opaque),
             |b| &pipelines.solid[b.mirrored as usize],
         );
-        self.draw_materials(commands, &pass, &self.list.ghosts, None, |b| {
-            &pipelines.ghost_depth[b.mirrored as usize]
-        });
+        for shading in [Shading::Opaque, Shading::Glass] {
+            self.draw_batches(&pass, &self.list.ghosts, shading, |b| {
+                &pipelines.ghost_depth[b.mirrored as usize]
+            });
+        }
         self.draw_materials(commands, &pass, &self.list.ghosts, None, |b| {
             &pipelines.ghost[b.mirrored as usize]
         });
@@ -1053,15 +1227,15 @@ impl Renderer {
         targets: &Targets,
         exposure: f32,
     ) -> Result<()> {
-        let texel = |size: (u32, u32)| (1.0 / size.0 as f32, 1.0 / size.1 as f32);
         let linear = &self.samplers.linear;
-        let mut source: (&Texture2d, (u32, u32)) = (&targets.color, targets.size);
+        let mut source: (&Texture2d, Extent) = (&targets.color, targets.size);
         for (i, level) in targets.bloom.iter().enumerate() {
-            let (x, y) = texel(source.1);
+            let (x, y) = source.1.texel();
             // Only the first pass applies exposure and threshold.
             let exposure = if i == 0 { exposure.max(1e-4) } else { 0.0 };
             let uniforms = BloomUniforms {
                 bloom: [x, y, exposure, BLOOM_THRESHOLD],
+                area: source.1.uniform(),
             };
             let pipeline = &self.shared.bloom_down;
             self.filter_pass(
@@ -1071,15 +1245,17 @@ impl Renderer {
                 source.0,
                 linear,
                 &level.texture,
+                level.size,
                 LoadOp::DONT_CARE,
             )?;
             source = (&level.texture, level.size);
         }
         for pair in targets.bloom.windows(2).rev() {
             let [larger, smaller]: &[BloomLevel; 2] = pair.try_into().expect("windows of two");
-            let (x, y) = texel(smaller.size);
+            let (x, y) = smaller.size.texel();
             let uniforms = BloomUniforms {
                 bloom: [x, y, 0.9, 0.0],
+                area: smaller.size.uniform(),
             };
             let pipeline = &self.shared.bloom_up;
             self.filter_pass(
@@ -1089,6 +1265,7 @@ impl Renderer {
                 &smaller.texture,
                 linear,
                 &larger.texture,
+                larger.size,
                 LoadOp::LOAD,
             )?;
         }
@@ -1139,6 +1316,11 @@ impl Renderer {
                 if outlined { 1.0 } else { 0.0 },
                 0.0,
             ],
+            scene_area: targets.size.uniform(),
+            bloom_area: targets
+                .bloom
+                .first()
+                .map_or([1.0; 4], |level| level.size.uniform()),
         };
         commands.push_fragment_uniform_data(0, &uniforms);
         pass.bind_graphics_pipeline(&pipelines.post);
@@ -1177,7 +1359,8 @@ impl Renderer {
         Ok(())
     }
 
-    /// Runs a full screen shader with one input texture.
+    /// Runs a full screen shader with one input texture. `load` is for the used
+    /// part of the target.
     fn filter_pass<U>(
         &self,
         commands: &CommandBuffer,
@@ -1186,18 +1369,39 @@ impl Renderer {
         source: &Texture2d,
         sampler: &Sampler,
         target: &Texture2d,
+        area: Extent,
         load: LoadOp,
     ) -> Result<()> {
-        self.count_pass((target.width(), target.height()), 4);
+        self.count_pass(area.used, 4);
+        // Nothing is drawn to the rest of a target, and its memory may contain
+        // anything, even values that are no numbers. A filter at the border
+        // touches it, though with a weight of 0, which does not help then.
+        let load = if load == LoadOp::DONT_CARE && area.used != area.full {
+            LoadOp::CLEAR
+        } else {
+            load
+        };
         let pass = self
             .device
             .begin_render_pass(commands, &[color_target(target, load)], None)?;
+        self.set_area(&pass, area);
         commands.push_fragment_uniform_data(0, uniforms);
         pass.bind_graphics_pipeline(pipeline);
         pass.bind_fragment_samplers(0, &[binding(source, sampler)]);
         pass.draw_primitives(3, 1, 0, 0);
         self.device.end_render_pass(pass);
         Ok(())
+    }
+
+    /// Limits a pass to the used part of its target.
+    fn set_area(&self, pass: &RenderPass, extent: Extent) {
+        if extent.used != extent.full {
+            let (width, height) = extent.used;
+            self.device.set_viewport(
+                pass,
+                Viewport::new(0.0, 0.0, width as f32, height as f32, 0.0, 1.0),
+            );
+        }
     }
 
     fn bind_geometry(&self, pass: &RenderPass) {
@@ -1208,12 +1412,13 @@ impl Renderer {
         pass.bind_vertex_buffers(
             0,
             &[
-                BufferBinding::new().with_buffer(&self.meshes.vertices),
+                BufferBinding::new().with_buffer(&self.meshes.positions),
                 BufferBinding::new().with_buffer(instances),
+                BufferBinding::new().with_buffer(&self.meshes.surfaces),
             ],
         );
         let indices = BufferBinding::new().with_buffer(&self.meshes.indices);
-        pass.bind_index_buffer(&indices, IndexElementSize::_32BIT);
+        pass.bind_index_buffer(&indices, self.meshes.index_size);
     }
 
     fn bind_surface_maps(&self, pass: &RenderPass, targets: &Targets) {
@@ -1234,7 +1439,21 @@ impl Renderer {
         );
     }
 
-    /// Draws the sections with one kind of shading, without materials.
+    /// Draws all surfaces of one kind that throw a shadow.
+    fn draw_casters(&self, pass: &RenderPass, shading: Shading, pipeline: &GraphicsPipeline) {
+        let bytes = size_of::<PackedPosition>();
+        let casters = &self.list.casters;
+        self.draw_ranges(
+            pass,
+            casters,
+            bytes,
+            |_| pipeline,
+            |mesh| &mesh.shadow,
+            shading,
+        );
+    }
+
+    /// Draws the surfaces with one kind of shading, without materials.
     fn draw_batches<'a>(
         &'a self,
         pass: &RenderPass,
@@ -1242,7 +1461,34 @@ impl Renderer {
         shading: Shading,
         pipeline: impl Fn(&Batch) -> &'a GraphicsPipeline,
     ) {
-        self.for_each_section(pass, batches, Some(shading), pipeline, |_| {});
+        self.draw_ranges(
+            pass,
+            batches,
+            VERTEX_BYTES,
+            pipeline,
+            |mesh| &mesh.surfaces,
+            shading,
+        );
+    }
+
+    fn draw_ranges<'a>(
+        &'a self,
+        pass: &RenderPass,
+        batches: &[Batch],
+        vertex_bytes: usize,
+        pipeline: impl Fn(&Batch) -> &'a GraphicsPipeline,
+        ranges: impl Fn(&MeshInfo) -> &Ranges,
+        shading: Shading,
+    ) {
+        let mut bound = None;
+        for batch in batches {
+            let mesh = &self.meshes.meshes[batch.mesh as usize];
+            let range = ranges(mesh).get(shading);
+            if range.count > 0 {
+                bind_if_new(pass, &mut bound, pipeline(batch));
+                self.draw_range(pass, batch, mesh.vertex_offset, range, vertex_bytes);
+            }
+        }
     }
 
     /// Draws sections with their materials; all of them if `shading` is `None`.
@@ -1254,46 +1500,53 @@ impl Renderer {
         shading: Option<Shading>,
         pipeline: impl Fn(&Batch) -> &'a GraphicsPipeline,
     ) {
-        self.for_each_section(pass, batches, shading, pipeline, |material| {
-            commands.push_fragment_uniform_data(1, material);
-        });
-    }
-
-    fn for_each_section<'a>(
-        &'a self,
-        pass: &RenderPass,
-        batches: &[Batch],
-        shading: Option<Shading>,
-        pipeline: impl Fn(&Batch) -> &'a GraphicsPipeline,
-        mut before_draw: impl FnMut(&MaterialUniforms),
-    ) {
-        let mut bound: Option<*const GraphicsPipeline> = None;
-        let mut stats = self.stats.get();
+        let mut bound = None;
         for batch in batches {
-            let mesh: &MeshInfo = &self.meshes.meshes[batch.mesh as usize];
+            let mesh = &self.meshes.meshes[batch.mesh as usize];
             for section in mesh
                 .sections
                 .iter()
                 .filter(|s| shading.is_none_or(|wanted| s.shading == wanted))
             {
-                let pipeline = pipeline(batch);
-                if bound != Some(std::ptr::from_ref(pipeline)) {
-                    pass.bind_graphics_pipeline(pipeline);
-                    bound = Some(pipeline);
-                }
-                before_draw(&section.material);
-                stats.draw_calls += 1;
-                stats.triangles += u64::from(section.index_count / 3) * batch.count as u64;
-                pass.draw_indexed_primitives(
-                    section.index_count,
-                    batch.count,
-                    section.first_index,
-                    mesh.vertex_offset,
-                    batch.first,
-                );
+                bind_if_new(pass, &mut bound, pipeline(batch));
+                commands.push_fragment_uniform_data(1, &section.material);
+                self.draw_range(pass, batch, mesh.vertex_offset, section.range, VERTEX_BYTES);
             }
         }
+    }
+
+    fn draw_range(
+        &self,
+        pass: &RenderPass,
+        batch: &Batch,
+        vertex_offset: i32,
+        range: IndexRange,
+        vertex_bytes: usize,
+    ) {
+        let mut stats = self.stats.get();
+        let count = u64::from(batch.count);
+        stats.draw_calls += 1;
+        stats.triangles += u64::from(range.count / 3) * count;
+        stats.vertex_bytes += u64::from(range.vertices) * vertex_bytes as u64 * count;
         self.stats.set(stats);
+        pass.draw_indexed_primitives(
+            range.count,
+            batch.count,
+            range.first,
+            vertex_offset,
+            batch.first,
+        );
+    }
+}
+
+fn bind_if_new<'a>(
+    pass: &RenderPass,
+    bound: &mut Option<&'a GraphicsPipeline>,
+    pipeline: &'a GraphicsPipeline,
+) {
+    if !bound.is_some_and(|b| std::ptr::eq(b, pipeline)) {
+        pass.bind_graphics_pipeline(pipeline);
+        *bound = Some(pipeline);
     }
 }
 
@@ -1576,7 +1829,11 @@ fn atlas_update_pixels(update: &AtlasUpdate) -> Option<&[u8]> {
 mod tests {
     use super::*;
     use glam::{Vec2, vec3};
-    use pf_scene::{Camera, PointLight};
+    use pf_scene::assets::DirAssets;
+    use pf_scene::{
+        Camera, Instance, Material, MeshId, Overlay, Particle, ParticleKind, PointLight, Section,
+        Vertex,
+    };
 
     #[test]
     fn scissors_are_clipped_to_the_target() {
@@ -1627,5 +1884,179 @@ mod tests {
         let lights = strongest_lights(&scene, MAX_POINT_LIGHTS);
         assert_eq!(lights.len(), MAX_POINT_LIGHTS);
         assert!(lights.iter().all(|l| l.color.x >= 24.0));
+    }
+
+    /// A square metre facing the viewer.
+    fn plate() -> MeshData {
+        let corners = [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]];
+        MeshData {
+            vertices: corners
+                .map(|[x, y]| Vertex {
+                    position: [x, y, 0.0],
+                    normal: [0.0, 0.0, 1.0],
+                    tangent: [1.0, 0.0, 0.0, 1.0],
+                    uv: [x, -y],
+                    color: [255; 4],
+                })
+                .to_vec(),
+            indices: vec![0, 1, 2, 0, 2, 3],
+            sections: vec![Section {
+                material: Material::default(),
+                first_index: 0,
+                index_count: 6,
+            }],
+            coarse: None,
+        }
+    }
+
+    /// Draws the main view into an image like into the window.
+    fn draw(renderer: &mut Renderer, scene: &Scene) -> (FrameStats, Vec<u8>) {
+        let size = (200, 120);
+        let format = TextureFormat::R8g8b8a8Unorm;
+        let usage = TextureUsage::COLOR_TARGET | TextureUsage::SAMPLER;
+        let single = SampleCount::NoMultiSampling;
+        let image = texture_2d(&renderer.device, size, format, usage, 1, single).unwrap();
+        let output = Output {
+            texture: &image,
+            size,
+            viewport: (0, 0),
+            format,
+            load: LoadOp::DONT_CARE,
+            keep_alpha: false,
+        };
+        let commands = renderer.device.acquire_command_buffer().unwrap();
+        renderer
+            .draw_main_view(&commands, scene, &UiFrame::default(), &output)
+            .unwrap();
+        let pixels = raw::download_rgba8(&renderer.device, commands, &image).unwrap();
+        (renderer.stats(), pixels)
+    }
+
+    /// The only test here that needs a GPU, because SDL stays on one thread.
+    /// Passes without checking anything on machines without one.
+    #[test]
+    fn unchanged_passes_are_not_repeated() {
+        sdl3::hint::set("SDL_VIDEO_DRIVER", "offscreen");
+        let Ok(video) = sdl3::init().and_then(|sdl| sdl.video()) else {
+            eprintln!("skipped: SDL does not start");
+            return;
+        };
+        let assets = DirAssets::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets"));
+        let settings = Settings {
+            quality: Quality::Low,
+            vsync: false,
+            render_scale: 1.0,
+        };
+        let mut renderer = match Renderer::headless(&video, &assets, &[plate()], settings) {
+            Ok(renderer) => renderer,
+            Err(error) if format!("{error:#}").contains("no usable GPU") => {
+                eprintln!("skipped: {error:#}");
+                return;
+            }
+            Err(error) => panic!("{error:#}"),
+        };
+        let medium = Settings {
+            quality: Quality::Medium,
+            ..settings
+        };
+        renderer.set_settings(medium, &assets).unwrap();
+
+        let mut scene = Scene::new(Camera::facing(Vec2::ZERO, 4.0, 0.5));
+        let wall =
+            Mat4::from_translation(vec3(0.0, 0.0, WALL_Z)) * Mat4::from_scale(Vec3::splat(9.0));
+        scene.instances = vec![
+            Instance::new(MeshId(0), wall),
+            Instance::new(MeshId(0), Mat4::IDENTITY),
+        ];
+        let (first, picture) = draw(&mut renderer, &scene);
+        // Shadow, prepass, three times occlusion, scene, bloom and output.
+        assert!(first.passes > 8, "{first:?}");
+
+        // What changes, and which passes may be left out then: the shadow map
+        // and the four for the occlusion.
+        type Change = fn(&mut Scene);
+        let changes: [(&str, Change, u32); 7] = [
+            ("nothing", |_| {}, first.passes - 1),
+            ("colour", |s| s.instances[1].tint = vec3(1.0, 0.2, 0.1), 5),
+            ("place", |s| s.instances[1].transform.w_axis.x = 0.7, 0),
+            (
+                "light",
+                |s| {
+                    s.lights.push(PointLight {
+                        position: vec3(0.0, 1.0, 0.5),
+                        color: Vec3::ONE,
+                        radius: 3.0,
+                    })
+                },
+                5,
+            ),
+            ("camera", |s| s.camera.eye.x = 0.4, 1),
+            ("sun", |s| s.sun.direction.x += 0.3, 4),
+            (
+                "sprites",
+                |s| {
+                    s.particles.push(Particle {
+                        kind: ParticleKind::Spark,
+                        position: vec3(-0.8, 0.0, 0.2),
+                        velocity: Vec3::X,
+                        size: 0.5,
+                        rotation: 0.0,
+                        color: glam::Vec4::ONE,
+                        seed: 0.5,
+                    })
+                },
+                5,
+            ),
+        ];
+        let mut last = picture;
+        for (name, change, skipped) in changes {
+            change(&mut scene);
+            let (stats, picture) = draw(&mut renderer, &scene);
+            assert_eq!(stats.passes, first.passes - skipped, "{name}");
+            assert_eq!(picture == last, name == "nothing", "{name}");
+            // From scratch it looks the same.
+            renderer.drawn = None;
+            let (stats, expected) = draw(&mut renderer, &scene);
+            assert_eq!(stats.passes, first.passes, "{name}");
+            assert!(picture == expected, "{name} was drawn wrongly");
+            last = picture;
+        }
+
+        // Sprites move even if nothing else does.
+        assert_eq!(draw(&mut renderer, &scene).0.passes, first.passes - 5);
+        scene.particles.clear();
+        scene.instances[1].overlay = Overlay::Selected;
+        let (stats, outlined) = draw(&mut renderer, &scene);
+        assert_eq!(stats.passes, first.passes - 5 + 1);
+        let (stats, again) = draw(&mut renderer, &scene);
+        assert_eq!((stats.passes, stats.draw_calls), (1, 0));
+        assert!(outlined == again);
+
+        // Icons and pictures use the same shadow map.
+        renderer.render_picture(0, &scene).unwrap();
+        assert_eq!(draw(&mut renderer, &scene).0.passes, first.passes + 1);
+
+        // A smaller part of the targets shows the same, only softer.
+        let full = last;
+        scene.instances[1].overlay = Overlay::None;
+        let (_, full_again) = draw(&mut renderer, &scene);
+        assert_ne!(full, full_again, "the particle is gone");
+        renderer.set_dynamic_scale(0.7);
+        let (small, picture) = draw(&mut renderer, &scene);
+        assert_eq!(small.passes, first.passes - 1, "only the shadow map stays");
+        assert!(small.written_bytes < first.written_bytes * 4 / 5);
+        let error: u64 = picture
+            .iter()
+            .zip(&full_again)
+            .map(|(a, b)| u64::from(a.abs_diff(*b)))
+            .sum();
+        let error = error as f32 / picture.len() as f32;
+        assert!(error < 2.0, "off by {error} on average");
+        for (wanted, expected) in [(0.0, 0.6), (f32::NAN, 1.0), (3.0, 1.0)] {
+            renderer.set_dynamic_scale(wanted);
+            assert_eq!(renderer.dynamic_scale, expected);
+        }
+        let (_, picture) = draw(&mut renderer, &scene);
+        assert!(picture == full_again);
     }
 }

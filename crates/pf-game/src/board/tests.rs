@@ -8,6 +8,7 @@ struct Hand {
     ui: Ui,
     board: Board,
     input: Input,
+    shift: bool,
 }
 
 struct Fixed(Vec<u32>);
@@ -34,6 +35,7 @@ impl Hand {
             ui: Ui::new(Fonts::load(&GameAssets).unwrap()),
             board,
             input: Input::default(),
+            shift: false,
         }
     }
 
@@ -42,6 +44,7 @@ impl Hand {
         let frame = Frame {
             ui: self.input.clone(),
             pinch: 1.0,
+            shift: self.shift,
             ..Frame::default()
         };
         let events = self.board.update(&self.ui, &frame, rules);
@@ -98,6 +101,55 @@ fn a_part_is_dragged_and_brought_back() {
     assert_eq!(hand.board.machine.parts[0].pos, vec2(5.0, 0.4));
     assert!(hand.board.redo());
     assert_eq!(hand.board.machine.parts[0], part);
+}
+
+#[test]
+fn a_sloppy_drop_finds_the_place_next_to_it() {
+    for touch in [false, true] {
+        let floor = Placed::new(1, PartKind::WoodPlank, 9.0, 3.875);
+        let mut hand = Hand::new(vec![floor, crate_at(2, 5.0, 0.4)]);
+        (hand.input.is_touch, hand.input.dt) = (touch, 1.0 / 60.0);
+        hand.board.arm(Some(PartKind::Candle));
+        // A little inside the plank.
+        let events = hand.drag(vec2(8.9, 4.2), vec2(9.05, 4.2), &Free);
+        assert!(
+            events.contains(&BoardEvent::Placed(PartKind::Candle)),
+            "{events:?}"
+        );
+        let bottom = edit::bounds(&hand.board.machine.parts[2]).0.y;
+        assert!((bottom - 4.0).abs() < 2e-3 || touch, "{bottom}");
+        // A crate against another one, with a corner in it.
+        hand.board.machine.parts.push(crate_at(9, 2.0, 0.4));
+        hand.drag(vec2(2.0, 0.4), vec2(4.45, 0.4), &Free);
+        let moved = hand.board.machine.part(PartId(9)).unwrap();
+        assert_eq!(hand.board.check(moved), Ok(()), "{moved:?}");
+        assert!(
+            touch || moved.pos.distance(vec2(4.2, 0.4)) < 0.3,
+            "{moved:?}"
+        );
+        assert!(moved.pos.x > 3.9, "{moved:?}");
+    }
+}
+
+#[test]
+fn authors_keep_a_part_on_the_grid_with_shift() {
+    let crates = vec![crate_at(1, 5.0, 0.4), crate_at(2, 9.0, 5.0)];
+    for shift in [false, true] {
+        let mut hand = Hand::new(crates.clone());
+        hand.shift = shift;
+        hand.drag(vec2(9.0, 5.0), vec2(5.0, 1.42), &Author);
+        let bottom = edit::bounds(&hand.board.machine.parts[1]).0.y;
+        let wanted = if shift { 1.0 } else { 0.8 };
+        assert!((bottom - wanted).abs() < 2e-3, "{bottom}");
+    }
+    // A gap of a whole step stays without it, also for a finger.
+    for touch in [false, true] {
+        let mut hand = Hand::new(crates.clone());
+        hand.input.is_touch = touch;
+        hand.drag(vec2(9.0, 5.0), vec2(5.0, 1.65), &Author);
+        let bottom = edit::bounds(&hand.board.machine.parts[1]).0.y;
+        assert!(bottom > 1.2, "{bottom}");
+    }
 }
 
 #[test]

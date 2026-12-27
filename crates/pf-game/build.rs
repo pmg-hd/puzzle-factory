@@ -62,10 +62,18 @@ fn main() {
         let root = workspace.join(folder);
         walk(&root, &root, prefix, &mut files);
     }
+    // Phones read other textures than desktop graphics cards, and Direct3D
+    // shaders are dead weight there.
+    let foreign = |name: &str| {
+        if target_os == "android" {
+            [".dxil", ".jpg", ".png"].iter().any(|e| name.ends_with(e))
+        } else {
+            name.starts_with("astc/")
+        }
+    };
     files.retain(|(name, _)| {
         let hidden = name.rsplit('/').next().is_some_and(|n| n.starts_with('.'));
-        // Direct3D shaders are dead weight on a phone, Markdown everywhere.
-        !hidden && !name.ends_with(".md") && !(target_os == "android" && name.ends_with(".dxil"))
+        !hidden && !name.ends_with(".md") && !foreign(name)
     });
     files.sort();
     let out = PathBuf::from(env::var("OUT_DIR").unwrap()).join("embedded.rs");

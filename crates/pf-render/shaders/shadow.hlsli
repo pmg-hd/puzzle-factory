@@ -16,14 +16,16 @@ static const float FAR_SHADOW = 0.8;
 #if PF_QUALITY >= 2
 static const int BLOCKER_TAPS = 16;
 static const int FILTER_TAPS = 32;
+#define PF_TAPS
 #else
 static const int BLOCKER_TAPS = 8;
 static const int FILTER_TAPS = 14;
+#define PF_TAPS [unroll]
 #endif
 
-float sample_shadow(float2 uv, float depth)
+real sample_shadow(float2 uv, float depth)
 {
-    return shadow_map.SampleCmpLevelZero(shadow_map_sampler, uv, depth);
+    return real(shadow_map.SampleCmpLevelZero(shadow_map_sampler, uv, depth));
 }
 
 // `normal` is the unperturbed surface normal. Filter taps are compared with
@@ -73,12 +75,15 @@ float sun_shadow(float3 position, float3 normal, float2 pixel)
     lit = lerp(1.0, lit / 144.0, 0.3 + 0.7 * FAR_SHADOW);
 #else
     float rotation = gradient_noise(pixel) * 2.0 * PI;
+    float2 turn;
+    sincos(rotation, turn.y, turn.x);
     float search = MAX_PENUMBRA * metres_to_uv;
     float blockers = 0.0;
     float blocker_depth = 0.0;
-    for (int i = 0; i < BLOCKER_TAPS; ++i)
+    // Unrolled, the compiler calculates all points in advance.
+    PF_TAPS for (int i = 0; i < BLOCKER_TAPS; ++i)
     {
-        float2 offset = vogel_disc(i, BLOCKER_TAPS, rotation) * search;
+        float2 offset = turned(vogel_disc(i, BLOCKER_TAPS, 0.0), turn) * search;
         float d = shadow_depth.SampleLevel(shadow_depth_sampler, p.xy + offset, 0).r;
         // Blockers further out than the light can reach at their height do not count.
         float height = (receiver + dot(offset, plane) - d) * shadow_size.z;
@@ -98,9 +103,9 @@ float sun_shadow(float3 position, float3 normal, float2 pixel)
 #endif
     float radius = penumbra * metres_to_uv;
     float lit = 0.0;
-    for (int j = 0; j < FILTER_TAPS; ++j)
+    PF_TAPS for (int j = 0; j < FILTER_TAPS; ++j)
     {
-        float2 offset = vogel_disc(j, FILTER_TAPS, rotation) * radius;
+        float2 offset = turned(vogel_disc(j, FILTER_TAPS, 0.0), turn) * radius;
         lit += sample_shadow(p.xy + offset, receiver + dot(offset, plane));
     }
     lit = lerp(1.0, lit / float(FILTER_TAPS), strength);

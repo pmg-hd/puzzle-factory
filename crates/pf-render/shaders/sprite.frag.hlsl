@@ -11,7 +11,7 @@ float soft_edge(float2 pixel, float4 position, float range)
     float wall = saturate((position.z - environment.w) / range);
     if (screen.z < 0.5)
         return wall;
-    float depth = scene_depth.SampleLevel(scene_depth_sampler, pixel * screen.xy, 0).x;
+    float depth = scene_depth.SampleLevel(scene_depth_sampler, pixel * screen.xy * half_view.xy * half_view.zw, 0).x;
     // Zero marks pixels without any solid surface.
     if (depth <= 0.0)
         return 1.0;
@@ -20,7 +20,7 @@ float soft_edge(float2 pixel, float4 position, float range)
 
 float3 lit(float3 normal, float3 position)
 {
-    float3 light = ambient_diffuse(normal);
+    float3 light = ambient_diffuse(real3(normal));
     light += sun_color.rgb * (saturate(dot(normal, sun_direction.xyz) * 0.7 + 0.3) / PI);
     int count = int(environment.z);
     for (int i = 0; i < count; ++i)
@@ -36,6 +36,9 @@ float4 smoke(SpriteVaryings input, float seed)
 {
     float2 uv = input.uv;
     float r2 = dot(uv, uv);
+    // The corners of the quad, a fifth of it, are always empty.
+    if (r2 >= 1.0)
+        return 0.0;
     float time = camera_position.w;
     float2 p = uv * 1.3 + seed * float2(37.0, 91.0);
     float2 warp = float2(fbm(p + float2(0.0, -time * 0.25)), fbm(p + float2(5.2, 1.3 - time * 0.2)));
@@ -95,6 +98,8 @@ float4 fireball(SpriteVaryings input, float seed)
 {
     float2 uv = input.uv;
     float r2 = dot(uv, uv);
+    if (r2 >= 1.0)
+        return 0.0;
     float time = camera_position.w;
     float life = input.color.a;
     float2 p = uv * 1.5 + seed * float2(41.0, 77.0);

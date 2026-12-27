@@ -9,6 +9,9 @@ entry() { readelf --dyn-syms -W "$tmp/lib/$abi/$1" | grep -Eq "GLOBAL .* $2(@|$)
 abi=$2
 entry libSDL3.so JNI_OnLoad
 entry libmain.so SDL_main
+# What MainActivity calls: a missing one only shows when the game starts.
+entry libmain.so Java_com_puzzlefactory_game_MainActivity_phoneChanged
+entry libmain.so Java_com_puzzlefactory_game_MainActivity_beat
 readelf -d "$tmp/lib/$abi/libmain.so" | grep -q 'NEEDED.*libSDL3.so' || fail "libmain.so does not link libSDL3.so"
 for so in "$tmp/lib/$abi"/*.so; do
     for align in $(readelf -lW "$so" | awk '/LOAD/ { print $NF }'); do

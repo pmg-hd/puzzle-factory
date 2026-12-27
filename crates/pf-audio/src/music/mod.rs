@@ -3,6 +3,7 @@
 pub mod arrange;
 pub mod director;
 pub mod notation;
+pub mod pack;
 pub mod render;
 pub mod resample;
 mod room;

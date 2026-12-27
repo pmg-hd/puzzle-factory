@@ -67,7 +67,7 @@ pub enum UiTexture {
 
 /// An instanced, optionally rounded and rotated rectangle.
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct UiQuad {
     /// `x, y, width, height` before rotation.
     pub rect: [f32; 4],
@@ -102,7 +102,7 @@ pub struct ClipRect {
 }
 
 /// Consecutive quads sharing a scissor.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UiBatch {
     /// `None` means the whole target.
     pub clip: Option<ClipRect>,

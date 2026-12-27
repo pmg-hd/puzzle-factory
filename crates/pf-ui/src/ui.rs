@@ -252,6 +252,9 @@ pub struct Ui {
     pub(crate) toast_top: f32,
     pub(crate) tooltip: Option<Tooltip>,
     output: UiFrame,
+    /// The output of the frame before.
+    previous: UiFrame,
+    changed: bool,
 }
 
 impl Ui {
@@ -310,6 +313,8 @@ impl Ui {
             toast_top: 0.0,
             tooltip: None,
             output: UiFrame::default(),
+            previous: UiFrame::default(),
+            changed: true,
         }
     }
 
@@ -406,8 +411,18 @@ impl Ui {
         }
         self.focus_seen = false;
         self.input.keys.clear();
+        std::mem::swap(&mut self.output, &mut self.previous);
         self.paint.finish(&mut self.output);
+        let (new, old) = (&self.output, &self.previous);
+        self.changed =
+            !new.atlas_updates.is_empty() || new.batches != old.batches || new.quads != old.quads;
         &self.output
+    }
+
+    /// Whether the last [`Ui::end`] returned something else than the one before.
+    /// If not, there is no need to draw it again.
+    pub fn has_changed(&self) -> bool {
+        self.changed
     }
 
     /// What the last [`Ui::end`] returned.
@@ -1068,6 +1083,21 @@ mod tests {
 
     fn button(d: &mut Driver) -> Response {
         d.frame(|ui| Button::secondary("Go").show(ui, BUTTON))
+    }
+
+    #[test]
+    fn a_picture_that_stays_the_same_counts_as_unchanged() {
+        let mut d = Driver::new(false);
+        // Until the letters are uploaded and the button has faded in.
+        for _ in 0..60 {
+            button(&mut d);
+        }
+        button(&mut d);
+        assert!(!d.ui.has_changed());
+        d.frame(|ui| Button::secondary("No").show(ui, BUTTON));
+        assert!(d.ui.has_changed());
+        d.frame(|_| ());
+        assert!(d.ui.has_changed());
     }
 
     #[test]

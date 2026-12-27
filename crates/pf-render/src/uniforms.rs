@@ -17,7 +17,7 @@ pub struct VertexUniforms {
 
 /// `FrameUniforms` in `frame.hlsli`.
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct FrameUniforms {
     pub camera_position: Float4,
     pub camera_forward: Float4,
@@ -27,6 +27,7 @@ pub struct FrameUniforms {
     pub shadow_size: Float4,
     pub environment: Float4,
     pub screen: Float4,
+    pub half_view: Float4,
     pub irradiance: [Float4; 9],
     pub light_position: [Float4; MAX_POINT_LIGHTS],
     pub light_color: [Float4; MAX_POINT_LIGHTS],
@@ -75,6 +76,7 @@ pub struct PrepassUniforms {
 pub struct OcclusionUniforms {
     pub projection: Float4,
     pub target: Float4,
+    pub area: Float4,
 }
 
 /// `BlurUniforms` in `occlusion_blur.frag.hlsl`.
@@ -82,6 +84,7 @@ pub struct OcclusionUniforms {
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub struct BlurUniforms {
     pub blur: Float4,
+    pub area: Float4,
 }
 
 /// `BloomUniforms` in `bloom_down.frag.hlsl` and `bloom_up.frag.hlsl`.
@@ -89,6 +92,7 @@ pub struct BlurUniforms {
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub struct BloomUniforms {
     pub bloom: Float4,
+    pub area: Float4,
 }
 
 /// `PostUniforms` in `post.frag.hlsl`.
@@ -98,6 +102,8 @@ pub struct PostUniforms {
     pub background: Float4,
     pub grading: Float4,
     pub outline: Float4,
+    pub scene_area: Float4,
+    pub bloom_area: Float4,
 }
 
 /// `UiUniforms` in `ui.vert.hlsl`.

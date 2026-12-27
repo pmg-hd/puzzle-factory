@@ -381,6 +381,12 @@ impl AudioHandle {
         self.orders.expect(theme);
     }
 
+    /// Frees the music that is not playing, because the system is short of
+    /// memory. Themes take a moment again when they are needed.
+    pub fn free_memory(&self) {
+        self.orders.trim();
+    }
+
     /// Plays a musical cue on the next beat, or a plain sound if there is no
     /// music at the moment.
     pub fn stinger(&self, stinger: Stinger) {

@@ -81,24 +81,33 @@ impl Stage {
         ((x - middle) / half.max(1.0) * 0.6).clamp(-0.8, 0.8)
     }
 
-    /// The scene as the board shows it.
-    pub fn scene(&self, models: &Models) -> Scene {
+    /// Whether the player watches something happen, rather than building.
+    pub fn is_lively(&self) -> bool {
+        self.run.is_some() || !self.effects.is_idle()
+    }
+
+    /// Writes the scene as the board shows it to `scene`.
+    pub fn scene(&self, models: &Models, scene: &mut Scene) {
         let camera = &self.board.camera;
         let shadows = camera.shadow_area();
-        self.scene_from(
-            models,
-            camera.scene_camera(self.effects.shake_offset()),
-            shadows,
-        )
+        let view = camera.scene_camera(self.effects.shake_offset());
+        self.scene_from(models, view, shadows, scene);
     }
 
     /// The scene from any other camera. `shadows` is the centre and size of
     /// the area that needs them.
-    pub fn scene_from(&self, models: &Models, camera: Camera, shadows: (Vec2, Vec2)) -> Scene {
-        let mut scene = Scene::new(camera);
-        apply_theme_lighting(self.board.room.theme, &mut scene);
+    pub fn scene_from(
+        &self,
+        models: &Models,
+        camera: Camera,
+        shadows: (Vec2, Vec2),
+        scene: &mut Scene,
+    ) {
+        scene.clear();
+        scene.camera = camera;
+        apply_theme_lighting(self.board.room.theme, scene);
         (scene.shadow_center, scene.shadow_extent) = shadows;
-        let mut out = Emit::new(&mut scene, self.clock);
+        let mut out = Emit::new(scene, self.clock);
         models.emit_room(&self.board.room, &self.occupied, &mut out);
         match &self.run {
             Some(run) => {
@@ -114,7 +123,6 @@ impl Stage {
                 self.effects.emit(&mut out);
             }
         }
-        scene
     }
 }
 
