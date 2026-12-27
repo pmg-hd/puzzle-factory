@@ -205,9 +205,9 @@ pub fn plan(wanted: f32, display: Display) -> Plan {
 }
 
 /// Seconds that a frame may take when everything goes well.
-pub fn expected(wanted: f32, refresh: f32) -> f32 {
+pub fn expected(plan: Plan, refresh: f32) -> f32 {
     let refresh = if refresh > 0.0 { refresh } else { 60.0 };
-    1.0 / wanted.min(refresh).max(1.0)
+    (plan.step as f32).max(1.0 / refresh)
 }
 
 /// A moment at which the display took over a picture, and the time between two.
@@ -555,6 +555,22 @@ mod tests {
         beat_heard(Duration::ZERO, f64::NAN);
         beat_heard(Duration::ZERO, 0.0);
         assert!(wants_beat());
-        assert!(expected(f32::INFINITY, 0.0) > 0.0);
+    }
+
+    #[test]
+    fn a_slower_pace_that_fits_the_display_is_expected() {
+        let time = |wanted, refresh| {
+            let display = Display {
+                refresh,
+                vsync: true,
+            };
+            expected(plan(wanted, display), refresh)
+        };
+        // Else the game would take its own limit for a slow GPU.
+        assert!((time(30.0, 165.0) - 6.0 / 165.0).abs() < 1e-5);
+        assert!((time(60.0, 165.0) - 3.0 / 165.0).abs() < 1e-5);
+        assert!((time(60.0, 60.0) - 1.0 / 60.0).abs() < 1e-5);
+        assert!((time(f32::INFINITY, 144.0) - 1.0 / 144.0).abs() < 1e-5);
+        assert!((time(f32::INFINITY, 0.0) - 1.0 / 60.0).abs() < 1e-5);
     }
 }

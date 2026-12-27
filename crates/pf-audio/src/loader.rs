@@ -138,7 +138,9 @@ pub fn run(files: Files, shared: &Shared, orders: &Orders) {
             let outdated = || {
                 let wishes = lock(&orders.wishes);
                 let wanted = wishes.theme;
-                wishes.quit || (wanted != Some(theme) && (deliver || wanted != delivered))
+                wishes.quit
+                    || (!deliver && wishes.trim)
+                    || (wanted != Some(theme) && (deliver || wanted != delivered))
             };
             match render_theme(theme, &outdated) {
                 Ok(Some(audio)) => {

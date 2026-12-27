@@ -473,3 +473,35 @@ fn every_kind_of_part_and_goal_appears() {
     assert!(missing.is_empty(), "never used: {missing:?}");
     assert_eq!(goals.len(), 5, "{goals:?}");
 }
+
+/// The magnet may only lead to places where the game would let the part stay,
+/// also near the floor and among other parts.
+#[test]
+fn dropped_parts_end_up_where_they_are_allowed() {
+    check_levels(|_, _, level, _| {
+        let room = &level.room;
+        let mut problems = Vec::new();
+        let kinds = level.stock.iter().filter_map(|stock| match stock.item {
+            StockKind::Part(kind) => Some(kind),
+            StockKind::Link(_) => None,
+        });
+        for (kind, flip) in kinds.flat_map(|kind| [(kind, false), (kind, true)]) {
+            let columns = (room.width / 0.17) as i32;
+            for (x, y) in (0..columns).flat_map(|x| (-2..7).map(move |y| (x, y))) {
+                let (x, y) = (x as f32 * 0.17, y as f32 * 0.23);
+                let mut part = Placed::new(9000, kind, x, y);
+                part.flip = flip;
+                for reach in [edit::MAGNET, edit::MAGNET_TOUCH] {
+                    let place = edit::settle(&level.machine, room, &part, None, reach, |_| true);
+                    let Some(pos) = place else { continue };
+                    let there = Placed { pos, ..part };
+                    if let Err(problem) = edit::can_place(&level.machine, &there, room) {
+                        problems.push(format!("{} goes to {pos}: {problem:?}", kind.def().id));
+                    }
+                }
+            }
+        }
+        problems.truncate(5);
+        problems
+    });
+}

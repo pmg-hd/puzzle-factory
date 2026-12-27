@@ -542,7 +542,11 @@ impl Renderer {
             }
         };
         // An acquired image must be submitted even if recording failed.
-        commands.submit()?;
+        if let Err(error) = commands.submit() {
+            // Nothing that was recorded reached the GPU.
+            self.drawn = None;
+            return Err(error.into());
+        }
         result
     }
 

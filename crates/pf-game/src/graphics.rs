@@ -152,6 +152,8 @@ impl Automatic {
     pub fn pause(&mut self) {
         (self.slow, self.pause) = (0.0, PAUSE);
         self.resolution.start_over();
+        // What comes next may take longer or shorter for other reasons.
+        self.resolution.before = None;
     }
 
     /// Forgets about the resolution, when the player takes over.
@@ -208,8 +210,9 @@ const SPANS: u32 = 2;
 /// Seconds without a slow span before more is tried, at first and at most. It
 /// doubles whenever that was too much.
 const TRY_AFTER: (f32, f32) = (4.0, 120.0);
-/// Fewer pixels helped if they made frames this much faster.
-const HELPED: f32 = 0.92;
+/// Fewer pixels helped if frames became faster by this part of the share of
+/// pixels saved.
+const HELPS: f32 = 0.125;
 /// Seconds until a lower resolution is tried again when it did not help.
 const USELESS_FOR: f32 = 60.0;
 
@@ -227,8 +230,9 @@ struct Resolution {
     try_after: f32,
     /// Whether the last change was an increase.
     trying: bool,
-    /// Mean length of a frame before the resolution was lowered from 1.
-    full: f32,
+    /// Mean length of a frame and resolution before it was lowered, until frames
+    /// are fast enough or another scene begins.
+    before: Option<(f32, f32)>,
     /// Seconds in which nothing is lowered, because it did not help.
     useless: f32,
 }
@@ -242,7 +246,7 @@ impl Default for Resolution {
             good: 0.0,
             try_after: TRY_AFTER.0,
             trying: false,
-            full: 0.0,
+            before: None,
             useless: 0.0,
         }
     }
@@ -282,6 +286,7 @@ impl Resolution {
             }
         } else {
             self.slow = 0;
+            self.before = None;
             if mean <= FAST_ENOUGH * wanted && !frame.is_easy {
                 self.good += time;
             }
@@ -297,13 +302,14 @@ impl Resolution {
         if std::mem::take(&mut self.trying) {
             self.try_after = (2.0 * self.try_after).min(TRY_AFTER.1);
         }
-        if self.scale >= 1.0 {
-            self.full = mean;
-        } else if self.scale <= lowest + 1e-3 {
-            if mean > HELPED * self.full {
+        let (before, scale) = *self.before.get_or_insert((mean, self.scale));
+        if self.scale <= lowest + 1e-3 {
+            let saved = 1.0 - (self.scale / scale).powi(2);
+            if saved > 0.0 && mean > (1.0 - HELPS * saved) * before {
                 // The picture got worse for nothing.
                 self.set(1.0);
                 self.useless = USELESS_FOR;
+                self.before = None;
             }
             return;
         }
@@ -473,6 +479,23 @@ mod tests {
         let more = adapt(&mut automatic, 40.0, 24.0e-3, 0.5e-3);
         assert_eq!(more, [1.0]);
         assert_eq!(automatic.level(), Level::Low);
+    }
+
+    #[test]
+    fn a_heavy_scene_is_not_compared_with_a_light_one() {
+        for heavy in [(8.0e-3, 34.0e-3), (12.0e-3, 18.0e-3)] {
+            for is_paused in [false, true] {
+                let mut automatic = at(Level::Medium, true);
+                adapt(&mut automatic, 30.0, 3.0e-3, 17.0e-3);
+                assert!(automatic.scale() < 1.0);
+                if is_paused {
+                    automatic.pause();
+                }
+                adapt(&mut automatic, 60.0, heavy.0, heavy.1);
+                assert_eq!(automatic.level(), Level::Medium);
+                assert!(automatic.scale() < 0.7, "{}", automatic.scale());
+            }
+        }
     }
 
     #[test]

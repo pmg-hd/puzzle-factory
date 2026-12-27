@@ -603,7 +603,7 @@ fn windowed(options: &Options) -> Result<()> {
         let time = FrameTime {
             whole: dt,
             other: busy,
-            expected: pace::expected(wanted, display.refresh),
+            expected: pace::expected(plan, display.refresh),
             is_easy,
         };
         if undrawn || !focused && !ANDROID {

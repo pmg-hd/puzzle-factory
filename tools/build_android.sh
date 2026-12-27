@@ -20,7 +20,8 @@ for abi in "$@"; do
         *) echo "unknown abi: $abi" >&2; exit 1 ;;
     esac
     rustup target add $triple >/dev/null
-    cargo ndk -t "$abi" -P 26 -o "$libs" build --release --locked -p pf-game --lib
+    # Only the library that Android loads: with an rlib beside it, cargo leaves out link-time optimisation without a word.
+    cargo ndk -t "$abi" -P 26 -o "$libs" rustc --release --locked -p pf-game --lib --crate-type cdylib
     sdl=$(find "$CARGO_TARGET_DIR/$triple/release" -name libSDL3.so -printf '%T@ %p\n' | sort -n | tail -1 | cut -d' ' -f2-)
     cp "$sdl" "$libs/$abi/"
 done

@@ -17,7 +17,7 @@
       { "id": 1, "kind": "brick_wall", "pos": [7, 0.25], "length": 4 },
       { "id": 2, "kind": "seesaw", "pos": [7, 1] },
       { "id": 3, "kind": "basketball", "pos": [5.5, 1.6] },
-      { "id": 4, "kind": "brick_wall", "pos": [9.5, 3], "angle": 90, "length": 6 }
+      { "id": 50, "kind": "brick_wall", "pos": [9.5, 3], "angle": 90, "length": 6 }
     ]
   },
   "stock": [

@@ -677,7 +677,8 @@ impl<'a> Surroundings<'a> {
 
     fn is_free(&self, pos: Vec2) -> bool {
         fits_room(&Placed { pos, ..self.part }, self.room)
-            && self.hit(pos, TOUCH_TOLERANCE).is_none()
+            // A little stricter than `can_place`, which rounds differently.
+            && self.hit(pos, TOUCH_TOLERANCE - CONTACT).is_none()
     }
 
     /// How far the part can slide before it touches something, if that is no
@@ -712,7 +713,9 @@ impl<'a> Surroundings<'a> {
         if plank && !is_level(&self.part) || !plank && (!stands(self.part.kind) || self.hangs) {
             return None;
         }
-        if let Some((gap, below)) = self.slide(pos, Vec2::NEG_Y, self.reach) {
+        let floor = bounds(&Placed { pos, ..self.part }).0.y;
+        // Things beyond the floor hold nothing.
+        if let Some((gap, below)) = self.slide(pos, Vec2::NEG_Y, self.reach.min(floor)) {
             let holds = if plank {
                 // Planks a step above each other are stairs.
                 is_plank(below.placed.kind) && is_level(&below.placed) && gap < GRID - NARROW
@@ -721,7 +724,6 @@ impl<'a> Surroundings<'a> {
             };
             return holds.then_some(gap);
         }
-        let floor = bounds(&Placed { pos, ..self.part }).0.y;
         (!plank && floor <= self.reach).then_some(floor)
     }
 
