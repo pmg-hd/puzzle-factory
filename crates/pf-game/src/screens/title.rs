@@ -293,6 +293,10 @@ impl Screen for Title {
         true
     }
 
+    fn is_at_work(&self) -> bool {
+        true
+    }
+
     fn scene(&self, models: &Models, aspect: f32, scene: &mut Scene) -> bool {
         let room = &self.level.room;
         let size = vec2(room.width, room.height);

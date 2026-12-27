@@ -3,6 +3,8 @@
 pub mod bin;
 pub mod credits;
 pub mod editor;
+pub mod ending;
+mod flourish;
 pub mod import;
 mod intro;
 pub mod levels;
@@ -11,9 +13,12 @@ pub mod my_levels;
 pub mod notices;
 pub mod running;
 pub mod settings;
+mod stars;
 pub mod tips;
 pub mod title;
+mod tour;
 pub mod workshop;
+mod zone;
 
 use crate::board::{Board, BoardEvent};
 use crate::game::{Context, Core};

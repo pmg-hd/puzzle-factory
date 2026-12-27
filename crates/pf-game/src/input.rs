@@ -50,6 +50,22 @@ pub struct Frame {
 }
 
 impl Frame {
+    /// The same moment without anything that the player does.
+    pub fn quiet(&self) -> Self {
+        Self {
+            ui: Input {
+                screen: self.ui.screen,
+                scale: self.ui.scale,
+                safe_area: self.ui.safe_area,
+                dt: self.ui.dt,
+                is_touch: self.ui.is_touch,
+                ..Input::default()
+            },
+            pinch: 1.0,
+            ..Self::default()
+        }
+    }
+
     pub fn pressed(&self, key: Key) -> bool {
         self.keys.iter().any(|k| k.key == key && !k.repeat)
     }

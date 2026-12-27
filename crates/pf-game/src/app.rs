@@ -329,7 +329,13 @@ fn density(window: &sdl3::video::Window) -> f32 {
 fn windowed(options: &Options) -> Result<()> {
     let start = Instant::now();
     log::info!("{TITLE} {}", env!("CARGO_PKG_VERSION"));
-    let store = Store::new(options.data.clone().or_else(journal::folder)).claim();
+    let store = Store::new(match (&options.data, options.progress) {
+        (Some(folder), _) => Some(folder.clone()),
+        // What is only pretended must not end up among what was achieved.
+        (None, Some(_)) => None,
+        (None, None) => journal::folder(),
+    })
+    .claim();
     let settings = settings(options, &store);
     // SDL overrides the orientation of the Android manifest: without this, a
     // resizable window follows the phone into portrait.
@@ -679,7 +685,8 @@ fn windowed(options: &Options) -> Result<()> {
         let motion = match moved {
             _ if !game.is_settled() => Motion::Lively,
             true if game.is_lively() => Motion::Lively,
-            true => Motion::Ambient,
+            true if game.is_at_work() => Motion::Ambient,
+            true => Motion::Flicker,
             false => Motion::Still,
         };
         rhythm.frame(dt, motion);

@@ -53,7 +53,7 @@ pub use widgets::card::PartCard;
 pub use widgets::display::{KeyHint, ProgressBar, Spinner, StarRating};
 pub use widgets::modal::{Modal, ModalResponse};
 pub use widgets::scroll::ScrollArea;
-pub use widgets::tabs::Tabs;
+pub use widgets::tabs::{TabNote, Tabs};
 pub use widgets::text_input::{TextArea, TextField, TextInputRequest, TextResponse};
 pub use widgets::toast::ToastKind;
 pub use widgets::value::{Slider, Stepper, Toggle};

@@ -149,6 +149,51 @@ impl Ui {
         self.badge(center, &text, fill, ink)
     }
 
+    /// One star of brass that fills a square, or only its outline as long as it
+    /// is not earned. While `t` runs from 0 to 1 it comes down on its place.
+    pub fn star(&mut self, cell: Rect, t: f32, full: Icon, outline: Icon) {
+        let size = cell.w.min(cell.h);
+        let star = size * 0.92;
+        let center = cell.center();
+        let (light, dark) = (self.theme.accent_light, self.theme.accent_dark);
+        if t < 1.0 {
+            self.paint
+                .icon(Icon::Star, cell, star, Color::BLACK.alpha(0.42));
+            // A star that says what it is for has to be read as well.
+            let strength = if outline == Icon::StarOutline {
+                0.16
+            } else {
+                0.42
+            };
+            self.paint.icon(
+                outline,
+                cell,
+                star,
+                Color::WHITE.alpha(strength * (1.0 - t)),
+            );
+        }
+        if t <= 0.0 {
+            return;
+        }
+        // Comes down on its place like a stamp.
+        let pop = 1.0 + 1.1 * (1.0 - ease_out_back(segment(t, 0.0, 0.7)));
+        let spot = Rect::from_center(center, Vec2::splat(size * 0.8));
+        self.ripple(spot, size * 0.4, segment(t, 0.45, 0.55), light);
+        self.paint.shadow(
+            Rect::from_center(center, Vec2::splat(size * 0.35)),
+            size * 0.17,
+            size * 0.38,
+            light.alpha(0.30 * t),
+        );
+        self.zoomed(center, pop, |ui| {
+            let drop = cell.translate(vec2(0.0, size * 0.035));
+            let shade = dark.mix(Color::BLACK, 0.45).alpha(t);
+            ui.paint.icon(full, drop, star, shade);
+            let color = light.mix(dark, 0.22).alpha(t);
+            ui.paint.icon(full, cell, star, color);
+        });
+    }
+
     pub(crate) fn draw_tooltip(&mut self) {
         let Some(tip) = self.tooltip.take() else {
             return;
@@ -259,34 +304,9 @@ impl StarRating {
     pub fn show(self, ui: &mut Ui, rect: Rect) {
         let size = (rect.w / self.total.max(1) as f32).min(rect.h);
         let row = rect.place(crate::Anchor::Center, vec2(size * self.total as f32, size));
-        let (light, dark) = (ui.theme.accent_light, ui.theme.accent_dark);
         for (i, cell) in row.columns(self.total as usize, 0.0).enumerate() {
             let t = (self.earned - i as f32).clamp(0.0, 1.0);
-            let star = size * 0.92;
-            ui.paint
-                .icon(Icon::Star, cell, star, Color::BLACK.alpha(0.42));
-            ui.paint
-                .icon(Icon::StarOutline, cell, star, Color::WHITE.alpha(0.16));
-            if t <= 0.0 {
-                continue;
-            }
-            // Comes down on its place like a stamp.
-            let pop = 1.0 + 1.1 * (1.0 - ease_out_back(segment(t, 0.0, 0.7)));
-            let spot = Rect::from_center(cell.center(), Vec2::splat(size * 0.8));
-            ui.ripple(spot, size * 0.4, segment(t, 0.45, 0.55), light);
-            ui.paint.shadow(
-                Rect::from_center(cell.center(), Vec2::splat(size * 0.35)),
-                size * 0.17,
-                size * 0.38,
-                light.alpha(0.30 * t),
-            );
-            ui.zoomed(cell.center(), pop, |ui| {
-                let drop = cell.translate(vec2(0.0, size * 0.035));
-                let shade = dark.mix(Color::BLACK, 0.45).alpha(t);
-                ui.paint.icon(Icon::Star, drop, star, shade);
-                let color = light.mix(dark, 0.22).alpha(t);
-                ui.paint.icon(Icon::Star, cell, star, color);
-            });
+            ui.star(cell, t, Icon::Star, Icon::StarOutline);
         }
     }
 }

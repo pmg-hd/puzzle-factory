@@ -71,7 +71,9 @@ pub fn goal(choice: FrameRate, android: bool, phone: Phone) -> f32 {
 pub enum Motion {
     /// It is the same as before.
     Still,
-    /// Something moves that nobody waits for, such as a flame.
+    /// Only small things move that nobody waits for, such as a flame.
+    Flicker,
+    /// A machine runs that nobody waits for, behind the menu.
     Ambient,
     /// The player watches a machine run, or one screen gives way to another.
     Lively,
@@ -84,6 +86,9 @@ const ATTENTION: f32 = 3.0;
 const STILL: (f32, f32) = (0.3, 4.0);
 /// Frames per second while things move that nobody waits for, on a phone.
 const AMBIENT: f32 = 30.0;
+/// The same for flames everywhere once nobody has touched anything for a while,
+/// and after how many seconds. They look no worse for it; a machine would.
+const DOZING: (f32, f32) = (15.0, 12.0);
 /// Frames per second in which a still picture is looked after. A touch does not
 /// wait for the next one.
 const RESTING: (f32, f32) = (30.0, 15.0);
@@ -134,6 +139,7 @@ impl Rhythm {
             Motion::Lively => f32::INFINITY,
             Motion::Still if self.still >= STILL.1 => RESTING.1,
             Motion::Still if self.still >= STILL.0 => RESTING.0,
+            Motion::Flicker if self.untouched >= DOZING.1 => DOZING.0,
             _ if self.is_phone => AMBIENT,
             _ => f32::INFINITY,
         }
@@ -467,7 +473,18 @@ mod tests {
     fn only_phones_save_on_flames() {
         for (is_phone, most) in [(true, 30.0), (false, f32::INFINITY)] {
             let mut rhythm = Rhythm::new(is_phone);
-            rhythm.frame(10.0, Motion::Ambient);
+            rhythm.frame(10.0, Motion::Flicker);
+            assert_eq!(rhythm.most(), most);
+            // Until nobody seems to be there.
+            rhythm.frame(5.0, Motion::Flicker);
+            assert_eq!(rhythm.most(), 15.0);
+            // The machine behind the menu would stutter.
+            rhythm.frame(60.0, Motion::Ambient);
+            assert_eq!(rhythm.most(), most);
+            rhythm.frame(0.07, Motion::Lively);
+            assert_eq!(rhythm.most(), f32::INFINITY);
+            rhythm.touch();
+            rhythm.frame(4.0, Motion::Ambient);
             assert_eq!(rhythm.most(), most);
         }
     }

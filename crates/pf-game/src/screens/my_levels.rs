@@ -156,9 +156,9 @@ impl MyLevels {
                     });
                     ready.into()
                 };
-                let (clicked, image, mut caption) =
-                    picture_tile(ui, ("own level", index), rect, picture, true);
-                if clicked {
+                let (response, image, mut caption) =
+                    picture_tile(ui, ("own level", index), rect, picture, false, true);
+                if response.clicked {
                     chosen = Some((
                         index,
                         match item.problem {

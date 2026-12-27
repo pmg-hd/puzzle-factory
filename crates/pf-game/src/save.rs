@@ -167,6 +167,10 @@ pub struct Progress {
     /// levels are added or moved.
     #[serde(default)]
     pub opened: BTreeSet<String>,
+    /// Levels that the campaign had when its ending was shown. It comes again
+    /// once there are others and they are solved as well.
+    #[serde(default)]
+    pub celebrated: BTreeSet<String>,
 }
 
 impl Progress {
@@ -180,6 +184,7 @@ impl Progress {
             self.levels.insert(level, best);
         }
         self.opened.extend(other.opened);
+        self.celebrated.extend(other.celebrated);
     }
 
     /// Takes over what was saved by this version or an older one.
@@ -193,17 +198,19 @@ impl Progress {
         let levels = levels
             .iter()
             .filter_map(|(id, value)| Some((id.clone(), Achieved::deserialize(value).ok()?)));
+        let names = |field: &str| match saved.get(field) {
+            Some(Value::Array(ids)) => {
+                let ids = ids.iter().filter_map(Value::as_str);
+                Some(ids.map(str::to_owned).collect())
+            }
+            _ => None,
+        };
         let mut progress = Progress {
             levels: levels.collect(),
             opened: BTreeSet::new(),
+            celebrated: names("celebrated").unwrap_or_default(),
         };
-        progress.opened = match saved.get("opened") {
-            Some(Value::Array(ids)) => {
-                let ids = ids.iter().filter_map(Value::as_str);
-                ids.map(str::to_owned).collect()
-            }
-            _ => progress.opened_at_first(),
-        };
+        progress.opened = names("opened").unwrap_or_else(|| progress.opened_at_first());
         Ok(progress)
     }
 

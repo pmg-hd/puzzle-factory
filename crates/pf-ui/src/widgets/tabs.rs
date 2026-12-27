@@ -4,7 +4,17 @@ use crate::font::TextStyle;
 use crate::geom::{Axis, Rect};
 use crate::icons::Icon;
 use crate::ui::{Response, Sense, SoundCue, Ui};
+use glam::vec2;
 use pf_scene::Color;
+
+/// A short remark below the name of a tab, such as how much of it is done.
+#[derive(Clone, Copy, Debug)]
+pub struct TabNote<'a> {
+    pub icon: Icon,
+    pub text: &'a str,
+    /// Whether it wants to be noticed.
+    pub bright: bool,
+}
 
 /// A row or column of mutually exclusive choices.
 #[must_use]
@@ -13,6 +23,7 @@ pub struct Tabs<'a> {
     selected: &'a mut usize,
     names: &'a [&'a str],
     icons: &'a [Icon],
+    notes: &'a [TabNote<'a>],
     axis: Axis,
     icons_only: bool,
 }
@@ -24,6 +35,7 @@ impl<'a> Tabs<'a> {
             selected,
             names,
             icons: &[],
+            notes: &[],
             axis: Axis::Horizontal,
             icons_only: false,
         }
@@ -32,6 +44,12 @@ impl<'a> Tabs<'a> {
     /// One icon per tab.
     pub fn icons(mut self, icons: &'a [Icon]) -> Self {
         self.icons = icons;
+        self
+    }
+
+    /// One remark per tab, in a second line.
+    pub fn notes(mut self, notes: &'a [TabNote<'a>]) -> Self {
+        self.notes = notes;
         self
     }
 
@@ -134,6 +152,33 @@ impl<'a> Tabs<'a> {
             let icon = self.icons.get(i).copied();
             let size = (cell.h * 0.38).clamp(13.0, 17.0);
             let style = TextStyle::new(size).bold().color(ink).centered().fit(0.7);
+            if let Some(note) = self.notes.get(i) {
+                let ink = if note.bright {
+                    t.accent
+                } else {
+                    t.text_faint.mix(t.text_dim, near.max(hover))
+                };
+                let size = (cell.h * 0.35).clamp(12.0, 16.0);
+                let small = (cell.h * 0.28).clamp(10.5, 13.0);
+                let (first, second) = (size * 1.3, small * 1.35);
+                let mut lines = cell
+                    .inset_xy(6.0, 0.0)
+                    .center_fit(vec2(cell.w - 12.0, first + second));
+                ui.label(
+                    lines.cut_top(first),
+                    self.names[i],
+                    TextStyle { size, ..style },
+                );
+                let style = TextStyle::new(small).bold().tabular().color(ink);
+                let width = ui.measure(note.text, &style, f32::MAX).x;
+                let icon = small * 1.15;
+                let mut line = lines.center_fit(vec2(icon + 4.0 + width, second));
+                ui.paint.icon(note.icon, line.cut_left(icon), icon, ink);
+                line.cut_left(4.0);
+                line.w += 1.0;
+                ui.label(line, note.text, style);
+                continue;
+            }
             match icon {
                 Some(icon) if self.icons_only => {
                     let icon_size = (cell.w.min(cell.h) * 0.55).clamp(16.0, 28.0);

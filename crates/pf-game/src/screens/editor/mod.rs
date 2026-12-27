@@ -675,6 +675,9 @@ impl Editor {
     }
 
     fn tick(&mut self, cx: &mut Context) {
+        if cx.frame.is_used() {
+            self.stage.touched();
+        }
         let events = self.stage.update(cx.dt(), &mut cx.core.sound, 1.0);
         let stage = &self.stage;
         cx.core

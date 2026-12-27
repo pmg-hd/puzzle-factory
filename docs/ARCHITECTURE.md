@@ -67,6 +67,7 @@ worth, not the length of a step. The main loop also cuts frames at 0.1 s.
 | Audio callback (SDL) | `AudioEngine::fill`; never allocates and never waits |
 | Audio loader | Decodes the sound effects and renders the music, then hands both over |
 | `trial` | Runs a level at full speed for the check in the editor; ends early when it is no longer needed |
+| `tour` | Runs the machines of the ending once, to find the moment that is worth seeing |
 
 Starting takes a few seconds for models, textures and pipelines.
 `Renderer::with_progress` calls back in between, and the game uses that to answer
@@ -80,8 +81,13 @@ Phones decide how much the game may do, so it does little when little happens.
   monitor on a PC, 60 on a phone also if its display can do more. `Rhythm` lowers
   that three seconds after the last touch: to 30 on phones while only a flame or
   the machine behind the menu moves, and to 30 and then 15 everywhere when nothing
-  moves at all. The wait for the next frame ends at the first touch. A running
-  machine always gets full speed.
+  moves at all. After twelve seconds without a touch flames get 15 as well, but not
+  the machine behind the menu, which would stutter. The wait for the next frame ends at
+  the first touch. A running machine always gets full speed.
+* **Lanterns** flicker in the room of a night level. `Stage` lets its clock run out
+  between six and nine seconds after the last touch while a machine is being built:
+  the flames stay as they are, the frames become the same and are not drawn. The
+  next touch starts the clock again where it stopped, so nothing jumps.
 * **Unchanged frames** are not drawn. The loop compares the new `Scene` and the
   quads of the interface with those of the frame before. Sprites and beams move in
   the shader, so a scene with any of them always counts as changed.
@@ -109,7 +115,8 @@ allocations that a frame costs the main thread on several screens.
 
 `Game` keeps a stack of `Screen`s. Each frame only the top one runs its `show`,
 which draws the interface, handles input and says where to go: `Stay`, `Back`,
-`Open`, `Replace` or `Quit`. A screen without a scene of its own, such as the
+`Open`, `Replace`, `Levels` (to the list of levels wherever that is, and from there
+on to another screen) or `Quit`. A screen without a scene of its own, such as the
 settings, lies over the nearest one below that has one. If the scene changes, the
 game fades through black.
 
@@ -117,7 +124,8 @@ game fades through black.
 | --- | --- |
 | `title` | Menu over a running machine, `levels/title.json` |
 | `levels` | Campaign by chapter, with pictures and stars |
-| `workshop` | Playing a level |
+| `workshop` | Playing a level; `zone` celebrates a chapter in it |
+| `ending` | What comes after the last level of the campaign |
 | `editor` | Making a level |
 | `my_levels` | Levels that the player made or received |
 | `import` | Asks what to do with a level that came from outside |
@@ -125,6 +133,35 @@ game fades through black.
 
 Everything shared is in `Core`: settings, save folder, progress, campaign, sound,
 pictures and the parts copied in the editor.
+
+The list of levels takes any number of them: `Shelf` in `levels.rs` chooses columns so
+that few places stay empty and the cards are as large as possible, and scrolls when
+they would get too small. It opens at the level to go on with
+(`Campaign::next_place`). Each star has its own sign (`stars.rs`), so one can see which
+of them is missing.
+
+## The ending
+
+Solving the last open level of a chapter shows `zone.rs` before the next level.
+Solving the last open level of the campaign, whichever that is, leads to `ending.rs`,
+and collecting the last missing star does the same once more (`completed` in
+`workshop.rs`). It is a congratulation, a tour of machines, the numbers, the author,
+and a card that asks where to go. Its parts are a function of the time since it began
+(`Plan`), and a touch only moves that forward to the next part.
+
+* `Progress::celebrated` keeps the names of the levels for which it was shown.
+  `Campaign::is_ending_due` is true when all levels are solved and one of them is not
+  among those, so it comes again when levels were added and solved, but not when they
+  only changed places. A card in the list of levels offers it to whoever solved
+  everything before there was an ending. Once earned, it can be watched from that list
+  and from the credits.
+* `tour.rs` chooses one level of every chapter, up to six, and fills up to five from
+  the chapters with the most levels. A thread runs the machine that the player built
+  until it meets the goals, or the reference solution if that build is gone or does not
+  work, and hands over a `Runner` that stands shortly before that moment, together with
+  the places where things move for the camera. A scene that is not ready is waited for
+  before the shutter closes.
+* `flourish.rs` has the award, the stamp and the shutter that both moments use.
 
 ## Board
 
@@ -165,7 +202,7 @@ All files are JSON in the folder that SDL recommends:
 | File | Content |
 | --- | --- |
 | `settings.json` | Settings, place of the window, tips already read |
-| `progress.json` | Stars by level, and which levels were open once and stay it |
+| `progress.json` | Stars by level, which levels were open once and stay it, and those for which the ending was shown |
 | `machines/<level>.json` | What the player built in a level |
 | `levels/<name>.json` | The player's own levels, in the [level format](LEVEL_FORMAT.md) |
 | `unsaved.json` | Work in the editor that was not saved yet; a second game that runs at the same time uses `unsaved-2.json`. The `.lock` files next to them tell which ones are in use |
@@ -202,7 +239,7 @@ Interface textures are atlases that the game renders itself:
   `bump` answers a change, `appear`, `entrance` and `stagger` let things and lists
   come in. State is kept by `Id` and slot, follows the clock and not the number of
   frames, and starts anew when a widget was not shown in the frame before.
-* `Ui::moved`, `zoomed` and `placed` transform the finished quads of what is drawn
+* `Ui::moved`, `zoomed`, `placed` and `turned` transform the finished quads of what is drawn
   inside. Text and icons keep the glyphs of their real size, so growing something
   never fills the atlas, and the pointer always finds widgets where they end up.
 * Every movement ends. `Ui::is_moving` tells whether something is on its way, which
@@ -263,8 +300,9 @@ The command line of the game exists for screenshots and tests:
 | --- | --- |
 | `--shot FILE.png` | Runs without a window, saves a picture at the end and quits |
 | `--size WxH` | Size of the picture, or of the window |
-| `--screen NAME` | `title`, `levels`, `play`, `editor`, `my-levels`, `settings` or `credits` |
+| `--screen NAME` | `title`, `levels`, `play`, `editor`, `my-levels`, `settings`, `credits`, `notices` or `ending` |
 | `--level N` or `--level FILE.json` | Level of the campaign, counted from 1, or any level file |
+| `--progress NAME` | Pretends progress in the campaign: `solved` (all levels, a few stars missing), `full` (all stars), `last` (all but one level: that of `--level`, or the last one) or `zone` (the chapter of `--level` but that level). Nothing is saved, unless there is `--data` |
 | `--solution` | Adds the reference solution |
 | `--run` | Starts the machine at once |
 | `--frames N` | Frames to run, 60 per second in a picture; then quits |
@@ -286,6 +324,14 @@ lavapipe is enough.
 Without `--shot` a script plays in a window at the speed of the display. With it, each
 frame is a sixtieth of a second, so a film of the announcement of a level needs
 `--shot end.png --motion --script film.txt` and a script full of `shot` and `wait`.
+The ending is the same film every time:
+
+```sh
+cargo run --release -- --shot end.png --motion --screen ending --progress full --frames 600
+```
+
+To see how a chapter ends, let `--level 10 --progress zone --solution --run --motion`
+play a script with `wait 800` and `tap result:next`.
 
 A script has one command per line: `tap`, `drag`, `move`, `down`, `up`, `key`,
 `text`, `wheel`, `hold shift`, `release shift`, `paste`, `wait` and `shot`. A place

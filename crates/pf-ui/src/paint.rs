@@ -42,20 +42,26 @@ pub(crate) struct Clip {
     scissor: Option<Rect>,
 }
 
-/// Scale and then offset for everything drawn, in physical pixels.
+/// Scale, then offset and then a turn for everything drawn, in physical
+/// pixels.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct Transform {
     scale: f32,
     offset: Vec2,
+    /// Clockwise around a point, in radians.
+    turn: f32,
+    pivot: Vec2,
 }
 
 impl Transform {
     const NONE: Self = Self {
         scale: 1.0,
         offset: Vec2::ZERO,
+        turn: 0.0,
+        pivot: Vec2::ZERO,
     };
 
-    /// Where a rectangle in physical pixels ends up.
+    /// Where a rectangle in physical pixels ends up before it is turned.
     fn apply(self, rect: [f32; 4]) -> [f32; 4] {
         let [x, y, w, h] = rect.map(|v| v * self.scale);
         [x + self.offset.x, y + self.offset.y, w, h]
@@ -85,8 +91,8 @@ impl Painter {
         self.layer = 0;
         self.clip = Clip::default();
         let transform = Transform {
-            scale: 1.0,
             offset: (offset * scale).round(),
+            ..Transform::NONE
         };
         self.base = (alpha.clamp(0.0, 1.0), transform);
         (self.alpha, self.transform) = self.base;
@@ -151,11 +157,22 @@ impl Painter {
         self.transform = Transform {
             scale: saved.scale * scale,
             offset: saved.offset + shift * saved.scale,
+            ..saved
         };
         if self.transform.scale == 1.0 {
             // Text that only moves stays sharp on whole pixels.
             self.transform.offset = self.transform.offset.round();
         }
+        saved
+    }
+
+    /// Turns everything drawn from now on clockwise around `pivot`, together
+    /// with whatever is drawn inside. Clips are not turned. Returns what was in
+    /// force, for [`Self::set_transform`].
+    pub(crate) fn turn(&mut self, pivot: Vec2, angle: f32) -> Transform {
+        let saved = self.transform;
+        self.transform.pivot = pivot * self.scale * saved.scale + saved.offset;
+        self.transform.turn = angle;
         saved
     }
 
@@ -217,6 +234,15 @@ impl Painter {
             quad.softness *= scale;
             if quad.border > 0.0 {
                 quad.border = (quad.border * scale).max(1.0);
+            }
+            let Transform { turn, pivot, .. } = self.transform;
+            if turn != 0.0 {
+                let [x, y, w, h] = quad.rect;
+                let half = vec2(w, h) * 0.5;
+                let away = vec2(x, y) + half - pivot;
+                let corner = pivot + Vec2::from_angle(turn).rotate(away) - half;
+                quad.rect = [corner.x, corner.y, w, h];
+                quad.rotation += turn;
             }
         }
         let ink = quad.color[3].max(quad.color2[3]).max(quad.border_color[3]);

@@ -384,6 +384,16 @@ impl Ui {
         result
     }
 
+    /// Draws the widgets inside turned clockwise around `pivot` by an angle in
+    /// radians, such as a stamp. The pointer finds them where they would be
+    /// without it.
+    pub fn turned<R>(&mut self, pivot: Vec2, angle: f32, f: impl FnOnce(&mut Ui) -> R) -> R {
+        let saved = self.paint.turn(pivot, angle);
+        let result = f(self);
+        self.paint.set_transform(saved);
+        result
+    }
+
     /// How far a screen is there, for all layers of the interface except
     /// messages: its opacity, and where it comes from. Counts from the next
     /// [`Ui::begin`] on.
@@ -450,6 +460,30 @@ mod tests {
         };
         assert!(highest(Spring::SMOOTH) <= 1.0001);
         assert!((1.05..1.3).contains(&highest(Spring::BOUNCY)));
+    }
+
+    #[test]
+    fn what_is_turned_goes_around_the_pivot() {
+        let mut d = Driver::new(false);
+        let quarter = std::f32::consts::FRAC_PI_2;
+        d.frame(|ui| {
+            ui.turned(vec2(100.0, 100.0), quarter, |ui| {
+                let r = Rect::new(120.0, 90.0, 40.0, 20.0);
+                ui.paint.rect(r, 0.0, pf_scene::Color::WHITE);
+            });
+            let r = Rect::new(120.0, 90.0, 40.0, 20.0);
+            ui.paint.rect(r, 0.0, pf_scene::Color::WHITE);
+        });
+        let quads = &d.ui.output().quads;
+        let middle = |q: &pf_scene::UiQuad| {
+            let [x, y, w, h] = q.rect;
+            vec2(x + 0.5 * w, y + 0.5 * h)
+        };
+        // To the right becomes below.
+        assert!(middle(&quads[0]).distance(vec2(100.0, 140.0)) < 0.01);
+        assert!((quads[0].rotation - quarter).abs() < 1e-6);
+        assert!(middle(&quads[1]).distance(vec2(140.0, 100.0)) < 0.01);
+        assert_eq!(quads[1].rotation, 0.0);
     }
 
     #[test]

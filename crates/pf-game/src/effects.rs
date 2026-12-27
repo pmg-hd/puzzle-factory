@@ -77,6 +77,8 @@ pub struct Effects {
     clock: f32,
     random: u32,
     trails: Vec<Trail>,
+    /// Whether all paper is of gold, for what is perfect.
+    pub golden: bool,
 }
 
 impl Default for Effects {
@@ -88,6 +90,7 @@ impl Default for Effects {
             clock: 0.0,
             random: 0x2f6e_2b1d,
             trails: Vec::new(),
+            golden: false,
         }
     }
 }
@@ -99,6 +102,13 @@ const CONFETTI: [Vec3; 6] = [
     vec3(0.08, 0.35, 0.95),
     vec3(0.75, 0.15, 0.75),
     vec3(0.95, 0.90, 0.80),
+];
+
+const GOLD: [Vec3; 4] = [
+    vec3(1.0, 0.66, 0.12),
+    vec3(1.0, 0.80, 0.34),
+    vec3(0.86, 0.46, 0.05),
+    vec3(1.0, 0.93, 0.72),
 ];
 
 impl Effects {
@@ -130,6 +140,13 @@ impl Effects {
         let angle = self.between(0.0, TAU);
         let depth = self.between(-0.35, 0.6);
         vec3(angle.cos(), angle.sin(), depth)
+    }
+
+    /// Colour of a piece of confetti.
+    fn paper(&mut self) -> Vec3 {
+        let colors: &[Vec3] = if self.golden { &GOLD } else { &CONFETTI };
+        let pick = (self.chance() * colors.len() as f32) as usize;
+        colors[pick.min(colors.len() - 1)]
     }
 
     fn add(&mut self, speck: Speck) {
@@ -363,7 +380,7 @@ impl Effects {
             );
             let (life, size) = (self.between(2.5, 4.5), self.between(0.11, 0.2));
             let spin = self.between(-7.0, 7.0);
-            let pick = (self.chance() * CONFETTI.len() as f32) as usize;
+            let color = self.paper();
             let speck = self.speck(ParticleKind::Debris, pos);
             self.add(Speck {
                 pos: pos.extend(1.0),
@@ -371,7 +388,7 @@ impl Effects {
                 life,
                 size,
                 spin,
-                color: CONFETTI[pick.min(CONFETTI.len() - 1)],
+                color,
                 gravity: 6.0,
                 drag: 2.2,
                 ..speck
@@ -387,7 +404,7 @@ impl Effects {
             let (life, size) = (self.between(3.0, 5.5), self.between(0.10, 0.19));
             let spin = self.between(-6.0, 6.0);
             let depth = self.between(0.4, 1.6);
-            let pick = (self.chance() * CONFETTI.len() as f32) as usize;
+            let color = self.paper();
             let speck = self.speck(ParticleKind::Debris, pos);
             self.add(Speck {
                 pos: pos.extend(depth),
@@ -395,7 +412,7 @@ impl Effects {
                 life,
                 size,
                 spin,
-                color: CONFETTI[pick.min(CONFETTI.len() - 1)],
+                color,
                 gravity: 2.6,
                 drag: 1.6,
                 ..speck

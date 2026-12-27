@@ -2,11 +2,13 @@
 
 use crate::assets;
 use crate::i18n;
-use crate::save::Progress;
+use crate::options::Pretend;
+use crate::save::{Achieved, Progress};
 use pf_core::Level;
 use pf_core::level::Theme;
 use serde::Deserialize;
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 /// Unsolved levels a player may skip before the next one stays locked.
 const SKIPS: usize = 3;
@@ -61,7 +63,7 @@ impl Name {
 pub struct Chapter {
     pub name: Name,
     /// Positions in [`Campaign::entries`].
-    pub levels: std::ops::Range<usize>,
+    pub levels: Range<usize>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -202,19 +204,109 @@ impl Campaign {
 
     /// Stars collected and stars there are.
     pub fn stars(&self, progress: &Progress) -> (u32, u32) {
-        let collected = self
-            .entries
-            .iter()
-            .map(|e| progress.of(&e.id).stars())
-            .sum();
-        (collected, 3 * self.entries.len() as u32)
+        self.stars_in(0..self.entries.len(), progress)
+    }
+
+    /// The same for some of the levels, such as those of a chapter.
+    pub fn stars_in(&self, levels: Range<usize>, progress: &Progress) -> (u32, u32) {
+        let entries = &self.entries[levels];
+        let collected = entries.iter().map(|e| progress.of(&e.id).stars()).sum();
+        (collected, 3 * entries.len() as u32)
+    }
+
+    /// Progress for a look at what comes late. `level` is the one that is still
+    /// to be solved.
+    pub fn pretend(&self, how: Pretend, level: Option<usize>) -> Progress {
+        let count = self.entries.len();
+        let last = count.saturating_sub(1);
+        let open = level.unwrap_or(match how {
+            Pretend::Zone => self.chapters.first().map_or(0, |c| c.levels.end - 1),
+            _ => last,
+        });
+        let end = match (how, self.chapter_of(open)) {
+            (Pretend::Zone, Some(chapter)) => self.chapters[chapter].levels.end,
+            _ => count,
+        };
+        let open = matches!(how, Pretend::Last | Pretend::Zone).then_some(open);
+        let mut progress = Progress::default();
+        for (index, entry) in self.entries[..end].iter().enumerate() {
+            if open == Some(index) {
+                continue;
+            }
+            let full = how == Pretend::Full;
+            let achieved = Achieved {
+                solved: true,
+                frugal: full || index % 9 != 6,
+                unaided: full || index % 11 != 4,
+            };
+            progress.levels.insert(entry.id.clone(), achieved);
+        }
+        self.note_open(&mut progress);
+        progress
+    }
+
+    /// Number of the chapter that a level belongs to.
+    pub fn chapter_of(&self, index: usize) -> Option<usize> {
+        self.chapters.iter().position(|c| c.levels.contains(&index))
+    }
+
+    /// Whether all levels of a chapter are solved.
+    pub fn is_chapter_done(&self, chapter: usize, progress: &Progress) -> bool {
+        let levels = self.chapters.get(chapter).map(|c| c.levels.clone());
+        levels.is_some_and(|levels| {
+            let mut entries = self.entries[levels].iter();
+            entries.all(|e| progress.of(&e.id).solved)
+        })
+    }
+
+    pub fn is_finished(&self, progress: &Progress) -> bool {
+        !self.entries.is_empty() && self.next_unsolved(progress).is_none()
+    }
+
+    /// Whether the ending was earned and not shown yet, or not since levels
+    /// were added.
+    pub fn is_ending_due(&self, progress: &Progress) -> bool {
+        let seen = |e: &Entry| progress.celebrated.contains(&e.id);
+        self.is_finished(progress) && !self.entries.iter().all(seen)
+    }
+
+    /// Whether the player may watch the ending at any time.
+    pub fn is_ending_earned(&self, progress: &Progress) -> bool {
+        self.is_finished(progress) || !progress.celebrated.is_empty()
+    }
+
+    /// Notes that the ending was shown, or that the player does not want it.
+    pub fn note_ending(&self, progress: &mut Progress) {
+        let ids = self.entries.iter().map(|e| e.id.clone());
+        progress.celebrated.extend(ids);
+    }
+
+    /// The first level that can still earn a star.
+    pub fn next_star(&self, progress: &Progress) -> Option<usize> {
+        let mut entries = self.entries.iter();
+        entries.position(|e| progress.of(&e.id).stars() < 3)
+    }
+
+    /// The level that a list of them opens at. `last` was played last.
+    pub fn next_place(&self, progress: &Progress, last: Option<usize>) -> usize {
+        let open = |index: &usize| {
+            let entry = self.entries.get(*index);
+            entry.is_some_and(|e| !progress.of(&e.id).solved) && self.is_open(*index, progress)
+        };
+        let from = last.unwrap_or(0);
+        (from..self.entries.len())
+            .find(open)
+            .or_else(|| self.next_unsolved(progress))
+            .or(last.filter(|index| *index < self.entries.len()))
+            .or_else(|| self.next_star(progress))
+            .unwrap_or(0)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::save::{Achieved, FIRST_ORDER};
+    use crate::save::FIRST_ORDER;
 
     fn files(count: usize) -> Vec<(String, Level)> {
         (1..=count)
@@ -275,6 +367,94 @@ mod tests {
             ..Achieved::default()
         };
         progress.levels.insert(id.into(), solved);
+    }
+
+    #[test]
+    fn the_ending_comes_once_for_every_set_of_levels() {
+        let campaign = Campaign::arrange(files(3), None);
+        let mut progress = Progress::default();
+        // In any order.
+        for id in ["level-3", "level-1"] {
+            solve(&mut progress, id);
+            assert!(!campaign.is_ending_due(&progress) && !campaign.is_ending_earned(&progress));
+        }
+        solve(&mut progress, "level-2");
+        assert!(campaign.is_ending_due(&progress) && campaign.is_ending_earned(&progress));
+        campaign.note_ending(&mut progress);
+        assert!(!campaign.is_ending_due(&progress) && campaign.is_ending_earned(&progress));
+        // Fewer levels or another order are nothing new.
+        assert!(!Campaign::arrange(files(2), None).is_ending_due(&progress));
+        // New ones are, once they are solved. Until then the old one stays.
+        let grown = Campaign::arrange(files(5), None);
+        assert!(!grown.is_ending_due(&progress) && grown.is_ending_earned(&progress));
+        solve(&mut progress, "level-4");
+        solve(&mut progress, "level-5");
+        assert!(grown.is_ending_due(&progress));
+        grown.note_ending(&mut progress);
+        assert!(!grown.is_ending_due(&progress) && !campaign.is_ending_due(&progress));
+        assert!(!Campaign::default().is_finished(&progress));
+    }
+
+    #[test]
+    fn whoever_finished_an_older_version_can_still_have_the_ending() {
+        let campaign = Campaign::load();
+        let solved = r#"{"solved":true,"frugal":true,"unaided":true}"#;
+        let ids = campaign.entries.iter().map(|e| &e.id);
+        let levels: Vec<String> = ids.map(|id| format!(r#""{id}":{solved}"#)).collect();
+        let text = format!(r#"{{"levels":{{{}}}}}"#, levels.join(","));
+        let mut progress = Progress::read(&serde_json::from_str(&text).unwrap()).unwrap();
+        assert!(campaign.is_ending_due(&progress));
+        campaign.note_ending(&mut progress);
+        let text = serde_json::to_string(&progress).unwrap();
+        let again = Progress::read(&serde_json::from_str(&text).unwrap()).unwrap();
+        assert_eq!(again, progress);
+        assert!(!campaign.is_ending_due(&again));
+    }
+
+    #[test]
+    fn missing_stars_and_chapters_are_found() {
+        let campaign = Campaign::arrange(files(4), None);
+        let all = Achieved {
+            solved: true,
+            frugal: true,
+            unaided: true,
+        };
+        let mut progress = Progress::default();
+        for entry in &campaign.entries {
+            progress.levels.insert(entry.id.clone(), all);
+        }
+        assert_eq!(campaign.next_star(&progress), None);
+        let less = Achieved {
+            frugal: false,
+            ..all
+        };
+        progress.levels.insert("level-3".into(), less);
+        assert_eq!(campaign.next_star(&progress), Some(2));
+        assert_eq!(campaign.chapter_of(2), Some(1));
+        assert_eq!(campaign.stars_in(2..4, &progress), (5, 6));
+        assert!(campaign.is_chapter_done(1, &progress));
+        progress.levels.remove("level-4");
+        assert!(!campaign.is_chapter_done(1, &progress) && campaign.is_chapter_done(0, &progress));
+        assert!(!campaign.is_chapter_done(9, &progress));
+    }
+
+    #[test]
+    fn the_list_opens_where_the_player_goes_on() {
+        let campaign = Campaign::arrange(files(6), None);
+        let mut progress = Progress::default();
+        assert_eq!(campaign.next_place(&progress, None), 0);
+        solve(&mut progress, "level-2");
+        assert_eq!(campaign.next_place(&progress, None), 0);
+        // After the one that was played, if that is open.
+        assert_eq!(campaign.next_place(&progress, Some(1)), 2);
+        solve(&mut progress, "level-3");
+        solve(&mut progress, "level-4");
+        solve(&mut progress, "level-5");
+        solve(&mut progress, "level-6");
+        assert_eq!(campaign.next_place(&progress, Some(4)), 0);
+        solve(&mut progress, "level-1");
+        assert_eq!(campaign.next_place(&progress, Some(4)), 4);
+        assert_eq!(campaign.next_place(&progress, Some(99)), 0);
     }
 
     #[test]

@@ -1,19 +1,21 @@
 //! Playing a level: completing the machine and setting it in motion.
 
 use super::bin::Bin;
+use super::ending::Ending;
 use super::intro::{self, Intro, Item, Landing, Spot};
 use super::medals::{self, Medal, Row, comet, medal};
 use super::tips::tip_beside;
-use super::{bar_height, dialog_size, info_card, react, running, settings};
+use super::zone::Zone;
+use super::{bar_height, dialog_size, info_card, react, running, settings, stars};
 use crate::board::BoardEvent;
 use crate::board::Rules;
-use crate::campaign;
+use crate::campaign::{self, Campaign};
 use crate::game::{Context, Core, Go, Screen};
 use crate::i18n::{self, t, tf};
 use crate::input::Key;
 use crate::performance::Place;
 use crate::pictures;
-use crate::save::{Achieved, own_id};
+use crate::save::{Achieved, Progress, Store, own_id};
 use crate::stage::Stage;
 use crate::words;
 use glam::{Vec2, vec2};
@@ -23,9 +25,10 @@ use pf_core::{Goal, Level, LinkKind, Machine, PartId, PartKind, SimEvent, StockK
 use pf_models::Models;
 use pf_scene::{Color, Scene};
 use pf_ui::{
-    Button, ButtonKind, Icon, IconButton, Modal, Rect, Sense, SoundCue, Spring, StarRating,
-    TextStyle, ToastKind, Ui, segment,
+    Button, ButtonKind, Icon, IconButton, Modal, Rect, Sense, SoundCue, Spring, TextStyle,
+    ToastKind, Ui, segment,
 };
+use std::ops::Range;
 
 /// Where a level comes from.
 #[derive(Clone)]
@@ -105,6 +108,24 @@ impl LevelRules {
     }
 }
 
+/// The machine with which the player solved a level, if that was kept and still
+/// fits the level.
+pub fn built(store: &Store, id: &str, level: &Level) -> Option<Machine> {
+    let saved = store.build(id)?;
+    if saved.parts.is_empty() && saved.links.is_empty() {
+        return None;
+    }
+    let rules = LevelRules::new(level);
+    let machine = rules.restore(level, &saved);
+    rules.is_whole(&machine, &saved).then_some(machine)
+}
+
+/// Parts and connections that a machine has more than its level.
+pub fn added_parts(level: &Level, machine: &Machine) -> usize {
+    let added = LevelRules::new(level).added(machine);
+    added.parts.len() + added.links.len()
+}
+
 impl Rules for LevelRules {
     fn part_editable(&self, id: PartId) -> bool {
         !self.fixed.contains(&id)
@@ -145,6 +166,40 @@ const SLOW: (f32, f32) = (1.3, 0.3);
 /// Seconds without any movement after which the machine seems to be done.
 const STILL: f32 = 3.5;
 
+/// What a level can complete.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Completed {
+    Chapter,
+    Campaign,
+}
+
+/// What solving a level has completed: with the last level that was open, or
+/// with the last star that was missing.
+fn completed(
+    campaign: &Campaign,
+    level: usize,
+    before: &Progress,
+    after: &Progress,
+) -> Option<Completed> {
+    let whole = 0..campaign.entries.len();
+    let is_new = |levels: Range<usize>| {
+        let state = |progress: &Progress| {
+            let mut entries = campaign.entries[levels.clone()].iter();
+            let is_done = entries.all(|e| progress.of(&e.id).solved);
+            let (stars, of) = campaign.stars_in(levels.clone(), progress);
+            (is_done, stars == of)
+        };
+        let after = state(after);
+        after.0 && after != state(before)
+    };
+    let chapter = campaign.chapters.get(campaign.chapter_of(level)?)?;
+    if campaign.is_ending_due(after) || is_new(whole) {
+        Some(Completed::Campaign)
+    } else {
+        is_new(chapter.levels.clone()).then_some(Completed::Chapter)
+    }
+}
+
 pub struct Workshop {
     source: Source,
     level: Level,
@@ -163,6 +218,15 @@ pub struct Workshop {
     /// What this solution earned; shown in the result.
     earned: Achieved,
     result_closed: bool,
+    /// What was completed with this level since it was opened, and still has to
+    /// be celebrated.
+    completed: Option<Completed>,
+    /// Whether the level was solved before and has just earned another star.
+    gained: bool,
+    /// The celebration of a chapter, while it is shown.
+    zone: Option<Zone>,
+    /// Whether the player still has to be told which stars are missing.
+    remind: bool,
     still: f32,
     /// Seconds since the level was opened or stopped, for the goal markers.
     fresh: f32,
@@ -184,6 +248,9 @@ impl Workshop {
             Source::Own(name, level) if name.is_empty() => (String::new(), (**level).clone()),
             Source::Own(name, level) => (own_id(name), (**level).clone()),
         };
+        if let Source::Campaign(index) = source {
+            core.last_level = Some(index);
+        }
         let rules = LevelRules::new(&level);
         let saved = Some(&id)
             .filter(|id| !id.is_empty())
@@ -196,6 +263,7 @@ impl Workshop {
             keep.then_some(machine)
         });
         let machine = machine.unwrap_or_else(|| level.machine.clone());
+        let achieved = core.progress.of(&id);
         let mut stage = Stage::new(level.room.clone(), machine);
         // Not for what the player has built so far, so that a level always
         // looks the same.
@@ -214,6 +282,10 @@ impl Workshop {
             solved: None,
             earned: Achieved::default(),
             result_closed: false,
+            completed: None,
+            gained: false,
+            zone: None,
+            remind: achieved.solved && achieved.stars() < 3,
             still: 0.0,
             fresh: 0.0,
             intro: None,
@@ -298,13 +370,40 @@ impl Workshop {
             frugal: added.parts.len() + added.links.len() <= campaign::par(&self.level),
             unaided: !self.hint_used,
         };
-        if !self.id.is_empty() {
-            let (id, earned) = (&self.id, self.earned);
-            core.change_progress(|p| {
-                let best = p.of(id).merge(earned);
-                p.levels.insert(id.clone(), best);
-            });
+        if self.id.is_empty() {
+            return;
         }
+        let (id, earned) = (&self.id, self.earned);
+        let before = core.progress.clone();
+        core.change_progress(|p| {
+            let best = p.of(id).merge(earned);
+            p.levels.insert(id.clone(), best);
+        });
+        let old = before.of(&self.id);
+        self.gained |= old.solved && core.progress.of(&self.id).stars() > old.stars();
+        if let Source::Campaign(index) = self.source {
+            let completed = completed(&core.campaign, index, &before, &core.progress);
+            self.completed = completed.or(self.completed);
+        }
+    }
+
+    /// The level to go on with after this one.
+    fn next_level(&self, core: &Core) -> Option<usize> {
+        let Source::Campaign(index) = self.source else {
+            return None;
+        };
+        let follows = index + 1;
+        // Whoever collects the missing stars goes on to the next of them.
+        if self.gained && core.campaign.is_finished(&core.progress) {
+            return core.campaign.next_star(&core.progress);
+        }
+        if self.completed.is_some() {
+            // The rest of the chapter is done.
+            let next = core.campaign.next_place(&core.progress, Some(index));
+            let entry = core.campaign.entries.get(next)?;
+            return (!core.progress.of(&entry.id).solved).then_some(next);
+        }
+        (follows < core.campaign.entries.len()).then_some(follows)
     }
 
     fn tick(&mut self, dt: f32, core: &mut Core) {
@@ -373,16 +472,7 @@ impl Workshop {
             Goal::Inside { container, .. } | Goal::Collect { container, .. } => container,
             Goal::Activate { part } | Goal::Destroy { part } | Goal::Reach { part, .. } => part,
         };
-        self.part_position(part)
-    }
-
-    fn part_position(&self, part: PartId) -> Option<Vec2> {
-        if let Some(run) = &self.stage.run
-            && let Some(view) = run.sim().parts().find(|v| v.id == part)
-        {
-            return Some(view.pos);
-        }
-        Some(self.stage.board.machine.part(part)?.pos)
+        self.stage.position(part)
     }
 
     fn is_announcing(&self) -> bool {
@@ -399,7 +489,7 @@ impl Workshop {
             let middle = (lo + hi) * 0.5 - part.pos;
             let size = camera.rect(lo, hi).size();
             let radius = (size.max_element() * 0.5 + 12.0).clamp(30.0, 120.0);
-            Some((self.part_position(id)? + middle, radius))
+            Some((self.stage.position(id)? + middle, radius))
         };
         let mut spots = Vec::new();
         for (index, goal) in self.level.goals.iter().enumerate() {
@@ -835,21 +925,25 @@ impl Workshop {
     }
 
     fn result(&mut self, cx: &mut Context) -> Go {
+        if self.zone.is_some() {
+            return self.celebrate_zone(cx);
+        }
         if self.result_closed || !self.solved.is_some_and(|t| t > APPLAUSE) {
             return Go::Stay;
         }
         let compact = cx.ui.is_compact();
-        let next = match self.source {
-            Source::Campaign(index) if index + 1 < cx.core.campaign.entries.len() => {
-                Some(index + 1)
-            }
-            _ => None,
-        };
-        let finished = next.is_none()
-            && matches!(self.source, Source::Campaign(_))
-            && cx.core.campaign.next_unsolved(&cx.core.progress).is_none();
+        let ends = self.completed == Some(Completed::Campaign);
+        let next = self.next_level(cx.core);
         let time = self.solved.unwrap_or_default() - APPLAUSE;
-        let size = dialog_size(cx.ui, vec2(470.0, if compact { 372.0 } else { 440.0 }));
+        // What the stars are is said once, where the first ones come.
+        let explain = !cx.core.settings.tips.contains("stars");
+        let note = match (explain, compact) {
+            (false, _) => 0.0,
+            (true, false) => 54.0,
+            (true, true) => 40.0,
+        };
+        let height = note + if compact { 328.0 } else { 420.0 };
+        let size = dialog_size(cx.ui, vec2(470.0, height));
         let earned = self.earned;
         let mut chosen = None;
         let mut marks = Vec::new();
@@ -868,39 +962,42 @@ impl Workshop {
                     ui.label(heading, t("result.title"), title);
                 });
                 let stars = area.cut_top(if compact { 56.0 } else { 76.0 });
-                // One star after the other.
-                let shown = (time / 0.35).clamp(0.0, earned.stars() as f32);
-                StarRating::progress(shown, 3)
-                    .show(ui, stars.center_fit(vec2(stars.h * 3.4, stars.h)));
+                stars::result(ui, stars, earned, time);
                 area.cut_top(if compact { 6.0 } else { 14.0 });
                 let mut buttons = area.cut_bottom(if compact { 46.0 } else { 52.0 });
                 area.cut_bottom(10.0);
                 let body = TextStyle::new(if compact { 14.0 } else { 16.0 });
-                if finished {
-                    let style = body.bold().wrap().centered().color(ui.theme.accent_light);
-                    ui.label(area.cut_bottom(48.0), t("result.finished"), style);
+                if explain {
+                    let place = area.cut_bottom(note);
+                    let id = list.with("note");
+                    ui.entrance(id, 0.3 + 3.0 * stars::STEP, vec2(0.0, 14.0), |ui| {
+                        let (accent, radius) = (ui.theme.accent, ui.theme.radius_control);
+                        let mut row = place;
+                        row.cut_bottom(if compact { 4.0 } else { 8.0 });
+                        ui.paint.rect(row, radius, accent.alpha(0.10));
+                        ui.paint.border(row, radius, 1.0, accent.alpha(0.35));
+                        let style = TextStyle::new(if compact { 13.0 } else { 15.0 });
+                        let style = style.wrap().centered().color(ui.theme.accent_light);
+                        ui.label(row.inset_xy(12.0, 0.0), t("result.stars"), style);
+                    });
                 }
-                let lines = [
-                    (earned.solved, "result.solved"),
-                    (earned.frugal, "result.frugal"),
-                    (earned.unaided, "result.unaided"),
-                ];
-                for (index, (rect, (got, key))) in area.rows(3, 2.0).zip(lines).enumerate() {
+                let lines = stars::STARS.iter().zip(stars::got(earned));
+                for (index, (rect, (star, got))) in area.rows(3, 2.0).zip(lines).enumerate() {
                     // Each line comes with its star.
-                    let delay = 0.2 + 0.35 * index as f32;
+                    let delay = 0.2 + stars::STEP * index as f32;
                     let line = list.with(index);
                     ui.entrance(line, delay, vec2(-18.0, 0.0), |ui| {
-                        let mut row = rect.center_fit(vec2(rect.w.min(330.0), rect.h));
+                        let mut row = rect.center_fit(vec2(rect.w.min(290.0), rect.h));
                         let (accent, faint) = (ui.theme.accent, ui.theme.text_faint);
                         let (icon, color) = if got {
-                            (Icon::Star, accent)
+                            (star.full, accent)
                         } else {
-                            (Icon::StarOutline, faint)
+                            (star.outline, faint)
                         };
-                        ui.paint.icon(icon, row.cut_left(26.0), 20.0, color);
-                        row.cut_left(8.0);
+                        ui.paint.icon(icon, row.cut_left(28.0), 26.0, color);
+                        row.cut_left(10.0);
                         let color = if got { ui.theme.text } else { faint };
-                        ui.label(row, t(key), body.color(color));
+                        ui.label(row, t(star.key), body.color(color));
                     });
                 }
                 let small = buttons.h;
@@ -909,7 +1006,7 @@ impl Workshop {
                     ("result:again", Icon::Wrench, "result.again"),
                 ] {
                     // The big button does the same when nothing follows.
-                    if next.is_none() && name == "result:levels" {
+                    if next.is_none() && !ends && name == "result:levels" {
                         continue;
                     }
                     let rect = buttons.cut_left(small);
@@ -921,11 +1018,13 @@ impl Workshop {
                 }
                 marks.push(("result:next", buttons));
                 let button = match next {
+                    _ if ends => Button::primary(t("result.ending")).icon(Icon::Trophy),
                     Some(_) => Button::primary(t("result.next")).icon_right(Icon::ArrowRight),
                     None => Button::primary(t("result.levels")).icon(Icon::Grid),
                 };
                 if button.show(ui, buttons).clicked {
                     chosen = Some(match next {
+                        _ if ends => "result:next",
                         Some(_) => "result:next",
                         None => "result:levels",
                     });
@@ -934,18 +1033,34 @@ impl Workshop {
         for (name, rect) in marks {
             cx.core.mark(name, rect);
         }
-        if cx.frame.pressed(Key::Enter) && next.is_some() {
+        if cx.frame.pressed(Key::Enter) && (ends || next.is_some()) {
             chosen = Some("result:next");
         }
         if response.dismissed || cx.back_pressed() {
             chosen = Some("result:again");
         }
+        if chosen.is_some() && explain {
+            cx.core.settings.tips.insert("stars".to_owned());
+        }
         match chosen {
-            Some("result:next") => {
-                let play = next.and_then(|i| Workshop::new(cx.core, Source::Campaign(i)));
-                play.map_or(Go::Back, |play| Go::Replace(Box::new(play)))
+            Some("result:next") if ends => {
+                // It shows what was just built as well.
+                self.save(cx.core);
+                Go::Replace(Box::new(Ending::new(cx.core)))
             }
-            Some("result:levels") => Go::Back,
+            Some(way @ ("result:next" | "result:levels")) => {
+                let next = next.filter(|_| way == "result:next");
+                if self.completed.take() == Some(Completed::Chapter)
+                    && let Source::Campaign(index) = self.source
+                {
+                    let (campaign, progress) = (&cx.core.campaign, &cx.core.progress);
+                    self.zone = Zone::new(campaign, progress, index, next);
+                }
+                if self.zone.is_some() {
+                    return Go::Stay;
+                }
+                self.leave(cx.core, next)
+            }
             Some(_) => {
                 self.result_closed = true;
                 self.stop(cx.core);
@@ -953,6 +1068,31 @@ impl Workshop {
             }
             None => Go::Stay,
         }
+    }
+
+    /// Goes on to another level, or to the list of them.
+    fn leave(&self, core: &mut Core, next: Option<usize>) -> Go {
+        let play = next.and_then(|i| Workshop::new(core, Source::Campaign(i)));
+        play.map_or(Go::Back, |play| Go::Replace(Box::new(play)))
+    }
+
+    fn celebrate_zone(&mut self, cx: &mut Context) -> Go {
+        let (frame, dt) = (cx.frame, cx.dt());
+        let touched = frame.ui.released
+            || cx.back_pressed()
+            || frame.pressed(Key::Space)
+            || frame.pressed(Key::Enter);
+        let Some(zone) = &mut self.zone else {
+            return Go::Stay;
+        };
+        let mut over = false;
+        cx.ui
+            .popup(|ui| over = zone.show(ui, dt, &cx.core.sound, touched));
+        if !over {
+            return Go::Stay;
+        }
+        let next = zone.then;
+        self.leave(cx.core, next)
     }
 }
 
@@ -1074,6 +1214,18 @@ impl Screen for Workshop {
         {
             self.intro = None;
         }
+        if cx.frame.is_used() {
+            self.stage.touched();
+        }
+        if self.remind && !self.is_announcing() {
+            self.remind = false;
+            // Whoever comes back wants to know what for.
+            if !self.is_running()
+                && let Some(text) = stars::missing(cx.core.progress.of(&self.id))
+            {
+                cx.ui.toast(ToastKind::Info, text);
+            }
+        }
         self.tick(cx.dt(), cx.core);
         let layout = Layout::new(cx.ui);
         let view = layout.view;
@@ -1119,7 +1271,7 @@ impl Screen for Workshop {
         if matches!(go, Go::Stay) {
             go = self.result(cx);
         }
-        if cx.ui.is_modal_open() {
+        if cx.ui.is_modal_open() || self.zone.is_some() {
             return go;
         }
         if self.is_running() {
@@ -1199,6 +1351,7 @@ mod tests {
     use super::*;
     use crate::game::Game;
     use crate::input::InputState;
+    use crate::options::Pretend;
     use crate::save::{Settings, Store};
     use crate::script::{self, Script};
     use pf_core::{Link, Placed, SocketRef, StockItem};
@@ -1279,7 +1432,7 @@ mod tests {
         game: Game,
         input: InputState,
         workshop: Workshop,
-        /// Whether the last frame wanted to leave the level.
+        /// Whether a frame wanted to leave the level.
         left: bool,
     }
 
@@ -1312,7 +1465,7 @@ mod tests {
                     frame: &frame,
                     core,
                 };
-                self.left = !matches!(self.workshop.show(&mut cx), Go::Stay);
+                self.left |= !matches!(self.workshop.show(&mut cx), Go::Stay);
                 self.game.ui.end();
             }
         }
@@ -1357,6 +1510,125 @@ mod tests {
         let mut still = Play::new(12, Motion::Off);
         still.frames(1);
         assert!(still.workshop.intro.is_none());
+    }
+
+    /// Solves the level that is open, and closes the result with a button.
+    fn solve_and_go(play: &mut Play, button: &str) {
+        play.workshop.solve();
+        play.workshop.start(&mut play.game.core);
+        for _ in 0..60 * 60 {
+            play.frames(1);
+            if play.game.core.anchors.contains_key(button) {
+                break;
+            }
+        }
+        play.frames(20);
+        play.run(&format!("tap {button}"));
+    }
+
+    #[test]
+    fn the_last_level_leads_to_the_ending_whichever_it_is() {
+        for open in [0, 4] {
+            let mut play = Play::new(open, Motion::Off);
+            let core = &mut play.game.core;
+            core.progress = core.campaign.pretend(Pretend::Last, Some(open));
+            assert!(!core.campaign.is_finished(&core.progress));
+            solve_and_go(&mut play, "result:next");
+            assert!(play.left && play.workshop.zone.is_none());
+            let core = &play.game.core;
+            assert!(core.campaign.is_finished(&core.progress));
+            assert!(!core.campaign.is_ending_due(&core.progress));
+            // Once more, it is a level like any other.
+            let core = &mut play.game.core;
+            play.workshop = Workshop::new(core, Source::Campaign(open)).unwrap();
+            solve_and_go(&mut play, "result:next");
+            assert_eq!(play.workshop.completed, None);
+        }
+    }
+
+    #[test]
+    fn a_chapter_is_celebrated_when_its_last_level_is_solved() {
+        let mut play = Play::new(2, Motion::Full);
+        let core = &mut play.game.core;
+        core.progress = core.campaign.pretend(Pretend::Zone, Some(2));
+        let after = core.campaign.chapters[0].levels.end;
+        solve_and_go(&mut play, "result:next");
+        assert!(!play.left);
+        assert_eq!(play.workshop.zone.as_ref().unwrap().then, Some(after));
+        // It ends by itself.
+        play.workshop.save(&mut play.game.core);
+        let mut frames = 0;
+        while !play.left {
+            play.frames(1);
+            frames += 1;
+            assert!(frames < 4 * 60);
+        }
+        assert!(frames > 2 * 60);
+        assert_eq!(play.game.core.last_level, Some(after));
+
+        // Whoever collects stars is led to the next one that is missing.
+        let mut play = Play::new(2, Motion::Off);
+        let core = &mut play.game.core;
+        core.progress = core.campaign.pretend(Pretend::Full, None);
+        let (first, last) = (0, core.campaign.entries.len() - 1);
+        for index in [2, last] {
+            let id = &core.campaign.entries[index].id;
+            core.progress.levels.get_mut(id).unwrap().frugal = false;
+        }
+        let campaign = core.campaign.clone();
+        campaign.note_ending(&mut core.progress);
+        assert_eq!(campaign.next_star(&core.progress), Some(2));
+        solve_and_go(&mut play, "result:next");
+        let zone = play.workshop.zone.as_ref().unwrap();
+        assert_ne!(campaign.chapter_of(last), campaign.chapter_of(first));
+        assert_eq!(zone.then, Some(last));
+
+        // Whoever is in a hurry needs two touches.
+        let mut play = Play::new(2, Motion::Full);
+        let core = &mut play.game.core;
+        core.progress = core.campaign.pretend(Pretend::Zone, Some(2));
+        solve_and_go(&mut play, "result:levels");
+        assert!(play.workshop.zone.as_ref().unwrap().then.is_none());
+        play.run("wait 20\ntap 300 300");
+        play.frames(1);
+        assert!(play.left);
+    }
+
+    #[test]
+    fn the_last_star_is_celebrated_as_well() {
+        let campaign = Campaign::load();
+        let last = campaign.entries.len() - 1;
+        let full = campaign.pretend(Pretend::Full, None);
+        let mut seen = full.clone();
+        campaign.note_ending(&mut seen);
+        let without = |progress: &Progress, levels: &[usize]| {
+            let mut progress = progress.clone();
+            for level in levels {
+                let id = &campaign.entries[*level].id;
+                progress.levels.get_mut(id).unwrap().frugal = false;
+            }
+            progress
+        };
+        let after = |before: &Progress, after: &Progress| completed(&campaign, 0, before, after);
+        let (one, two) = (without(&seen, &[0]), without(&seen, &[0, last]));
+        assert_eq!(after(&one, &seen), Some(Completed::Campaign));
+        let other = without(&seen, &[last]);
+        assert_eq!(after(&two, &other), Some(Completed::Chapter));
+        // Nothing new, or not all that is missing.
+        assert_eq!(after(&seen, &seen), None);
+        let more = without(&seen, &[0, 1]);
+        assert_eq!(after(&more, &without(&seen, &[1])), None);
+        // Whoever has not seen the ending yet is told at the next occasion.
+        assert_eq!(after(&full, &full), Some(Completed::Campaign));
+    }
+
+    #[test]
+    fn stars_are_explained_with_the_first_ones() {
+        let mut play = Play::new(0, Motion::Off);
+        assert!(!play.game.core.settings.tips.contains("stars"));
+        solve_and_go(&mut play, "result:next");
+        assert!(play.left && play.game.core.settings.tips.contains("stars"));
+        assert_eq!(play.workshop.completed, None);
     }
 
     #[test]

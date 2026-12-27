@@ -18,6 +18,20 @@ pub enum StartScreen {
     Settings,
     Credits,
     Notices,
+    Ending,
+}
+
+/// Progress in the campaign that is only pretended, to show what comes late.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pretend {
+    /// All levels are solved, with a few stars missing.
+    Solved,
+    /// All stars were collected.
+    Full,
+    /// Only one level is missing: that of `--level`, or the last.
+    Last,
+    /// The same for the chapter of that level, and none after it are solved.
+    Zone,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -29,6 +43,8 @@ pub struct Options {
     pub screen: Option<StartScreen>,
     /// A level file, or the position in the campaign counted from 1.
     pub level: Option<String>,
+    /// Progress to pretend. Nothing is kept, unless a folder is named.
+    pub progress: Option<Pretend>,
     /// Frames to simulate before the picture is taken, or before quitting.
     pub frames: Option<u32>,
     /// Starts the machine at once.
@@ -111,7 +127,17 @@ impl Options {
                         "settings" => StartScreen::Settings,
                         "credits" => StartScreen::Credits,
                         "notices" => StartScreen::Notices,
+                        "ending" => StartScreen::Ending,
                         other => return Err(format!("unknown screen: {other}")),
+                    });
+                }
+                "--progress" => {
+                    o.progress = Some(match value()?.as_str() {
+                        "solved" => Pretend::Solved,
+                        "full" => Pretend::Full,
+                        "last" => Pretend::Last,
+                        "zone" => Pretend::Zone,
+                        other => return Err(format!("unknown progress: {other}")),
                     });
                 }
                 "--level" => o.level = Some(value()?),
@@ -198,6 +224,9 @@ mod tests {
         assert_eq!(parse("").unwrap(), Options::default());
         assert!(!parse("--level 3").unwrap().is_still());
         assert!(parse("--level 3 --shot a.png").unwrap().is_still());
+        let o = parse("--screen ending --progress full").unwrap();
+        assert_eq!(o.screen, Some(StartScreen::Ending));
+        assert_eq!(o.progress, Some(Pretend::Full));
         assert!(!parse("--shot a.png --motion").unwrap().is_still());
     }
 
@@ -227,6 +256,7 @@ mod tests {
             "--size 0x5",
             "--frames x",
             "--screen nowhere",
+            "--progress some",
             "--shot",
             "--scale NaN",
             "--insets 1,2",

@@ -1,16 +1,24 @@
 //! Who and what the game is made of.
 
+use super::ending::Ending;
 use super::{header, notices, scrim};
 use crate::game::{Context, Go, Screen};
 use crate::i18n::{self, t, tf};
 use pf_ui::{Button, Icon, Rect, ScrollArea, TextStyle, Ui};
 
 #[derive(Default)]
-pub struct Credits;
+pub struct Credits {
+    /// Whether the ending is where the way back leads.
+    after_ending: bool,
+}
 
 impl Credits {
     pub fn new() -> Self {
-        Self
+        Self::default()
+    }
+
+    pub fn after_ending() -> Self {
+        Self { after_ending: true }
     }
 }
 
@@ -143,7 +151,17 @@ impl Screen for Credits {
         let button = Button::secondary(t("notices.title")).icon(Icon::List);
         let place = row.cut_right(button.width(ui, height));
         let licences = button.show(ui, place).clicked;
-        row.cut_right(16.0);
+        cx.core.mark("notices", place);
+        row.cut_right(if compact { 8.0 } else { 12.0 });
+        let earned = cx.core.campaign.is_ending_earned(&cx.core.progress);
+        let mut watch = false;
+        if earned && !self.after_ending {
+            let button = Button::secondary(t("levels.ending")).icon(Icon::Trophy);
+            let place = row.cut_right(button.width(ui, height));
+            watch = button.show(ui, place).clicked;
+            cx.core.mark("ending", place);
+            row.cut_right(12.0);
+        }
         let dim = TextStyle::new(14.0).color(ui.theme.text_faint).right();
         ui.label(row, &version, dim);
         let width = area.w.min(860.0);
@@ -186,7 +204,9 @@ impl Screen for Credits {
             let thanks = styles.name.centered();
             ui.label(rest.cut_top(60.0), t("credits.thanks"), thanks);
         });
-        cx.core.mark("notices", place);
+        if watch {
+            return Go::Open(Box::new(Ending::new(cx.core)));
+        }
         match (back, licences) {
             (true, _) => Go::Back,
             (_, true) => Go::Open(Box::<notices::Notices>::default()),

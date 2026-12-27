@@ -5,12 +5,12 @@ use crate::campaign::Campaign;
 use crate::graphics::Automatic;
 use crate::i18n::{self, Lang, t, tf};
 use crate::input::{Frame, Key};
-use crate::options::{Options, StartScreen};
+use crate::options::{Options, Pretend, StartScreen};
 use crate::performance::{self, Meter, Place};
 use crate::pictures::Pictures;
 use crate::save::{Progress, Settings, Store};
 use crate::screens::{
-    self, credits, editor, import, levels, my_levels, notices, settings, title, workshop,
+    self, credits, editor, ending, import, levels, my_levels, notices, settings, title, workshop,
 };
 use crate::share;
 use crate::sound::Sound;
@@ -45,6 +45,11 @@ pub struct Core {
     pub automatic: Automatic,
     /// Parts copied in the editor, to paste them into any level.
     pub copied: Option<editor::Copied>,
+    /// Position in the campaign of the level that was opened last.
+    pub last_level: Option<usize>,
+    /// Whether a frame may wait for work in the background, so that a film is
+    /// the same every time.
+    pub is_patient: bool,
     /// Named places on the screen, for scripted tests.
     pub(crate) anchors: HashMap<String, Vec2>,
     /// Whether the program can be left from the menu.
@@ -96,6 +101,9 @@ pub enum Go {
     Open(Box<dyn Screen>),
     /// Takes the place of the current screen.
     Replace(Box<dyn Screen>),
+    /// To the list of levels, wherever that is, and from there on to another
+    /// screen.
+    Levels(Option<Box<dyn Screen>>),
     Quit,
 }
 
@@ -121,6 +129,11 @@ pub trait Screen {
         false
     }
 
+    /// Whether a machine runs that is only there to be looked at.
+    fn is_at_work(&self) -> bool {
+        false
+    }
+
     /// What the log calls a screen on which a machine is built or runs.
     fn place(&self) -> Option<Place> {
         None
@@ -132,6 +145,11 @@ pub trait Screen {
 
     /// Saves what matters. Also called when the app goes to the background.
     fn save(&mut self, _core: &mut Core) {}
+
+    /// Whether this is the list of levels, see [`Go::Levels`].
+    fn is_level_list(&self) -> bool {
+        false
+    }
 
     /// The screen above was closed.
     fn resume(&mut self, _core: &mut Core) {}
@@ -179,6 +197,8 @@ impl Game {
                 pictures: Pictures::default(),
                 automatic: Automatic::default(),
                 copied: None,
+                last_level: None,
+                is_patient: false,
                 anchors: HashMap::new(),
                 can_quit: !crate::window::ANDROID,
             },
@@ -203,6 +223,15 @@ impl Game {
     /// Goes straight to where the command line wants to be.
     pub fn open(&mut self, options: &Options) -> Result<(), String> {
         self.still = options.is_still();
+        self.core.is_patient = options.shot.is_some() || options.script.is_some();
+        let level = options.level.as_ref().and_then(|l| l.parse::<usize>().ok());
+        let level = level.map(|number| number.saturating_sub(1));
+        let ending = options.screen == Some(StartScreen::Ending);
+        let finished = self.core.campaign.is_finished(&self.core.progress);
+        let pretend = (ending && !finished).then_some(Pretend::Solved);
+        if let Some(pretend) = options.progress.or(pretend) {
+            self.core.progress = self.core.campaign.pretend(pretend, level);
+        }
         let mut push = |screen: Box<dyn Screen>| self.stack.push(screen);
         match options.screen.unwrap_or(StartScreen::Title) {
             StartScreen::Title => return Ok(()),
@@ -210,6 +239,7 @@ impl Game {
             StartScreen::MyLevels => push(Box::new(my_levels::MyLevels::new(&self.core))),
             StartScreen::Settings => push(Box::new(settings::SettingsScreen::new())),
             StartScreen::Credits => push(Box::new(credits::Credits::new())),
+            StartScreen::Ending => push(Box::new(ending::Ending::new(&mut self.core))),
             StartScreen::Notices => push(Box::<notices::Notices>::default()),
             screen => {
                 let source = match &options.level {
@@ -327,18 +357,7 @@ impl Game {
         // Nothing can be clicked twice while a screen fades out.
         let quiet;
         let frame = if leaving {
-            quiet = Frame {
-                ui: pf_ui::Input {
-                    screen: frame.ui.screen,
-                    scale: frame.ui.scale,
-                    safe_area: frame.ui.safe_area,
-                    dt,
-                    is_touch: frame.ui.is_touch,
-                    ..pf_ui::Input::default()
-                },
-                pinch: 1.0,
-                ..Frame::default()
-            };
+            quiet = frame.quiet();
             &quiet
         } else {
             frame
@@ -430,7 +449,8 @@ impl Game {
     fn changes_scene(&self, go: &Go) -> bool {
         match go {
             Go::Open(screen) | Go::Replace(screen) => screen.has_scene(),
-            Go::Back => self.stack.last().is_some_and(|s| s.has_scene()),
+            Go::Levels(Some(screen)) if screen.has_scene() => true,
+            Go::Back | Go::Levels(_) => self.stack.last().is_some_and(|s| s.has_scene()),
             Go::Quit => true,
             Go::Stay => false,
         }
@@ -456,7 +476,11 @@ impl Game {
         if self.cover <= 0.0 {
             self.arrived = 0.0;
         }
-        self.side = if matches!(go, Go::Back) { -1.0 } else { 1.0 };
+        self.side = if matches!(go, Go::Back | Go::Levels(None)) {
+            -1.0
+        } else {
+            1.0
+        };
         if let Some(screen) = self.stack.last_mut() {
             screen.save(&mut self.core);
         }
@@ -474,6 +498,20 @@ impl Game {
                         screen.resume(&mut self.core);
                     }
                 }
+            }
+            Go::Levels(next) => {
+                match self.stack.iter().position(|s| s.is_level_list()) {
+                    Some(at) => {
+                        self.stack.truncate(at + 1);
+                        self.stack[at].resume(&mut self.core);
+                    }
+                    None => {
+                        self.stack.truncate(1);
+                        let list = levels::Levels::new(&self.core);
+                        self.stack.push(Box::new(list));
+                    }
+                }
+                self.stack.extend(next);
             }
             Go::Quit => self.quit = true,
         }
@@ -495,6 +533,11 @@ impl Game {
         !self.is_settled()
             || self.ui.is_moving()
             || self.stack.last().is_some_and(|s| s.is_lively())
+    }
+
+    /// Whether a machine can be seen at work that nobody waits for.
+    pub fn is_at_work(&self) -> bool {
+        self.stack.last().is_some_and(|s| s.is_at_work())
     }
 
     /// Name of the level or editor that is open, for the log.

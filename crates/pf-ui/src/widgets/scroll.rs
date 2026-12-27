@@ -277,6 +277,13 @@ impl Ui {
         self.scroll_id_to(id, offset);
     }
 
+    /// Like [`Ui::scroll_to`], but the area is there at once.
+    pub fn scroll_jump(&mut self, key: impl Hash, offset: f32) {
+        let id = self.id(key);
+        let state = self.scrolls.entry(id).or_default();
+        (state.offset, state.velocity, state.target) = (offset, 0.0, None);
+    }
+
     pub(crate) fn scroll_id_to(&mut self, id: Id, offset: f32) {
         let state = self.scrolls.entry(id).or_default();
         state.target = Some(offset);

@@ -218,7 +218,7 @@ impl Rect {
 
     /// Removes a strip from the left and returns it.
     pub fn cut_left(&mut self, w: f32) -> Rect {
-        let w = w.clamp(0.0, self.w);
+        let w = w.clamp(0.0, self.w.max(0.0));
         let cut = Rect { w, ..*self };
         self.x += w;
         self.w -= w;
@@ -227,7 +227,7 @@ impl Rect {
 
     /// Removes a strip from the right and returns it.
     pub fn cut_right(&mut self, w: f32) -> Rect {
-        let w = w.clamp(0.0, self.w);
+        let w = w.clamp(0.0, self.w.max(0.0));
         self.w -= w;
         Rect {
             x: self.right(),
@@ -238,7 +238,7 @@ impl Rect {
 
     /// Removes a strip from the top and returns it.
     pub fn cut_top(&mut self, h: f32) -> Rect {
-        let h = h.clamp(0.0, self.h);
+        let h = h.clamp(0.0, self.h.max(0.0));
         let cut = Rect { h, ..*self };
         self.y += h;
         self.h -= h;
@@ -247,7 +247,7 @@ impl Rect {
 
     /// Removes a strip from the bottom and returns it.
     pub fn cut_bottom(&mut self, h: f32) -> Rect {
-        let h = h.clamp(0.0, self.h);
+        let h = h.clamp(0.0, self.h.max(0.0));
         self.h -= h;
         Rect {
             y: self.bottom(),
@@ -471,6 +471,20 @@ mod tests {
         );
         let outside = rect(95.0, -5.0, 20.0, 20.0);
         assert_eq!(outside.clamp_into(r), rect(80.0, 0.0, 20.0, 20.0));
+    }
+
+    #[test]
+    fn nothing_can_be_cut_from_less_than_nothing() {
+        // A margin may be wider than a window that is being closed.
+        let mut r = rect(0.0, 0.0, 1.0, 1.0).inset(12.0);
+        for cut in [
+            r.cut_left(5.0),
+            r.cut_right(5.0),
+            r.cut_top(5.0),
+            r.cut_bottom(5.0),
+        ] {
+            assert!(cut.w <= 0.0 || cut.h <= 0.0);
+        }
     }
 
     #[test]

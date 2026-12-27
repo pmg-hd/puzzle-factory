@@ -6,9 +6,10 @@ use crate::runner::Runner;
 use crate::sound::Sound;
 use glam::Vec2;
 use pf_core::level::Room;
-use pf_core::{Goal, LinkKind, Machine, PartView, SimEvent};
+use pf_core::{Goal, LinkKind, Machine, PartId, PartView, SimEvent};
 use pf_models::{Emit, Models, apply_theme_lighting};
 use pf_scene::{Beam, Camera, Scene};
+use pf_ui::segment;
 
 pub struct Stage {
     pub board: Board,
@@ -19,8 +20,17 @@ pub struct Stage {
     occupied: Vec<(Vec2, Vec2)>,
     /// What moved in the previous frame, to tell speeds.
     before: Vec<PartView>,
+    /// Where the parts were seen last that do not exist any more.
+    lost: Vec<(PartId, Vec2)>,
     clock: f32,
+    /// Seconds since the player did something.
+    idle: f32,
 }
+
+/// Seconds without a touch after which the flames in the room calm down, and
+/// after which they stand still. The picture stays the same from then on, so
+/// that it does not have to be drawn over and over while nobody plays.
+const CALM: (f32, f32) = (6.0, 9.0);
 
 impl Stage {
     pub fn new(room: Room, machine: Machine) -> Self {
@@ -30,7 +40,9 @@ impl Stage {
             run: None,
             effects: Effects::default(),
             before: Vec::new(),
+            lost: Vec::new(),
             clock: 0.0,
+            idle: 0.0,
         }
     }
 
@@ -44,7 +56,14 @@ impl Stage {
         self.board.select(None);
         self.effects.clear();
         self.before.clear();
+        self.lost.clear();
         self.run = Some(Runner::new(&self.board.room, &self.board.machine, goals));
+    }
+
+    /// Goes on with a machine that is running already.
+    pub fn go_on(&mut self, run: Runner) {
+        self.start(&[]);
+        self.run = Some(run);
     }
 
     /// Goes back to the machine as it was built.
@@ -53,13 +72,21 @@ impl Stage {
         self.effects.clear();
     }
 
+    /// The player did something: whatever has come to rest wakes up.
+    pub fn touched(&mut self) {
+        self.idle = 0.0;
+    }
+
     /// Lets time pass. Returns what happened in the machine.
     pub fn update(&mut self, dt: f32, sound: &mut Sound, volume: f32) -> Vec<SimEvent> {
-        self.clock += dt;
         let Some(run) = &mut self.run else {
+            self.idle += dt;
+            self.clock += dt * (1.0 - segment(self.idle, CALM.0, CALM.1 - CALM.0));
             self.effects.update(dt);
             return Vec::new();
         };
+        self.idle = 0.0;
+        self.clock += dt;
         let time = dt * run.speed;
         let events = run.update(dt);
         for event in &events {
@@ -69,8 +96,26 @@ impl Stage {
         let parts = run.parts();
         self.effects.follow(&parts, time);
         sound.hum(&parts, &self.before, time, volume);
+        if parts.len() < self.before.len() {
+            let is_gone = |view: &&PartView| !parts.iter().any(|p| p.id == view.id);
+            let gone = self.before.iter().filter(is_gone);
+            self.lost.extend(gone.map(|view| (view.id, view.pos)));
+        }
         self.before = parts;
         events
+    }
+
+    /// Where a part is, or was before it was destroyed.
+    pub fn position(&self, part: PartId) -> Option<Vec2> {
+        if let Some(run) = &self.run {
+            if let Some(view) = run.sim().parts().find(|view| view.id == part) {
+                return Some(view.pos);
+            }
+            if let Some((_, pos)) = self.lost.iter().find(|(id, _)| *id == part) {
+                return Some(*pos);
+            }
+        }
+        Some(self.board.machine.part(part)?.pos)
     }
 
     /// Where on the stereo stage something at world position `x` is heard.
@@ -174,6 +219,56 @@ mod tests {
     use super::*;
     use glam::vec2;
     use pf_core::{Link, PartKind, Placed, SocketRef};
+
+    #[test]
+    fn flames_come_to_rest_when_nobody_plays() {
+        let mut sound = Sound::default();
+        let mut stage = Stage::new(Room::default(), Machine::default());
+        let mut pass = |stage: &mut Stage, seconds: f32| {
+            let before = stage.clock;
+            for _ in 0..(seconds * 60.0) as u32 {
+                stage.update(1.0 / 60.0, &mut sound, 0.0);
+            }
+            stage.clock - before
+        };
+        assert!((pass(&mut stage, 5.0) - 5.0).abs() < 0.01);
+        assert!(pass(&mut stage, 5.0) < 4.0);
+        assert_eq!(pass(&mut stage, 60.0), 0.0);
+        stage.touched();
+        assert!(pass(&mut stage, 1.0) > 0.99);
+        // Whoever watches a machine does nothing either.
+        stage.start(&[]);
+        assert!(pass(&mut stage, 20.0) > 19.9);
+    }
+
+    #[test]
+    fn what_was_destroyed_is_remembered_where_it_was() {
+        let campaign = crate::campaign::Campaign::load();
+        let level = &campaign.entries.iter().find(|e| e.id == "fair_wind");
+        let level = &level.unwrap().level;
+        let Goal::Destroy { part } = level.goals[0] else {
+            panic!("another goal");
+        };
+        let mut stage = Stage::new(level.room.clone(), level.solved_machine());
+        let start = stage.position(part).unwrap();
+        stage.start(&level.goals);
+        let mut sound = Sound::default();
+        for _ in 0..60 * 30 {
+            stage.update(1.0 / 60.0, &mut sound, 0.0);
+        }
+        assert!(
+            !stage
+                .run
+                .as_ref()
+                .unwrap()
+                .sim()
+                .parts()
+                .any(|p| p.id == part)
+        );
+        assert!(stage.position(part).unwrap().distance(start) > 2.0);
+        stage.stop();
+        assert_eq!(stage.position(part), Some(start));
+    }
 
     #[test]
     fn places_follow_belts_but_not_wires() {
