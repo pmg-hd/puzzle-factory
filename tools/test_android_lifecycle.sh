@@ -41,6 +41,16 @@ returned() {
     [ "$(times_left)" -gt "$left" ] && adb logcat -d -s SDL/APP | grep -E "left after|back after" | tail -1 | grep -q "back after"
 }
 
+# leave COMMAND: leaves the game and waits until it has noticed. An emulator that needs seconds for a frame may not get to that before
+# the game is opened again, and then nothing was tested. A command that got lost is repeated; if the game never notices, `check` fails.
+noticed() { gone || [ "$(times_left)" -gt "$left" ]; }
+leave() {
+    for _ in 1 2 3; do
+        "$@" >/dev/null
+        wait_for 40 noticed && return
+    done
+}
+
 # The title screen always moves: two pictures of a game that draws are never the same.
 drawing() {
     sleep "$1"
@@ -76,14 +86,14 @@ adb shell am clear-exit-info "$app" >/dev/null 2>&1
 before=$(pid)
 left=$(times_left)
 
-adb shell input keyevent KEYCODE_HOME; sleep 6; open; check "home and back"
-adb shell am start -a android.settings.SETTINGS >/dev/null; sleep 6; open; check "another app and back"
+leave adb shell input keyevent KEYCODE_HOME; sleep 2; open; check "home and back"
+leave adb shell am start -a android.settings.SETTINGS; sleep 2; open; check "another app and back"
 adb shell cmd statusbar expand-notifications; sleep 4; adb shell cmd statusbar collapse
 # The game stays open behind the notifications: it only has to go on.
 if [ "$(pid)" = "$before" ] && drawing 10; then echo "lifecycle: ok: notifications"; else fail "notifications"; fi
-adb shell input keyevent KEYCODE_SLEEP; sleep 4; adb shell input keyevent KEYCODE_WAKEUP; adb shell wm dismiss-keyguard; check "screen off and on"
+leave adb shell input keyevent KEYCODE_SLEEP; sleep 2; adb shell input keyevent KEYCODE_WAKEUP; adb shell wm dismiss-keyguard; check "screen off and on"
 
-adb shell input keyevent KEYCODE_HOME; sleep 4
+leave adb shell input keyevent KEYCODE_HOME; sleep 2
 adb shell cmd uimode night yes; adb shell settings put system font_scale 1.15; adb shell wm density 400
 sleep 3; open; check "system settings changed meanwhile"
 adb shell wm density reset
