@@ -454,6 +454,10 @@ pub fn snap(machine: &Machine, placed: &Placed) -> Vec2 {
         return pos;
     }
     let mut pos = snap_to_grid(placed.pos);
+    if placed.kind == PartKind::Mirror {
+        // The beam of a flashlight on the grid meets the middle.
+        return pos;
+    }
     // Put the lower edge, not the centre, on the vertical grid.
     let bottom = placed.pos.y - bounds(placed).0.y;
     if bottom.is_finite() {
@@ -838,6 +842,8 @@ fn stands(kind: PartKind) -> bool {
                 | Hook
                 | Pulley
                 | Scissors
+                | Mirror
+                | Electromagnet
         )
 }
 

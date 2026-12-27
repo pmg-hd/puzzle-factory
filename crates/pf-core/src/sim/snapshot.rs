@@ -37,13 +37,16 @@ impl Part {
         if kind == PartKind::ToyMouse {
             pose = 0.0;
         }
+        if kind == PartKind::RobotCat {
+            pose = f32::from(self.cat.mood as u8);
+        }
         PartView {
             id: self.placed.id,
             kind,
             pos: self.pos,
             angle: self.angle,
             flip: self.flip,
-            length: self.placed.size().x,
+            length: self.placed.extent(),
             spin: self.spin,
             power: self.power,
             pose,
@@ -113,7 +116,7 @@ pub fn rest_views(machine: &Machine) -> (Vec<PartView>, Vec<(usize, LinkView)>) 
             pos: placed.pos,
             angle: placed.angle.to_radians(),
             flip: placed.flip,
-            length: placed.size().x,
+            length: placed.extent(),
             spin: 0.0,
             power: 0.0,
             pose: match placed.kind {

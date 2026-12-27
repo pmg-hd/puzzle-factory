@@ -1,0 +1,53 @@
+{
+  "format": 1,
+  "title": "Egg Timer",
+  "author": "Pablo Medina",
+  "objective": "Drop the steel ball into the bucket.",
+  "hint": "The outlet never runs out, so a magnet wired to it never lets go. A kitchen timer does run out, and it can power more than one thing.",
+  "translations": {
+    "es": {
+      "title": "Huevo pasado por agua",
+      "objective": "Deja caer la bola de acero en el balde.",
+      "hint": "El enchufe nunca se agota, así que un imán conectado a él no suelta nunca. Un temporizador de cocina sí se detiene, y puede dar corriente a más de una cosa."
+    }
+  },
+  "room": { "width": 17, "height": 10, "theme": "factory" },
+  "machine": {
+    "parts": [
+      { "id": 1, "kind": "wood_plank", "pos": [5.25, 4.25], "angle": 15, "length": 2.5 },
+      { "id": 2, "kind": "bowling_ball", "pos": [6, 5.02] },
+      { "id": 3, "kind": "conveyor", "pos": [8.5, 2.3], "length": 6 },
+      { "id": 4, "kind": "motor", "pos": [8.5, 0.5] },
+      { "id": 5, "kind": "bucket", "pos": [6.25, 3.16] },
+      { "id": 6, "kind": "brick_wall", "pos": [11.75, 2.75], "angle": 90, "length": 2 },
+      { "id": 7, "kind": "steel_ball", "pos": [12.72, 5.835] },
+      { "id": 8, "kind": "wood_plank", "pos": [12.5, 5.5], "angle": -15, "length": 1 },
+      { "id": 9, "kind": "brick_wall", "pos": [13.25, 5.625], "length": 0.5 },
+      { "id": 10, "kind": "outlet", "pos": [6.5, 0.65] },
+      { "id": 11, "kind": "wood_plank", "pos": [10.1, 4.5], "angle": -45, "length": 1.5 },
+      { "id": 12, "kind": "wood_plank", "pos": [11.85, 4.5], "angle": 45, "length": 1.5 }
+    ],
+    "links": [
+      { "kind": "belt", "a": { "part": 4 }, "b": { "part": 3 } }
+    ]
+  },
+  "stock": [
+    { "item": { "part": "timer" }, "count": 1 },
+    { "item": { "part": "electromagnet" }, "count": 1 },
+    { "item": { "part": "switch" }, "count": 1 },
+    { "item": { "link": "wire" }, "count": 2 }
+  ],
+  "goals": [
+    { "type": "inside", "part": 7, "container": 5 }
+  ],
+  "solution": {
+    "parts": [
+      { "id": 101, "kind": "timer", "pos": [2.25, 0.5] },
+      { "id": 102, "kind": "electromagnet", "pos": [11.25, 7.125] }
+    ],
+    "links": [
+      { "kind": "wire", "a": { "part": 101 }, "b": { "part": 102 } },
+      { "kind": "wire", "a": { "part": 101 }, "b": { "part": 4, "socket": 1 } }
+    ]
+  }
+}

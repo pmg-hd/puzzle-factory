@@ -45,6 +45,34 @@ pub const FLASHLIGHT_LENS: Vec2 = v(0.6, 0.0);
 pub const MAGNIFIER_LENS: Vec2 = v(0.0, 0.35);
 pub const MAGNIFIER_RADIUS: f32 = 0.35;
 
+/// Direction in degrees along which the mirror's plate lies, its half length and
+/// its half thickness. Both broad sides reflect.
+pub const MIRROR_ANGLE: f32 = 45.0;
+pub const MIRROR_PLATE: Vec2 = v(0.5, 0.05);
+
+/// Centre of the electromagnet's pole face, which looks along `-y`, and half its
+/// width.
+pub const MAGNET_POLE: Vec2 = v(0.0, -0.375);
+pub const MAGNET_HALF_WIDTH: f32 = 0.5;
+/// How far the electromagnet reaches from the centre of its face, up to the
+/// surface of a thing, and by how many degrees to each side of straight ahead.
+pub const MAGNET_REACH: f32 = 2.0;
+pub const MAGNET_SPREAD: f32 = 60.0;
+
+/// Right side of the lift's mast, which is `x = -0.75` to this.
+pub const LIFT_MAST: f32 = -0.35;
+/// How much the tray and the top of the mast fall towards the left, per metre.
+/// Whatever lies on the tray leans on the mast and rolls or slides over it at
+/// the top.
+pub const LIFT_SLOPE: f32 = 0.0875;
+/// Thickness of the tray at the mast.
+pub const LIFT_TRAY: f32 = 0.05;
+/// Height of the right edge of the mast's top above the upper end of the part.
+pub const LIFT_CROWN: f32 = 0.035;
+
+/// Eyes of the robot cat.
+pub const CAT_EYES: Vec2 = v(0.3, 0.25);
+
 /// Where the candle flame starts and how far up it burns things.
 pub const CANDLE_WICK: Vec2 = v(0.0, 0.2);
 pub const FLAME_HEIGHT: f32 = 0.35;
@@ -75,6 +103,30 @@ pub const BUCKET_INSIDE: [Vec2; 2] = [v(-0.42, -0.49), v(0.42, 0.2)];
 /// Centre of the cannon's muzzle.
 pub fn cannon_muzzle() -> Vec2 {
     CANNON_PIVOT + unit_deg(CANNON_ELEVATION) * CANNON_BARREL_FRONT
+}
+
+/// Where the tray of a lift of the given height is at the bottom: the edge of its
+/// surface next to the mast.
+pub fn lift_rest(height: f32) -> Vec2 {
+    v(LIFT_MAST, -0.5 * height + LIFT_TRAY)
+}
+
+/// How far the tray of a lift of the given height rises: a little higher than
+/// the mast.
+pub fn lift_travel(height: f32) -> f32 {
+    height - LIFT_TRAY + LIFT_CROWN + 0.01
+}
+
+/// The lift's tray relative to the point given by [`lift_rest`]. The low nose lets
+/// things roll onto it from the floor.
+pub fn lift_tray() -> Shape {
+    Shape::Polygon(vec![
+        v(0.01, -LIFT_TRAY),
+        v(1.1, -LIFT_TRAY),
+        v(1.1, -0.035),
+        v(0.86, 0.86 * LIFT_SLOPE),
+        v(0.01, 0.01 * LIFT_SLOPE),
+    ])
 }
 
 /// Pitch radius of gears, `None` for anything else.
@@ -238,6 +290,10 @@ pub enum Role {
     Lens,
     /// Plank of the seesaw in its rest position.
     Plank,
+    /// Tray of the lift at the bottom.
+    Tray,
+    /// Face of the electromagnet.
+    Pole,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -321,6 +377,17 @@ pub fn pieces(kind: PartKind, length: f32) -> Vec<Piece> {
                 .collect();
             solid(vec![Shape::Polygon(points)])
         }
+        Lift => {
+            let mast = Shape::Polygon(vec![
+                -half,
+                v(LIFT_MAST, -half.y),
+                v(LIFT_MAST, half.y + LIFT_CROWN),
+                v(-half.x, half.y),
+            ]);
+            let rest = lift_rest(2.0 * half.y);
+            let tray = lift_tray().map(false, |p| rest + p);
+            with(solid(vec![mast]), Role::Tray, vec![tray])
+        }
         SmallGear | LargeGear => solid(vec![Shape::circle(
             0.0,
             0.0,
@@ -398,6 +465,23 @@ pub fn pieces(kind: PartKind, length: f32) -> Vec<Piece> {
             Role::Lens,
             vec![rect(-0.06, 0.0, 0.06, 0.7)],
         ),
+        Mirror => {
+            let along = unit_deg(MIRROR_ANGLE);
+            let plate = Shape::rect(-MIRROR_PLATE, MIRROR_PLATE);
+            solid(vec![plate.map(false, |p| rotate(along, p))])
+        }
+        Electromagnet => with(
+            solid(vec![
+                rect(-0.2, 0.25, 0.2, 0.375),
+                rect(-0.4, -0.2, 0.4, 0.25),
+            ]),
+            Role::Pole,
+            vec![rect(-MAGNET_HALF_WIDTH, -0.375, MAGNET_HALF_WIDTH, -0.2)],
+        ),
+        Timer => solid(vec![
+            Shape::circle(0.0, 0.05, 0.45),
+            rect(-0.35, -0.5, 0.35, -0.2),
+        ]),
         Candle => solid(vec![
             rect(-0.2, -0.45, 0.2, -0.35),
             rect(-0.12, -0.35, 0.12, 0.12),
@@ -511,6 +595,21 @@ pub fn pieces(kind: PartKind, length: f32) -> Vec<Piece> {
             v(-0.22, 0.17),
             v(-0.4, -0.1),
         ])]),
+        // The same to both sides, as it turns around while it runs. Its wheels reach
+        // around the lower corners and climb ramps and low steps, and its face is high
+        // enough to topple dominoes.
+        RobotCat => solid(vec![Shape::Polygon(vec![
+            v(-0.36, -0.45),
+            v(0.36, -0.45),
+            v(0.5, -0.33),
+            v(0.5, 0.22),
+            v(0.4, 0.4),
+            v(0.3, 0.45),
+            v(-0.3, 0.45),
+            v(-0.4, 0.4),
+            v(-0.5, 0.22),
+            v(-0.5, -0.33),
+        ])]),
         Bell => solid(vec![
             Shape::Polygon(vec![
                 v(-0.4, -0.4),
@@ -549,6 +648,8 @@ pub(crate) fn touch_area(kind: PartKind, length: f32) -> Vec<Shape> {
             pieces(kind, length).into_iter().map(|p| p.shape).collect()
         }
         PipeElbow => arc_wall(kind.size_for(length) * -0.5, 0.4, 1.6),
+        // Not the shaft above the tray, where other things may be.
+        Lift | Mirror => pieces(kind, length).into_iter().map(|p| p.shape).collect(),
         _ => {
             let half = kind.size_for(length) * 0.5;
             vec![Shape::rect(-half, half)]
@@ -588,10 +689,16 @@ mod tests {
                     "{kind:?} has a flat or clockwise piece"
                 );
                 let (lo, hi) = piece.shape.bounds();
-                // The seesaw's high end rises above its box.
+                // The seesaw's high end rises above its box, and the lift's mast
+                // is not quite level.
                 if piece.role != Role::Plank {
+                    let crown = if kind == PartKind::Lift {
+                        LIFT_CROWN
+                    } else {
+                        0.0
+                    };
                     assert!(
-                        lo.cmpge(-half).all() && hi.cmple(half).all(),
+                        lo.cmpge(-half).all() && hi.cmple(half + v(0.0, crown)).all(),
                         "{kind:?} {piece:?}"
                     );
                 }

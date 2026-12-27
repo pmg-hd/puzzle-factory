@@ -19,6 +19,8 @@ for link in &links { models.emit_link(link, &mut out); }
 `apply_theme_lighting(theme, &mut scene)` sets sun and ambient light to go with
 the room. `Emit::overlay` marks everything emitted while it is set (hover,
 selection, ghosts); `Emit::time` drives idle motion such as flicker.
+`Emit::running` tells whether the machine runs. While it is built, nothing may move
+at rest, or else the game has to draw a still picture over and over.
 
 ## Layout
 
@@ -30,6 +32,7 @@ selection, ghosts); `Emit::time` drives idle motion such as flicker.
 | `src/parts/` | One small module per part and the registry in `mod.rs` |
 | `src/parts/common.rs` | Belt pulley, power socket, indicator lamp, warning sign, maker's plate |
 | `src/parts/fire.rs` | `Fuse` that burns down with sparks, `flame`, `flicker` |
+| `src/parts/cat.rs` | Robot cat: `Pieces` has the geometry, `Posture` tells how a cat in each mood holds itself |
 | `src/links.rs` | Ropes, belts, cables and the phases of meshed gears |
 | `src/room/` | Wall, floor, frame and wall decoration of the four themes; `decor.rs` has the things from files, `layout.rs` finds places for everything |
 

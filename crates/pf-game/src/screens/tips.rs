@@ -5,12 +5,24 @@ use crate::game::Context;
 use crate::i18n::t;
 use crate::input::Key;
 use glam::{Vec2, vec2};
+use pf_core::PartKind;
 use pf_ui::{Anchor, Button, Icon, Rect, TextStyle};
 
 /// Shows a tip at the bottom of `view` unless it was read. `id` is the end of
 /// its translation key. Returns whether it is there.
 pub fn tip(cx: &mut Context, view: Rect, id: &str) -> bool {
     tip_beside(cx, view, id, |_| 0.0)
+}
+
+/// The tip about a part that works in a way of its own.
+pub fn about(kind: PartKind) -> Option<&'static str> {
+    match kind {
+        PartKind::Mirror => Some("mirror"),
+        PartKind::Electromagnet => Some("electromagnet"),
+        PartKind::Lift => Some("lift"),
+        PartKind::RobotCat => Some("robot_cat"),
+        _ => None,
+    }
 }
 
 /// Like [`tip`], but moves away from the bottom when it hides less elsewhere.

@@ -133,7 +133,8 @@ fn blend(a: &PartView, b: &PartView, t: f32) -> PartView {
         spin: mix(a.spin, b.spin),
         power: mix(a.power, b.power),
         // The sign tells whether a fuse is lit.
-        pose: if a.pose < 0.0 || b.pose < 0.0 && b.burning {
+        // That of the cat is one mood or another.
+        pose: if a.pose < 0.0 || b.pose < 0.0 && b.burning || b.mood().is_some() {
             b.pose
         } else {
             mix(a.pose, b.pose)

@@ -297,5 +297,6 @@ The recordings are by
 | `loop_mouse.ogg` | Kenney Impact Sounds: `impactGeneric_light_{000,003}`<br>Kenney Impact Sounds: `impactWood_light_{001,004}` | CC0 1.0 |
 
 Rubber impacts, the balloon, the tightening rope, the fuse, the explosion, the
-cannon and the rocket are synthesised with tono when the game starts
-(`src/sfx/synth.rs`) and share the licence of this project.
+cannon, the rocket and everything about the electromagnet, the lift, the kitchen
+timer, the robot cat and the mirror are synthesised with tono when the game starts
+(`src/sfx/synth.rs`, `src/sfx/gadgets.rs`) and share the licence of this project.

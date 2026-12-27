@@ -2,6 +2,7 @@
 
 use crate::board::Board;
 use crate::effects::Effects;
+use crate::moods::Moods;
 use crate::runner::Runner;
 use crate::sound::Sound;
 use glam::Vec2;
@@ -9,12 +10,13 @@ use pf_core::level::Room;
 use pf_core::{Goal, LinkKind, Machine, PartId, PartView, SimEvent};
 use pf_models::{Emit, Models, apply_theme_lighting};
 use pf_scene::{Beam, Camera, Scene};
-use pf_ui::segment;
+use pf_ui::{Ui, segment};
 
 pub struct Stage {
     pub board: Board,
     pub run: Option<Runner>,
     pub effects: Effects,
+    moods: Moods,
     /// Places of the parts when the machine was opened, which the decoration
     /// of the room leaves free. It would jump around if they were up to date.
     occupied: Vec<(Vec2, Vec2)>,
@@ -39,6 +41,7 @@ impl Stage {
             board: Board::new(room, machine),
             run: None,
             effects: Effects::default(),
+            moods: Moods::default(),
             before: Vec::new(),
             lost: Vec::new(),
             clock: 0.0,
@@ -55,6 +58,7 @@ impl Stage {
         self.board.stop();
         self.board.select(None);
         self.effects.clear();
+        self.moods.clear();
         self.before.clear();
         self.lost.clear();
         self.run = Some(Runner::new(&self.board.room, &self.board.machine, goals));
@@ -91,11 +95,13 @@ impl Stage {
         let events = run.update(dt);
         for event in &events {
             self.effects.event(event, &self.board.machine);
+            self.moods.event(event);
         }
         self.effects.update(time);
+        self.moods.update(time);
         let parts = run.parts();
         self.effects.follow(&parts, time);
-        sound.hum(&parts, &self.before, time, volume);
+        sound.hum((&parts, &self.before), time, volume, |x| self.pan(x));
         if parts.len() < self.before.len() {
             let is_gone = |view: &&PartView| !parts.iter().any(|p| p.id == view.id);
             let gone = self.before.iter().filter(is_gone);
@@ -124,6 +130,13 @@ impl Stage {
         let half = camera.view().w * camera.metres_per_pixel() * 0.5;
         let middle = camera.to_world(camera.view().center()).x;
         ((x - middle) / half.max(1.0) * 0.6).clamp(-0.8, 0.8)
+    }
+
+    /// Draws what lies over the picture of a running machine.
+    pub fn draw_signs(&self, ui: &mut Ui) {
+        if self.run.is_some() {
+            self.moods.draw(ui, &self.board.camera, &self.before);
+        }
     }
 
     /// Whether the player watches something happen, rather than building.
@@ -156,6 +169,7 @@ impl Stage {
         models.emit_room(&self.board.room, &self.occupied, &mut out);
         match &self.run {
             Some(run) => {
+                out.running = true;
                 models.emit_parts(&run.parts(), &mut out);
                 for link in run.links() {
                     models.emit_link(&link, &mut out);

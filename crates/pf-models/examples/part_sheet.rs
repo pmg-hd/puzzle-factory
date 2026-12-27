@@ -9,6 +9,9 @@
 //! --cell PIXELS      size of one cell of the sheet          (256)
 //! --yaw DEGREES      orbits the camera                      (0)
 //! --flip 1           mirrors the parts
+//! --angle DEGREES    turns the parts
+//! --icon 1           from where the icons of the parts are seen
+//! --quality NAME     low, medium or high                    (high)
 //! --length METRES    length of resizable parts              (catalogue length)
 //! --pose N --power N --spin N --burning 1  animation state  (at rest, 0.3 spin)
 //! --theme NAME       draws a test machine in that room (or `all`) instead of parts
@@ -16,6 +19,7 @@
 //! --size WxH         image size for `--theme`               (1280x720)
 //! --view X,Y,HEIGHT  camera for `--theme`                   (whole room)
 //! --time SECONDS     animation clock
+//! --running 1        as in a machine that runs
 //! ```
 
 use anyhow::{Context, Result, bail};
@@ -77,7 +81,12 @@ fn main() -> Result<()> {
     let sdl = sdl3::init()?;
     let video = sdl.video()?;
     let settings = Settings {
-        quality: Quality::High,
+        quality: match options.text("quality") {
+            None | Some("high") => Quality::High,
+            Some("medium") => Quality::Medium,
+            Some("low") => Quality::Low,
+            Some(other) => bail!("there is no quality {other}"),
+        },
         vsync: false,
         render_scale: 1.0,
     };
@@ -147,11 +156,17 @@ fn portrait(models: &Models, kind: PartKind, options: &Options) -> Result<Scene>
     let extent = size.max_element() * 1.2 + 0.1;
     let mut camera = Camera::facing(Vec2::ZERO, extent, 0.45);
     let yaw = options.number("yaw", 0.0)?.to_radians();
-    camera.eye = Mat4::from_rotation_y(yaw).transform_point3(camera.eye);
+    camera.eye = if options.text("icon") == Some("1") {
+        let turn = Mat4::from_rotation_y(0.38) * Mat4::from_rotation_x(-0.24);
+        turn.transform_point3(camera.eye)
+    } else {
+        Mat4::from_rotation_y(yaw).transform_point3(camera.eye)
+    };
     let mut scene = Scene::new(camera);
     scene.shadow_extent = Vec2::splat(extent + 1.0);
     let time = options.number("time", 0.0)?;
     let mut out = Emit::new(&mut scene, time);
+    out.running = options.text("running") == Some("1");
     // A room around the part, large enough that its frame stays out of view.
     let room = Room {
         width: 24.0,
@@ -165,8 +180,9 @@ fn portrait(models: &Models, kind: PartKind, options: &Options) -> Result<Scene>
             Mat4::from_translation(Vec3::new(-13.0, -4.0, 0.0)) * instance.transform;
     }
     let mut view = part(kind, 0.0, 0.0);
-    view.length = size.x;
+    view.length = kind.extent_for(length);
     view.flip = options.text("flip") == Some("1");
+    view.angle = options.number("angle", 0.0)?.to_radians();
     view.spin = options.number("spin", 0.3)?;
     view.power = options.number("power", 0.0)?;
     view.burning = options.text("burning") == Some("1");
@@ -187,7 +203,7 @@ fn part(kind: PartKind, x: f32, y: f32) -> PartView {
         pos: vec2(x, y),
         angle: 0.0,
         flip: false,
-        length: kind.def().size.x,
+        length: kind.extent_for(0.0),
         spin: 0.0,
         power: 0.0,
         pose: 0.0,

@@ -91,6 +91,8 @@ fn spare_room(kind: PartKind, flip: bool) -> [f32; 4] {
         PartKind::Cannon => [0.0, 0.0, 0.2, 0.0],
         // The clapper hangs a little below the mouth.
         PartKind::Bell => [0.0, 0.055, 0.0, 0.0],
+        // It lowers its head to sleep.
+        PartKind::RobotCat => [0.0, 0.0, 0.0, 0.06],
         _ => [0.0; 4],
     };
     if flip {
@@ -136,10 +138,11 @@ fn parts_fill_their_bounding_box() {
                     half.y - max.y,
                 ];
                 // Its lips stand above the level plank.
-                let outside = if kind == PartKind::Seesaw {
-                    0.035
-                } else {
-                    OUTSIDE
+                let outside = match kind {
+                    PartKind::Seesaw => 0.035,
+                    // The top of its mast is not level.
+                    PartKind::Lift => shape::LIFT_CROWN + OUTSIDE,
+                    _ => OUTSIDE,
                 };
                 let room = spare_room(kind, flip);
                 if (0..4).any(|i| !(-outside..=INSIDE + room[i]).contains(&gaps[i])) {
@@ -417,14 +420,21 @@ fn contents_of_containers_can_be_seen() {
 fn triangle_budgets() {
     let mut problems = Vec::new();
     for kind in PartKind::all() {
-        let scene = draw(&at_rest(kind, kind.def().size.x), 0.0);
+        let scene = draw(&at_rest(kind, kind.extent_for(0.0)), 0.0);
         let count: usize = scene
             .instances
             .iter()
             .map(|i| triangles(&MODELS.meshes()[i.mesh.0 as usize]))
             .sum();
+        // Instances of the same mesh share a draw for each of its materials.
+        let drawn: std::collections::HashSet<_> =
+            scene.instances.iter().map(|i| i.mesh.0).collect();
+        let draws: usize = drawn
+            .iter()
+            .map(|mesh| MODELS.meshes()[*mesh as usize].sections.len())
+            .sum();
         println!(
-            "{:14} {count:6} triangles, {} instances",
+            "{:14} {count:6} triangles, {} instances, {draws} draws",
             kind.def().id,
             scene.instances.len()
         );
@@ -441,4 +451,87 @@ fn triangle_budgets() {
     let total: usize = MODELS.meshes().iter().map(triangles).sum();
     println!("{} meshes, {total} triangles", MODELS.meshes().len());
     assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
+fn nothing_moves_while_a_machine_is_built() {
+    // The flame of a candle does, and is a particle.
+    for kind in PartKind::all().filter(|kind| *kind != PartKind::Candle) {
+        let view = at_rest(kind, kind.extent_for(0.0));
+        let scenes = [0.0, 0.77, 5.3].map(|time| draw(&view, time));
+        for scene in &scenes {
+            assert_eq!(scene.instances, scenes[0].instances, "{kind:?}");
+            assert_eq!(scene.lights, scenes[0].lights, "{kind:?}");
+            assert!(scene.particles.is_empty(), "{kind:?}");
+        }
+    }
+}
+
+#[test]
+fn lift_carries_its_tray_where_the_simulation_has_it() {
+    for height in lengths(PartKind::Lift) {
+        let travel = shape::lift_travel(height);
+        for pose in [0.0, 0.3 * travel, travel] {
+            let view = PartView {
+                pose,
+                ..at_rest(PartKind::Lift, height)
+            };
+            // The tip of the tray is all there is on the right.
+            let (low, high) = points(&draw(&view, 0.0))
+                .filter(|p| p.x > 0.0)
+                .fold((f32::MAX, f32::MIN), |(lo, hi), p| {
+                    (lo.min(p.y), hi.max(p.y))
+                });
+            let (min, max) = shape::lift_tray().bounds();
+            let rest = shape::lift_rest(height).y + pose;
+            assert!((low - rest - min.y).abs() < 0.01, "{height} {pose}: {low}");
+            assert!(
+                (high - rest - max.y).abs() < 0.01,
+                "{height} {pose}: {high}"
+            );
+        }
+    }
+}
+
+#[test]
+fn timer_shows_the_seconds_that_are_left() {
+    use pf_core::sim::TIMER_TIME;
+    let lamps = |left: f32, power: f32| {
+        let view = PartView {
+            pose: left / TIMER_TIME,
+            power,
+            ..at_rest(PartKind::Timer, 1.0)
+        };
+        let lit = |i: &&pf_scene::Instance| i.glow > 0.0;
+        draw(&view, 0.0).instances.iter().filter(lit).count()
+    };
+    assert_eq!(lamps(0.0, 0.0), 0);
+    assert_eq!(lamps(TIMER_TIME, 0.0), 12);
+    assert_eq!(lamps(9.0, 0.0), 9);
+    // The lamp next to the socket shines as well.
+    assert_eq!(lamps(2.5, 1.0), 4);
+}
+
+#[test]
+fn cat_stands_on_its_wheels_in_every_mood() {
+    for mood in pf_core::sim::CatMood::ALL {
+        for power in [0.0, 0.5, 1.0] {
+            let view = PartView {
+                pose: mood as usize as f32,
+                power,
+                ..at_rest(PartKind::RobotCat, 1.0)
+            };
+            let scene = draw(&view, 1.0);
+            let (min, max) = bounds(&scene);
+            // It leaves the ground only to leap on its catch.
+            assert!(min.y > -0.47 && min.y < -0.25, "{mood:?} {power}: {min}");
+            assert!(max.y < 0.75 && max.x < 0.6, "{mood:?} {power}: {max}");
+            let count: usize = scene
+                .instances
+                .iter()
+                .map(|i| triangles(&MODELS.meshes()[i.mesh.0 as usize]))
+                .sum();
+            assert!(count < 15_000, "{count}");
+        }
+    }
 }

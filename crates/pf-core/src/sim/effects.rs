@@ -73,18 +73,24 @@ impl Sim {
         let index = own.part;
         let speed = touch.speed;
         // Falling over does not count as a bump, being dropped does.
-        let by_dynamic = self.parts.get(other.part).is_some_and(|p| {
-            p.is_dynamic() || (p.kind() == PartKind::Seesaw && other.role == Role::Plank)
-        });
+        let by_dynamic = self
+            .parts
+            .get(other.part)
+            .is_some_and(|p| p.is_dynamic() || matches!(other.role, Role::Plank | Role::Tray));
         let hard = speed > BUMP_SPEED && (by_dynamic || speed > 2.0);
         match (self.parts[index].kind(), own.role) {
             (PartKind::Switch, Role::Paddle) if speed > 0.1 => self.toggle_switch(index),
             (PartKind::BoxingGlove, Role::TriggerPlate) if by_dynamic => self.fire_glove(index),
             (PartKind::Scissors, Role::Handles) if hard => self.snap_scissors(index),
             (PartKind::Bell, _) if speed > RING_SPEED => self.ring_bell(index, speed, touch.pos),
-            (PartKind::HamsterWheel | PartKind::ToyMouse | PartKind::Flashlight, _) if hard => {
-                self.bump(index);
-            }
+            (
+                PartKind::HamsterWheel
+                | PartKind::ToyMouse
+                | PartKind::Flashlight
+                | PartKind::Timer
+                | PartKind::RobotCat,
+                _,
+            ) if hard => self.bump(index),
             (PartKind::Balloon, _) => {
                 let sharp = self
                     .parts
@@ -116,12 +122,15 @@ impl Sim {
                     self.events.push(SimEvent::HamsterStarted { part: id, pos });
                 }
             }
-            // Running into things does not wind it up again.
-            PartKind::ToyMouse if resting => {
+            // Running into things does not wind it up again, nor does the cat that
+            // has just caught it.
+            PartKind::ToyMouse if resting && part.caught <= 0.0 => {
                 part.timer = MOUSE_TIME;
                 part.pose_speed = 0.0;
                 self.events.push(SimEvent::MouseStarted { part: id, pos });
             }
+            PartKind::Timer if resting => self.start_timer(index),
+            PartKind::RobotCat => self.wake_cat(index),
             PartKind::Flashlight if !part.on => {
                 part.on = true;
                 part.activated = true;
@@ -245,6 +254,7 @@ impl Sim {
             pos,
             strength,
         });
+        self.make_noise(self.parts[index].pos);
     }
 
     fn fire_glove(&mut self, index: usize) {
@@ -522,13 +532,17 @@ impl Sim {
     }
 
     /// Distance from a point to the surface of a part.
-    fn distance(&self, index: usize, point: Vec2) -> f32 {
+    pub(super) fn distance(&self, index: usize, point: Vec2) -> f32 {
         let part = &self.parts[index];
         let mut local = crate::math::unrotate(part.rot, point - part.pos);
         local.x *= part.side();
+        let lifted = Vec2::new(0.0, part.pose);
         shape::pieces(part.kind(), part.placed.length)
             .iter()
-            .map(|p| p.shape.signed_distance(local))
+            .map(|p| match p.role {
+                Role::Tray => p.shape.signed_distance(local - lifted),
+                _ => p.shape.signed_distance(local),
+            })
             .fold(f32::INFINITY, f32::min)
     }
 
@@ -776,6 +790,7 @@ impl Sim {
             pos: center,
             radius,
         });
+        self.make_noise(center);
         self.destroy(index);
 
         // Push first, so that walls which are about to break still shield.
@@ -806,7 +821,12 @@ impl Sim {
                 PartKind::Dynamite | PartKind::Rocket | PartKind::Cannon => {
                     self.light_fuse(other);
                 }
-                PartKind::HamsterWheel | PartKind::ToyMouse | PartKind::Flashlight if !shielded => {
+                PartKind::HamsterWheel
+                | PartKind::ToyMouse
+                | PartKind::Flashlight
+                | PartKind::Timer
+                    if !shielded =>
+                {
                     self.bump(other);
                 }
                 _ => {}

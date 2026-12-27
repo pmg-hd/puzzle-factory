@@ -485,7 +485,7 @@ fn a_fan_blows_away_light_things_only() {
         run.seconds(10.0);
         let way = run.pos(thing).x - 5.0;
         match kind {
-            BowlingBall | SteelBall | Weight | Crate => {
+            BowlingBall | SteelBall | Weight | Crate | RobotCat => {
                 assert!(way.abs() < 0.05, "{kind:?} moved {way} m");
             }
             _ => assert!(way > 0.4, "{kind:?} moved {way} m"),
@@ -689,7 +689,7 @@ fn every_kind_of_part_that_can_be_activated_is() {
                 let left = kind.def().size.x * 0.5 + 0.25;
                 b.add(Candle, 8.0 - left, 0.45);
             }
-            Conveyor | SmallGear | LargeGear | Generator => {
+            Conveyor | SmallGear | LargeGear | Generator | Lift => {
                 let outlet = b.add(Outlet, 1.0, 1.0);
                 let motor = b.add(Motor, 4.0, 1.5);
                 b.wire(outlet, motor);
@@ -707,6 +707,10 @@ fn every_kind_of_part_that_can_be_activated_is() {
             }
             Switch | Button if power_in(kind) => {
                 b.add(SteelBall, 8.0, 4.0);
+            }
+            RobotCat => {
+                b.add(ToyMouse, 10.0, 0.225);
+                b.add(SteelBall, 10.0, 2.0);
             }
             _ if power_in(kind) => {
                 let outlet = b.add(Outlet, 1.0, 1.0);

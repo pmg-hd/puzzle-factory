@@ -1,5 +1,6 @@
 //! Notifications for sound, music and visual effects.
 
+use super::view::CatMood;
 use crate::level::LinkKind;
 use crate::part::PartId;
 use glam::Vec2;
@@ -80,7 +81,8 @@ pub enum SimEvent {
         pos: Vec2,
         pressed: bool,
     },
-    /// A lamp, fan, motor or flashlight started or stopped working.
+    /// A lamp, fan, motor, electromagnet or flashlight started or stopped working,
+    /// or a timer started or stopped giving power.
     PowerChanged {
         part: PartId,
         pos: Vec2,
@@ -93,6 +95,42 @@ pub enum SimEvent {
     MouseStarted {
         part: PartId,
         pos: Vec2,
+    },
+    /// An electromagnet caught something, which now sticks to it.
+    MagnetCaught {
+        part: PartId,
+        pos: Vec2,
+        /// The thing that sticks.
+        caught: PartId,
+    },
+    /// Something came off an electromagnet.
+    MagnetReleased {
+        part: PartId,
+        pos: Vec2,
+        released: PartId,
+    },
+    /// The tray of a lift arrived at one of its ends.
+    LiftArrived {
+        part: PartId,
+        pos: Vec2,
+        top: bool,
+    },
+    TimerStarted {
+        part: PartId,
+        pos: Vec2,
+    },
+    /// One second of a timer is over.
+    TimerTicked {
+        part: PartId,
+        pos: Vec2,
+        /// Seconds left until it stops.
+        left: u32,
+    },
+    /// The robot cat woke up, saw a mouse, caught it, got a fright or fell asleep.
+    CatMoodChanged {
+        part: PartId,
+        pos: Vec2,
+        mood: CatMood,
     },
     BellRung {
         part: PartId,

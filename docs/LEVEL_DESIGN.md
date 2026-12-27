@@ -41,7 +41,13 @@ Useful numbers:
 | Toy mouse | 2 m/s for 10 s, does not climb steps; topples a domino only if it hits the upper half, for example jumping from a shelf |
 | Fan | reaches 5 m, moves tennis balls, basketballs and balloons |
 | Lamp | lights solar panels up to 4 m away, needs a magnifier within 2 m |
-| Flashlight / behind a magnifier | 8 m / 4 m |
+| Flashlight / behind a magnifier | 8 m / 4 m, and again as far from each mirror |
+| Lift on a motor or hamster wheel | rises at 0.75 m/s while its shaft turns clockwise, sinks at 0.3 m/s without a drive, carries up to four weights; stops below or on top of whatever is in the way |
+| Unloading a lift | the load leaves over the mast at the top. Balls roll on by themselves; a crate needs a shelf at least 0.25 m lower, a button beside the mast or a slippery beam |
+| Electromagnet | takes hold of a steel ball, weight, bucket or toy mouse that is within 2 m of the middle of its face and up to 60° to each side, however heavy and also through walls; only a punch or a blast knocks it off while there is power |
+| Timer | gives power 4 s after a bump, for 8 s; bumps in between do nothing |
+| Robot cat | sees a running mouse up to 5 m away, asleep only in front of it, and hears bells and explosions up to 5 m away; runs at 2.6 m/s behind a mouse and at 3 m/s for 3 s away from a noise |
+| What the cat manages | pushes balls, crates and buckets but no weight, climbs a ramp but nothing steeper, no steps over 0.1 m; clears gaps of about half a metre; a caught mouse stands still |
 | Balloon | lifts a bucket with a tennis ball, but no steel ball |
 | Fuses | 2 s for dynamite, 1 s for rockets and cannons |
 | Blast | 2.5 m for dynamite, 1.2 m for rockets |
@@ -239,26 +245,37 @@ first time, by hand or as a fixed part.
 | 20 | Assembly Line | Three conveyors, the middle one the other way |  | 7.2 |
 | 21 | See-Through | A bridge for the ball that lets the light through |  | 7.9 |
 | 22 | Full Shift | A long chain across the whole room |  | 9.3 / 8.6 |
-| 23 | Sorting Office | Wind tells light balls from heavy ones | goals that collect | 9.0 / 8.9 |
-| 24 | Liftoff | A rocket that is tied up can pull | rocket | 8.5 |
-| 25 | Blast Open | Whatever stands near the wall goes with it, unless it is steel | dynamite | 9.1 |
-| 26 | Winds of Change | The best place for the windmill takes the wind from the balloon | windmill | 8.9 |
-| 27 | Fireworks | One blast lights the next |  | 8.4 |
+| 23 | Going Up | The lift must not leave before the ball is on board | lift | 9.4 |
+| 24 | Sorting Office | Wind tells light balls from heavy ones | goals that collect | 9.0 / 8.9 |
+| 25 | Liftoff | A rocket that is tied up can pull | rocket | 8.5 |
+| 26 | Let Go! | The shadow of a ball switches off the magnet | electromagnet | 10.1 |
+| 27 | Blast Open | Whatever stands near the wall goes with it, unless it is steel | dynamite | 9.1 |
+| 28 | Winds of Change | The best place for the windmill takes the wind from the balloon | windmill | 8.9 |
+| 29 | Egg Timer | The magnet holds the ball until the bucket has arrived | timer | 10.2 |
+| 30 | Fireworks | One blast lights the next |  | 8.4 |
 
 ### Night Shift
 
 | No. | Level | Idea | New | Difficulty |
 | --- | --- | --- | --- | --- |
-| 28 | Night Light | Light becomes electricity and light again somewhere else |  | 8.5 |
-| 29 | Slippery Slope | Two boards, and each belongs in one of the gaps only |  | 9.5 |
-| 30 | Double Trouble | The outlet is too far away, so the wire needs a stop where a ball presses | ramp | 10.5 / 10.0 |
-| 31 | Lean on Me | An empty bucket is light, a full one tips the seesaw |  | 11.4 |
-| 32 | Grand Finale | One hot beam does two things, then the button takes over |  | 14.8 |
+| 31 | Night Light | Light becomes electricity and light again somewhere else |  | 8.5 |
+| 32 | Slippery Slope | Two boards, and each belongs in one of the gaps only |  | 9.5 |
+| 33 | Double Trouble | The outlet is too far away, so the wire needs a stop where a ball presses | ramp | 10.5 / 10.0 |
+| 34 | Smoke and Mirrors | One beam around three corners, hot only where it has to be | mirror | 15.0 |
+| 35 | Lean on Me | An empty bucket is light, a full one tips the seesaw |  | 11.4 |
+| 36 | Cat and Mouse | A mouse lures the cat one way, a bell chases it back, and each time it pushes a ball | robot_cat | 11.6 / 10.1 |
+| 37 | Grand Finale | One hot beam does two things, then the button takes over |  | 14.8 |
 
 What the numbers do not show: *Direct Hit* scores high because blind trying hardly ever
 solves it, but there is only one shelf where a cannon makes sense, and the blind attempt
 rated it 2. That makes it a treat at the end of the first chapter. *Assembly Line* scores
-low because most wirings work, but was rated 5.
+low because most wirings work, but was rated 5. *Smoke and Mirrors* scores high because a
+mirror has to be in the right place and at the right angle at once; a player who follows the
+beam from the fixed mirror, which the game draws while building, finds both step by step.
+The blind attempt rated it 5 and *Cat and Mouse* 7, so the cat comes later. *Going Up* was
+rated 4, *Let Go!* and *Egg Timer* 5 each. *Let Go!* had a button as a spare part at first:
+in the way of the basketball it switched the magnet off without any thought about shadows.
+No spare part of that level may switch power.
 
 A new order has to keep to a few rules:
 
@@ -266,7 +283,7 @@ A new order has to keep to a few rules:
   at the start of a chapter, and the easiest level of a chapter is not easier than the
   middle of the chapter before. By the scores, two levels miss this: *Assembly Line* (7.2,
   the middle of the Loft is 7.9) stays where it is because of its rating, and *Night Light*
-  (8.5) is level with the middle of the Factory. Harder levels should take their places.
+  (8.5) is a little below the middle of the Factory (8.9). Harder levels should take their places.
 * A mechanism appears in a simple level before it is combined with others.
 * No two levels in a row have the same idea.
 * A chapter ends with a treat: something that flies, bursts or falls with a bang.
@@ -284,8 +301,8 @@ them.
 | --- | --- | --- | --- | --- |
 | The Workshop | One idea at a time, hard to get wrong | Balls, planks, trampoline, rope, candle, fan, belts, first wires | 1 or 2, one spare part at most | 2 to 6, up to 8 near the end |
 | The Loft | Chains of two or three known things, one new gadget per level | Gloves, dominoes, mouse, hamster, gears, light, scissors, balloons as lifts | 2 to 4 | 7 to 9 |
-| The Factory | Long chains, two goals, parts that get in each other's way | Generators, windmill, sorting, rockets, dynamite | 3 to 6, some spare parts | 8 to 11 |
-| Night Shift | Known parts used in an unexpected way; the obvious place is wrong | Everything, above all light | 3 to 8, spare parts that tempt | 9 to 15 |
+| The Factory | Long chains, two goals, parts that get in each other's way | Generators, windmill, sorting, rockets, dynamite, lift, electromagnet, timer | 3 to 6, some spare parts | 8 to 11 |
+| Night Shift | Known parts used in an unexpected way; the obvious place is wrong | Everything, above all light, mirrors and the cat | 3 to 8, spare parts that tempt | 9 to 15 |
 
 The first version of the campaign was finished with 94 of 96 stars. So the later chapters
 may ask for clearly more thought: longer chains, a second goal that is easily missed, a
@@ -294,17 +311,19 @@ items of the same kind.
 
 What is missing most and should come first:
 
-* **Night Shift** has five levels only. It needs puzzles with two goals that compete for
+* **Night Shift** has only seven levels. It needs puzzles with two goals that compete for
   the same part, and chains where something has to happen late or in the right order.
 * **Few spare parts late in the game.** An empty shelf of the right size also gives away
   where a part belongs. Longer shelves, two shelves for one part and spare parts help.
-* **Goals**: only three levels ask to reach an area and one to collect things. Balloons,
+* **Goals**: only four levels ask to reach an area and one to collect things. Balloons,
   crates and buckets can reach an area too, and a bucket can collect.
-* **Parts that appear only once**: trampoline, pipe elbow, cannon, toy mouse, domino,
-  scissors, windmill, ramp, large gear. Twice only: pipe, dynamite.
-* **Parts that the player never gets in hand**: toy mouse, hamster wheel, seesaw, crate,
-  weight, hook, tacks, rocket, lamp, outlet, ramp. Placing a seesaw or choosing the
-  direction of a mouse is a puzzle of its own.
+* **Parts that appear only once**: trampoline, pipe elbow, cannon, scissors, windmill,
+  ramp, large gear, lift, mirror, timer, robot cat. Twice only: electromagnet, toy mouse,
+  domino, dynamite.
+* **Parts that the player never gets in hand**: seesaw, crate, weight, hook, tacks, rocket,
+  lamp, outlet, ramp. Placing a seesaw or a crate is a puzzle of its own.
 * **Combinations never used**: scissors and a balloon on a rope, a trampoline under a crate,
   dominoes that press a switch, a cannon that shoots through a wall blown open before, a
-  windmill that drives a generator.
+  windmill that drives a generator, a magnet that pulls a hanging bucket out of the
+  way, a lift that is stopped by something above it, a mirror for the light of a lamp behind
+  a magnifier, a cat that sleeps on a button.

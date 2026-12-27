@@ -1,26 +1,34 @@
 //! Deterministic fixed-step simulation.
 
+mod aim;
+mod cat;
 mod effects;
 mod event;
 mod goals;
+mod lift;
 mod light;
 mod machines;
+mod magnet;
 mod physics;
 mod ropes;
 mod rotary;
 mod snapshot;
+mod timer;
 mod view;
 
+pub use aim::{Aim, aim, field};
 pub use event::{MaterialClass, SimEvent};
 pub use light::LightBeam;
 pub use snapshot::{rest_link, rest_views};
-pub use view::{GoalProgress, LinkView, PartView};
+pub use timer::{TIMER_DELAY, TIMER_POWERS, TIMER_TIME};
+pub use view::{CatMood, GoalProgress, LinkView, PartView};
 
 use crate::level::{Goal, Link, LinkKind, MAX_ROOM, Machine, Placed, Room};
 use crate::math::{angle_between, unit_deg};
 use crate::part::{PartId, PartKind};
 use crate::route::guides;
 use crate::shape;
+use cat::Cat;
 use glam::Vec2;
 use goals::GoalState;
 use light::Ray;
@@ -78,6 +86,19 @@ struct Part {
     pressure: f32,
     /// Impulse that has pushed on it since the last step.
     pushed: f32,
+    /// Electromagnet that holds it, seconds until one may catch it again, whether
+    /// one is pulling, and how many newtons more than usual.
+    held: Option<usize>,
+    loose: f32,
+    drawn: bool,
+    strain: f32,
+    /// Lift: seconds without getting any higher, and the end it arrived at last,
+    /// `1` for the top.
+    stalled: f32,
+    end: i8,
+    cat: Cat,
+    /// Seconds that a cat keeps its paw on this mouse.
+    caught: f32,
 }
 
 impl Part {
@@ -137,6 +158,8 @@ pub struct Sim {
     solved: bool,
     activity: f32,
     events: Vec<SimEvent>,
+    /// Places of bells and bangs since the last step.
+    noises: Vec<Vec2>,
 }
 
 impl Sim {
@@ -178,6 +201,7 @@ impl Sim {
             solved: false,
             activity: 0.0,
             events: Vec::new(),
+            noises: Vec::new(),
         };
         for placed in &machine.parts {
             let usable = placed.pos.is_finite()
@@ -225,6 +249,14 @@ impl Sim {
             punched: Vec::new(),
             pressure: 0.0,
             pushed: 0.0,
+            held: None,
+            loose: 0.0,
+            drawn: false,
+            strain: 0.0,
+            stalled: 0.0,
+            end: -1,
+            cat: Cat::default(),
+            caught: 0.0,
         };
         if part.kind() == PartKind::Seesaw {
             part.pose = part.side() * shape::SEESAW_TILT;
@@ -443,6 +475,12 @@ impl Sim {
                 part.pose = angle_between(part.rot, pose_of(plank).1);
                 continue;
             }
+            if let Some(tray) = part.bodies.tray.and_then(|(h, _)| self.physics.body(h)) {
+                let height = part.placed.size().y;
+                let lowest = part.pos.y + shape::lift_rest(height).y;
+                part.pose = (tray.translation().y - lowest).clamp(0.0, shape::lift_travel(height));
+                continue;
+            }
             if !part.is_dynamic() {
                 continue;
             }
@@ -520,6 +558,7 @@ impl Sim {
     }
 
     fn push(&mut self, part: usize, velocity_change: Vec2) {
+        self.knock_loose(part, velocity_change);
         if self.parts[part].is_dynamic()
             && let Some(body) = self.physics.body_mut(self.parts[part].bodies.main)
         {

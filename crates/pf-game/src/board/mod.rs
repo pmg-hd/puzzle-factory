@@ -4,6 +4,7 @@
 //! It knows nothing about levels. What may be changed and how much is in the
 //! parts bin is up to [`Rules`], so the workshop and the level editor share it.
 
+mod aim;
 pub mod camera;
 mod draw;
 pub mod group;
@@ -206,6 +207,8 @@ pub struct Board {
     /// Whether the explanation of the selected part is unfolded on a small
     /// screen.
     pub info_open: bool,
+    /// Where that explanation is, so that nothing else is put on it.
+    pub info_card: Option<Rect>,
     hover: Option<Selection>,
     drag: Option<Drag>,
     press: Option<Press>,
@@ -222,6 +225,8 @@ pub struct Board {
     magnet: Option<f32>,
     /// Locked part that was touched, and for how long to show it.
     lock_flash: Option<(PartId, f32)>,
+    /// Where light and magnets reach.
+    sights: aim::Sights,
     clock: f32,
 }
 
@@ -269,6 +274,7 @@ impl Board {
             bar_moves: 0,
             buttons: Vec::new(),
             info_open: false,
+            info_card: None,
             hover: None,
             drag: None,
             press: None,
@@ -280,6 +286,7 @@ impl Board {
             touch: false,
             magnet: None,
             lock_flash: None,
+            sights: aim::Sights::default(),
             clock: 0.0,
         }
     }
@@ -325,7 +332,10 @@ impl Board {
         });
         let buttons = self.buttons.iter();
         let buttons = buttons.map(|(_, button)| 100.0 * overlap(button.expand(6.0)));
-        parts.chain(buttons).sum()
+        let card = self.info_card.map(|card| 100.0 * overlap(card));
+        let aims = self.aimed_areas();
+        let aims = aims.iter().map(|area| 10.0 * overlap(*area));
+        parts.chain(buttons).chain(card).chain(aims).sum()
     }
 
     /// Kind of the part that is being dragged or about to be placed.
@@ -617,11 +627,16 @@ impl Board {
             Err(refusal) => return Some(BoardEvent::Refused(refusal)),
         };
         let resize = part.kind.def().resize?;
-        let length = (part.size().x + steps * resize.step).clamp(resize.min, resize.max);
-        if (length - part.size().x).abs() < 1e-3 {
+        let old = part.extent();
+        let length = (old + steps * resize.step).clamp(resize.min, resize.max);
+        if (length - old).abs() < 1e-3 {
             return None;
         }
         part.length = length;
+        if resize.upright {
+            // It keeps standing where it stands.
+            part.pos += part.to_world(vec2(0.0, 0.5 * (length - old))) - part.pos;
+        }
         Some(match self.check(&part) {
             Ok(()) => {
                 self.replace(part);
@@ -1234,15 +1249,15 @@ impl Board {
             Some(Drag::Part(_)) => return None,
             _ => *self.selected_part()?,
         };
-        part.kind.def().resize?;
+        let resize = part.kind.def().resize?;
         if !rules.part_editable(part.id) {
             return None;
         }
         // A little outside, so that short parts can still be dragged.
         let gap = 14.0 * self.camera.metres_per_pixel();
-        let half = part.size().x * 0.5 + gap;
+        let half = part.extent() * 0.5 + gap;
         Some([-1.0, 1.0].map(|side| {
-            let world = part.to_world(vec2(side * half, 0.0));
+            let world = part.to_world(resize.along() * side * half);
             (side, self.camera.to_screen(world))
         }))
     }
@@ -1252,14 +1267,14 @@ impl Board {
         let Some(resize) = origin.kind.def().resize else {
             return drag;
         };
-        let half = origin.size().x * 0.5;
-        let fixed = origin.to_world(vec2(-drag.side * half, 0.0));
-        let direction = (origin.to_world(vec2(drag.side * half, 0.0)) - fixed).normalize_or_zero();
+        let end = resize.along() * drag.side * origin.extent() * 0.5;
+        let fixed = origin.to_world(-end);
+        let direction = (origin.to_world(end) - fixed).normalize_or_zero();
         let gap = 14.0 * self.camera.metres_per_pixel();
         let wanted = (self.camera.to_world(at) - fixed).dot(direction) - gap;
         let steps = ((wanted - resize.min) / resize.step).round();
         let length = (resize.min + steps * resize.step).clamp(resize.min, resize.max);
-        if (length - origin.size().x).abs() < 1e-3 {
+        if (length - origin.extent()).abs() < 1e-3 {
             drag.part = origin;
         } else {
             drag.part.length = length;

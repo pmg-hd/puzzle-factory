@@ -408,7 +408,7 @@ impl State<'_> {
             && build.links.is_empty()
             && !matches!(
                 part.kind,
-                PartKind::Candle | PartKind::Magnifier | PartKind::Tacks
+                PartKind::Candle | PartKind::Magnifier | PartKind::Mirror | PartKind::Tacks
             );
         !passive || trial::is_near_path(&edit::outline(part), self.untouched, 0.1)
     }

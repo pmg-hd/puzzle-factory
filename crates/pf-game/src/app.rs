@@ -965,4 +965,33 @@ mod tests {
         });
         assert!(!looks_the_same(&a, &a.clone()));
     }
+
+    #[test]
+    fn a_machine_that_is_being_built_needs_no_new_pictures() {
+        let models = Models::build();
+        let campaign = crate::campaign::Campaign::load();
+        let mut sound = crate::sound::Sound::default();
+        for name in [
+            "going_up",
+            "let_go",
+            "egg_timer",
+            "cat_and_mouse",
+            "smoke_and_mirrors",
+        ] {
+            let entry = campaign.entries.iter().find(|e| e.id == name).unwrap();
+            let machine = entry.level.solved_machine();
+            let mut stage = crate::stage::Stage::new(entry.level.room.clone(), machine);
+            let mut later = |seconds: u32| {
+                for _ in 0..seconds * 60 {
+                    stage.update(1.0 / 60.0, &mut sound, 0.0);
+                }
+                let mut scene = empty_scene();
+                stage.scene(&models, &mut scene);
+                scene
+            };
+            // By then the lanterns have come to rest.
+            let first = later(12);
+            assert!(looks_the_same(&first, &later(3)), "{name}");
+        }
+    }
 }

@@ -322,7 +322,7 @@ fn is_useful(level: &Level, machine: &Machine, links: &[Link]) -> bool {
             train.iter().any(|id| drives(*id))
                 && train
                     .iter()
-                    .any(|id| matches!(kind_of(*id), Conveyor | Generator) || is_goal(*id))
+                    .any(|id| matches!(kind_of(*id), Conveyor | Lift | Generator) || is_goal(*id))
                 && ![link.a.part, link.b.part].into_iter().any(loose_gear)
         }
         LinkKind::Wire => {
@@ -458,6 +458,11 @@ impl Clues {
                 clues.lines.extend(points);
             }
         }
+        for beam in &trace.beams {
+            let steps = (beam[0].distance(beam[1]) / 0.5).ceil() as u32;
+            let points = (1..=steps).map(|n| beam[0].lerp(beam[1], n as f32 / steps as f32));
+            clues.lines.extend(points);
+        }
         clues
     }
 
@@ -495,12 +500,21 @@ impl Clues {
                     gear.pos + mesh * Vec2::from_angle(rng.range(0.0, TAU))
                 }),
                 PartKind::Flashlight => {
-                    let lit = |k| matches!(k, PartKind::SolarPanel | PartKind::Magnifier);
+                    let lit = |k| {
+                        use PartKind::*;
+                        matches!(k, SolarPanel | Magnifier | Mirror)
+                    };
                     of_kind(rng, &lit).map(|panel| {
                         let away = Vec2::new(rng.range(1.0, 7.0), 0.0);
                         part.to_world(-away - shape::FLASHLIGHT_LENS) + panel.pos
                     })
                 }
+                PartKind::Electromagnet => of_kind(rng, &PartKind::is_magnetic).map(|iron| {
+                    let below = Vec2::new(0.0, -rng.range(0.3, shape::MAGNET_REACH));
+                    iron.pos - part.to_world(shape::MAGNET_POLE + below)
+                }),
+                PartKind::RobotCat => of_kind(rng, &|k| k == PartKind::ToyMouse)
+                    .map(|mouse| mouse.pos + Vec2::new(rng.range(-4.0, 4.0), 0.3)),
                 PartKind::SolarPanel | PartKind::Magnifier => {
                     let shines = |k| matches!(k, PartKind::Lamp | PartKind::Flashlight);
                     of_kind(rng, &shines).map(|lamp| match lamp.kind {
@@ -661,6 +675,12 @@ fn working_points(kind: PartKind) -> Vec<Vec2> {
             vec![v(-0.7, 0.5), v(0.0, 0.5), v(0.7, 0.5)]
         }
         PartKind::Balloon => vec![v(0.0, -0.6)],
+        // On the tray, and where it unloads.
+        PartKind::Lift => vec![v(0.2, -1.2), v(-1.0, 1.7)],
+        PartKind::Mirror => vec![Vec2::ZERO],
+        PartKind::Electromagnet => vec![v(0.0, -1.0)],
+        PartKind::Timer => vec![v(0.0, 0.7)],
+        PartKind::RobotCat => vec![v(0.0, 0.6), v(0.7, 0.0)],
         _ => Vec::new(),
     }
 }

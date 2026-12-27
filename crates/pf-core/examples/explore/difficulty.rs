@@ -95,6 +95,11 @@ pub fn mechanism(kind: PartKind) -> Option<&'static str> {
         Tacks => "tacks",
         Domino => "dominoes",
         ToyMouse => "mouse",
+        Lift => "lift",
+        Mirror => "mirror",
+        Electromagnet => "magnet",
+        Timer => "timer",
+        RobotCat => "cat",
     })
 }
 

@@ -256,5 +256,75 @@
         ]
       }
     ]
+  },
+  "going_up": {
+    "decoration": [8, 9, 10, 11],
+    "must_fail": [
+      {
+        "note": "The hamster wheel where the bowling ball comes down, so that the lift leaves without it",
+        "parts": [
+          {"id": 101, "kind": "lift", "pos": [8.5, 3.25], "length": 6.5},
+          {"id": 102, "kind": "hamster_wheel", "pos": [10, 0.9]}
+        ],
+        "links": [
+          {"kind": "belt", "a": {"part": 102}, "b": {"part": 101}}
+        ]
+      }
+    ]
+  },
+  "let_go": {
+    "must_fail": [
+      {
+        "note": "The magnet wired straight to the outlet, which never lets go",
+        "parts": [
+          {"id": 101, "kind": "electromagnet", "pos": [5.5, 6.875]}
+        ],
+        "links": [
+          {"kind": "wire", "a": {"part": 6}, "b": {"part": 101}}
+        ]
+      }
+    ]
+  },
+  "egg_timer": {
+    "decoration": [10],
+    "must_fail": [
+      {
+        "note": "Everything wired to the outlet, so that the magnet never lets go",
+        "parts": [
+          {"id": 102, "kind": "electromagnet", "pos": [11.25, 7.125]}
+        ],
+        "links": [
+          {"kind": "wire", "a": {"part": 10}, "b": {"part": 102}},
+          {"kind": "wire", "a": {"part": 10}, "b": {"part": 4, "socket": 1}}
+        ]
+      },
+      {
+        "note": "The magnet as a wedge that pushes the ball off its shelf",
+        "parts": [
+          {"id": 102, "kind": "electromagnet", "pos": [13, 6.5], "angle": -45}
+        ],
+        "links": [
+          {"kind": "wire", "a": {"part": 10}, "b": {"part": 4, "socket": 1}}
+        ]
+      }
+    ]
+  },
+  "cat_and_mouse": {
+    "must_fail": [
+      {
+        "note": "Cat and mouse without the bell",
+        "parts": [
+          {"id": 101, "kind": "robot_cat", "pos": [9.25, 5.45]},
+          {"id": 102, "kind": "toy_mouse", "pos": [6.5, 7.6]}
+        ]
+      },
+      {
+        "note": "The bell below the slope of the tennis ball, without a mouse",
+        "parts": [
+          {"id": 101, "kind": "robot_cat", "pos": [9.25, 5.45]},
+          {"id": 103, "kind": "bell", "pos": [6.75, 7.875]}
+        ]
+      }
+    ]
   }
 }

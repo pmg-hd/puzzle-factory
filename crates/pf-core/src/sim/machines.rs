@@ -53,6 +53,8 @@ impl Sim {
                 self.run_part(index);
             }
         }
+        self.run_magnets();
+        self.run_cats();
         for link in self.links.iter_mut().flatten() {
             link.live =
                 link.link.kind == LinkKind::Wire && self.parts[link.ends[1]].powered && link.alive;
@@ -104,6 +106,7 @@ impl Sim {
                     && match part.kind() {
                         PartKind::Outlet => true,
                         PartKind::Switch | PartKind::Button => part.on && powered[index],
+                        PartKind::Timer => part.on,
                         PartKind::Generator => {
                             self.rotary.train_of(index).is_some_and(|t| turning[t])
                                 && self.rotary.speed(index).abs() > GENERATOR_SPEED
@@ -148,7 +151,7 @@ impl Sim {
         let kind = part.kind();
         let running = f32::from(part.timer > 0.0);
         match kind {
-            PartKind::Lamp | PartKind::Fan | PartKind::Motor => {
+            PartKind::Lamp | PartKind::Fan | PartKind::Motor | PartKind::Electromagnet => {
                 if part.on != part.powered {
                     part.on = part.powered;
                     self.events.push(SimEvent::PowerChanged {
@@ -158,7 +161,10 @@ impl Sim {
                     });
                 }
                 part.activated |= part.on && (kind != PartKind::Motor || speed.abs() > 0.5);
-                let rate = if kind == PartKind::Lamp { 8.0 } else { 1.5 };
+                let rate = match kind {
+                    PartKind::Lamp | PartKind::Electromagnet => 8.0,
+                    _ => 1.5,
+                };
                 part.power = approach(part.power, f32::from(part.on), rate * DT);
                 if kind == PartKind::Fan {
                     part.spin += 25.0 * part.power * DT;
@@ -167,6 +173,11 @@ impl Sim {
             PartKind::Flashlight => {
                 part.power = approach(part.power, f32::from(part.on), 10.0 * DT);
             }
+            PartKind::Mirror => {
+                part.power = approach(part.power, f32::from(part.on), 8.0 * DT);
+            }
+            PartKind::Lift => self.run_lift(index, speed),
+            PartKind::Timer => self.run_timer(index),
             PartKind::SolarPanel => {
                 part.activated |= part.on;
                 part.power = approach(part.power, f32::from(part.on), 3.0 * DT);
@@ -198,6 +209,7 @@ impl Sim {
             PartKind::ToyMouse => {
                 let runs = part.timer > 0.0;
                 part.activated |= runs;
+                part.caught = (part.caught - DT).max(0.0);
                 part.power = approach(part.power, running, 4.0 * DT);
                 let heading = part.rot * if part.flip { -1.0 } else { 1.0 };
                 let along = velocity.dot(heading);
@@ -227,7 +239,7 @@ impl Sim {
             _ => {}
         }
         if kind != PartKind::Conveyor {
-            part.spin += speed * DT;
+            self.parts[index].spin += speed * DT;
         }
         if kind == PartKind::HamsterWheel {
             self.surfaces[index] = Surface::Clockwise(-speed * 0.8);
@@ -283,6 +295,7 @@ impl Sim {
         let fans: Vec<usize> = (0..self.parts.len())
             .filter(|i| self.parts[*i].kind() == PartKind::Fan && self.parts[*i].power > 0.02)
             .collect();
+        let magnets = self.magnets();
         let mut forces = vec![(Vec2::ZERO, 0.0); self.parts.len()];
         for index in 0..self.parts.len() {
             if !self.parts[index].alive || !self.parts[index].is_dynamic() {
@@ -306,6 +319,7 @@ impl Sim {
             if force.length() < ROLLING_RESISTANCE * mass * gravity.abs() {
                 force = Vec2::ZERO;
             }
+            force += self.attract(&magnets, index, velocity);
             let part = &self.parts[index];
             match part.kind() {
                 PartKind::Balloon => {
@@ -338,6 +352,7 @@ impl Sim {
                         torque -= lean.signum() * 2.0;
                     }
                 }
+                PartKind::RobotCat => torque += self.balance_cat(index),
                 _ => {}
             }
             forces[index] = (force, torque);

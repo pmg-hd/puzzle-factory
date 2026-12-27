@@ -243,6 +243,23 @@ fn handles_change_the_length_and_keep_the_other_end() {
 }
 
 #[test]
+fn upright_parts_grow_upwards() {
+    let lift = Placed::new(1, PartKind::Lift, 5.0, 1.5);
+    let foot = |part: &Placed| part.pos.y - part.extent() * 0.5;
+    let mut hand = Hand::new(vec![lift]);
+    hand.board.select(Some(Selection::Part(PartId(1))));
+    let [_, (_, top)] = hand.board.handles(&Free).unwrap();
+    let from = hand.board.camera.to_world(top);
+    assert!(from.x == 5.0 && from.y > 3.0, "{from}");
+    hand.drag(from, from + vec2(0.0, 1.1), &Free);
+    let part = hand.board.machine.parts[0];
+    assert_eq!((part.length, foot(&part), part.pos.x), (4.0, 0.0, 5.0));
+    assert_eq!(hand.board.stretch(1.0, &Free), Some(BoardEvent::Adjusted));
+    let part = hand.board.machine.parts[0];
+    assert_eq!((part.length, foot(&part)), (4.5, 0.0));
+}
+
+#[test]
 fn a_press_that_is_cancelled_at_once_holds_nothing() {
     let plank = Placed::new(1, PartKind::WoodPlank, 5.0, 5.0);
     let mut hand = Hand::new(vec![plank]);
@@ -599,5 +616,123 @@ fn a_held_button_turns_by_eighths_and_does_not_run_away() {
             step(&mut hand);
         }
         assert_ne!(step(&mut hand), button);
+    }
+}
+
+/// Quads that the helpers of a board take with a part selected.
+fn helpers(parts: Vec<Placed>, selected: u32) -> usize {
+    let mut hand = Hand::new(parts);
+    hand.board.select(Some(Selection::Part(PartId(selected))));
+    hand.ui.begin(&hand.input);
+    hand.board.draw_aim(&mut hand.ui);
+    hand.ui.end().quads.len()
+}
+
+#[test]
+fn aims_are_shown_for_what_can_be_aimed() {
+    let light = |mirror: bool| {
+        let mut parts = vec![
+            Placed::new(1, PartKind::Flashlight, 3.0, 5.0),
+            Placed::new(2, PartKind::SolarPanel, 12.0, 1.0),
+            Placed::new(3, PartKind::Crate, 14.0, 1.0),
+        ];
+        if mirror {
+            parts.push(Placed::new(4, PartKind::Mirror, 8.0, 5.0));
+        }
+        parts
+    };
+    // Without a mirror there is nothing to aim: a flashlight shows its direction.
+    assert_eq!(helpers(light(false), 1), 0);
+    for part in [1, 2, 4] {
+        assert!(helpers(light(true), part) > 0, "{part}");
+    }
+    assert_eq!(helpers(light(true), 3), 0);
+
+    let iron = |y: f32| {
+        vec![
+            Placed::new(1, PartKind::Electromagnet, 5.0, 7.0),
+            Placed::new(2, PartKind::SteelBall, 5.0, y),
+            Placed::new(3, PartKind::TennisBall, 5.0, 3.0),
+        ]
+    };
+    let (near, far) = (helpers(iron(5.5), 1), helpers(iron(1.0), 1));
+    assert!(near > far && far > 0);
+    assert_eq!(helpers(iron(5.5), 2), near);
+    assert_eq!(helpers(iron(5.5), 3), 0);
+    let cat = vec![
+        Placed::new(1, PartKind::RobotCat, 5.0, 0.5),
+        Placed::new(2, PartKind::ToyMouse, 8.0, 0.3),
+    ];
+    assert_eq!(helpers(cat.clone(), 1), helpers(cat, 2));
+}
+
+#[test]
+fn aims_follow_what_is_carried() {
+    let parts = vec![
+        Placed::new(1, PartKind::Flashlight, 3.0, 5.0),
+        Placed::new(2, PartKind::Mirror, 8.0, 7.0),
+    ];
+    let mut hand = Hand::new(parts);
+    let legs = |hand: &mut Hand| {
+        let machine = hand.board.shown();
+        let room = hand.board.room.clone();
+        pf_core::sim::aim(&room, &machine).beams.len()
+    };
+    assert_eq!(legs(&mut hand), 1);
+    hand.at(vec2(8.0, 7.0));
+    (hand.input.pressed, hand.input.down) = (true, true);
+    hand.step(&Free);
+    hand.at(vec2(8.0, 5.0));
+    hand.step(&Free);
+    assert!(hand.board.is_dragging());
+    // The mirror in the hand bends the light before it is let go.
+    assert_eq!(legs(&mut hand), 2);
+}
+
+#[test]
+fn buttons_leave_the_handles_free() {
+    let post = |y| Placed {
+        angle: 90.0,
+        ..Placed::new(1, PartKind::WoodPlank, 5.0, y)
+    };
+    let lift = |y| Placed::new(1, PartKind::Lift, 5.0, y);
+    for touch in [false, true] {
+        // With the buttons above the part and below it.
+        for part in [lift(1.5), post(3.0), lift(7.4), post(7.4)] {
+            let mut hand = Hand::new(vec![part]);
+            hand.input.is_touch = touch;
+            hand.board.select(Some(Selection::Part(PartId(1))));
+            hand.step(&Free);
+            hand.ui.begin(&hand.input);
+            hand.board.overlay(&mut hand.ui, &Free);
+            hand.ui.end();
+            let handles = hand.board.handles(&Free).unwrap();
+            assert!(!hand.board.buttons.is_empty());
+            for (name, button) in &hand.board.buttons {
+                let free = |at| button.distance(at) > hand.board.handle_radius() + 4.0;
+                assert!(handles.iter().all(|h| free(h.1)), "{name} {touch} {part:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn nothing_hides_what_a_magnet_reaches() {
+    for (y, angle) in [(9.2, 0.0), (9.2, 45.0), (3.0, 180.0), (5.0, 90.0)] {
+        let part = Placed::new(1, PartKind::Electromagnet, 9.0, y).angled(angle);
+        let mut hand = Hand::new(vec![part]);
+        hand.input.is_touch = true;
+        hand.board.select(Some(Selection::Part(PartId(1))));
+        hand.step(&Free);
+        hand.ui.begin(&hand.input);
+        hand.board.overlay(&mut hand.ui, &Free);
+        hand.ui.end();
+        let field = hand.board.magnet_field().unwrap();
+        for (name, button) in &hand.board.buttons {
+            assert!(!button.intersects(field), "{name} {y} {angle}");
+        }
+        // Tips are put where less is hidden.
+        let far = field.translate(vec2(field.w + 80.0, 0.0));
+        assert!(hand.board.hidden_by(field) > 5.0 * hand.board.hidden_by(far));
     }
 }

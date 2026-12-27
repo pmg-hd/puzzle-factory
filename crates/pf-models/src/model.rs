@@ -15,6 +15,9 @@ pub struct Emit<'a> {
     /// Seconds since any fixed moment; drives flicker and other idle motion
     /// that is not part of the simulation.
     pub time: f32,
+    /// Whether the machine runs. While it is being built, everything at rest stays
+    /// perfectly still, so that the picture does not have to be drawn again.
+    pub running: bool,
     /// Applied to every instance emitted while it is set.
     pub overlay: Overlay,
 }
@@ -27,6 +30,7 @@ impl<'a> Emit<'a> {
             particles: &mut scene.particles,
             beams: &mut scene.beams,
             time,
+            running: false,
             overlay: Overlay::None,
         }
     }
@@ -152,6 +156,11 @@ impl<'a, 'b> Stage<'a, 'b> {
 
     pub fn time(&self) -> f32 {
         self.out.time
+    }
+
+    /// See [`Emit::running`].
+    pub fn is_running(&self) -> bool {
+        self.out.running
     }
 
     /// Conjugates a local transform by the flip.

@@ -1,10 +1,10 @@
 //! Sound effects without a suitable free recording, made with tono.
 
 use super::bank::Sound;
-use super::{Material, Sfx, Size};
+use super::{Material, Sfx, Size, gadgets};
 use tono_core::dsl::{Adsr, Curve, DriveShape, Mode, Modulator, Node, NoiseColor, SoundDoc, Value};
 
-const RATE: u32 = 44_100;
+pub(super) const RATE: u32 = 44_100;
 /// Levels of the recorded effects, see tools/pack_sfx.py: loudest 40 ms of a
 /// one-shot and overall level of a loop, in dBFS.
 const LOUDNESS_DB: f32 = -15.0;
@@ -15,6 +15,10 @@ const CEILING: f32 = 0.89;
 pub fn render(sfx: Sfx, take: u8) -> Option<Sound> {
     // Spreads the takes of an effect around its nominal pitch.
     let vary = [1.0, 0.93, 1.08][usize::from(take) % 3];
+    if let Some(mut samples) = gadgets::render(sfx, take) {
+        finish(&mut samples, sfx.is_loop());
+        return Some(Sound::from_f32(RATE, &samples));
+    }
     let (secs, root) = match sfx {
         Sfx::Impact(Material::Rubber, size) => rubber(size, vary),
         Sfx::BalloonPop => balloon_pop(vary),
@@ -25,18 +29,20 @@ pub fn render(sfx: Sfx, take: u8) -> Option<Sound> {
         Sfx::Rocket => rocket(),
         _ => return None,
     };
-    let mut doc = SoundDoc::new(sfx.name(), root);
-    doc.duration = secs;
-    doc.sample_rate = RATE;
-    doc.seed = 11 + u64::from(take);
-    let (left, right) = tono_core::player::render_stereo(&doc);
-    let mut samples: Vec<f32> = left
-        .iter()
-        .zip(&right)
-        .map(|(l, r)| 0.5 * (l + r))
-        .collect();
+    let mut samples = perform(root, secs, 11 + u64::from(take));
     finish(&mut samples, sfx.is_loop());
     Some(Sound::from_f32(RATE, &samples))
+}
+
+/// Plays a graph for some seconds, in mono.
+pub(super) fn perform(root: Node, secs: f32, seed: u64) -> Vec<f32> {
+    let mut doc = SoundDoc::new("effect".to_owned(), root);
+    doc.duration = secs;
+    doc.sample_rate = RATE;
+    doc.seed = seed;
+    let (left, right) = tono_core::player::render_stereo(&doc);
+    let both = left.iter().zip(&right);
+    both.map(|(l, r)| 0.5 * (l + r)).collect()
 }
 
 /// Brings the sound to the common loudness, rounds off its peaks and fades out.
@@ -121,7 +127,7 @@ pub(crate) fn highpass(cutoff: impl Into<Value>) -> Node {
     }
 }
 
-fn glide(from: f32, to: f32, secs: f32) -> Value {
+pub(super) fn glide(from: f32, to: f32, secs: f32) -> Value {
     Modulator::Slide {
         from,
         to,

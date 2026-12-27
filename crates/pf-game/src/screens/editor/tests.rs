@@ -411,3 +411,75 @@ fn damaged_levels_get_no_picture() {
     assert!(game.locate("edit:1").is_some());
     assert!(!game.core.pictures.is_waiting());
 }
+
+/// Finds a part in the bin and drags it into the room.
+fn put(kind: PartKind, x: f32, y: f32) -> String {
+    let (id, name) = (kind.def().id, crate::screens::part_name(kind));
+    format!(
+        "
+        tap search
+        key ctrl+a
+        text {name}
+        wait 5
+        drag part:{id} world:{x},{y}
+        wait 5"
+    )
+}
+
+#[test]
+fn the_powered_parts_are_built_turned_and_stretched() {
+    crate::i18n::set(crate::i18n::Lang::En);
+    for touch in [false, true] {
+        let folder = Folder::new(if touch { "gadgets-touch" } else { "gadgets" });
+        let script = [
+            "wait 30".to_owned(),
+            put(PartKind::Electromagnet, 4.0, 7.0),
+            "
+            tap board.rotate_left
+            wait 80"
+                .to_owned(),
+            put(PartKind::Lift, 7.0, 2.0),
+            "
+            tap board.flip
+            wait 5
+            key =
+            wait 80"
+                .to_owned(),
+            put(PartKind::Mirror, 10.0, 6.0),
+            "
+            tap board.rotate_right
+            wait 5
+            tap board.rotate_right
+            wait 80"
+                .to_owned(),
+            put(PartKind::Timer, 12.0, 1.0),
+            put(PartKind::RobotCat, 4.0, 1.0),
+            "
+            tap board.flip
+            wait 5
+            key ctrl+s
+            wait 30"
+                .to_owned(),
+        ]
+        .join("\n");
+        play(&folder, StartScreen::Editor, touch, &script);
+        let kept = folder.levels();
+        let level = match &kept[..] {
+            [(_, level)] => level.clone(),
+            _ => folder.store().unsaved().expect("nothing was kept").level,
+        };
+        let part = |kind| {
+            let mut parts = level.machine.parts.iter();
+            *parts.find(|p| p.kind == kind).unwrap()
+        };
+        assert_eq!(level.machine.parts.len(), 5, "touch {touch}");
+        assert_eq!(part(PartKind::Electromagnet).angle, 45.0);
+        assert_eq!(part(PartKind::Mirror).angle, -30.0);
+        // Its middle stays on the grid of the beams.
+        let quarters = part(PartKind::Mirror).pos * 4.0;
+        assert!((quarters - quarters.round()).length() < 1e-3);
+        let lift = part(PartKind::Lift);
+        assert!(lift.flip && lift.extent() == 3.5, "{lift:?}");
+        assert!(part(PartKind::RobotCat).flip);
+    }
+}

@@ -29,7 +29,7 @@ pub(super) struct HeldBar {
 
 impl Board {
     /// The machine with whatever is being dragged at its new place.
-    fn shown(&self) -> Machine {
+    pub(super) fn shown(&self) -> Machine {
         if let Some(moved) = self.with_group_moved() {
             return moved;
         }
@@ -113,6 +113,7 @@ impl Board {
         let view = self.camera.view();
         ui.clipped(view, |ui| {
             self.draw_grid(ui);
+            self.draw_aim(ui);
             self.draw_sockets(ui);
             self.draw_handles(ui, rules);
             self.draw_lock(ui);
@@ -249,18 +250,25 @@ impl Board {
         }
     }
 
+    pub(super) fn handle_radius(&self) -> f32 {
+        if self.touch { 15.0 } else { 12.0 }
+    }
+
     fn draw_handles(&self, ui: &mut Ui, rules: &dyn Rules) {
         let Some(handles) = self.handles(rules) else {
             return;
         };
-        let angle = self.selected_part().map_or(0.0, |p| -p.angle.to_radians());
+        let angle = self.selected_part().map_or(0.0, |part| {
+            let along = part.kind.def().resize.map_or(Vec2::X, |r| r.along());
+            -part.angle.to_radians() - along.to_angle()
+        });
         let (light, dark, ink) = (
             ui.theme.accent_light,
             ui.theme.accent_dark,
             ui.theme.on_accent,
         );
         for (_, at) in handles {
-            let radius = if self.touch { 15.0 } else { 12.0 };
+            let radius = self.handle_radius();
             ui.paint
                 .circle(at + vec2(0.0, 1.5), radius + 2.0, Color::BLACK.alpha(0.45));
             ui.paint.circle_gradient(at, radius, light, dark);
@@ -371,21 +379,38 @@ impl Board {
         let gap = 8.0;
         let width = actions.len() as f32 * (size + gap) - gap;
         let clear = 26.0;
+        let (mut above, mut below) = (area.y - clear, area.bottom() + clear);
+        // The handles of a part that stands stick out towards the buttons.
+        for (_, at) in self.handles(rules).into_iter().flatten() {
+            let room = self.handle_radius() + 14.0;
+            above = above.min(at.y - room);
+            below = below.max(at.y + room);
+        }
         let mut view = self.camera.view().inset(8.0);
         if rules.authoring() {
             // The editor has buttons of its own at the left edge.
             view.cut_left(58.0);
         }
-        let mut bar = Rect::new(
-            area.center().x - width * 0.5,
-            area.y - clear - size,
-            width,
-            size,
-        );
+        let mut bar = Rect::new(area.center().x - width * 0.5, above - size, width, size);
         if bar.y < view.y {
-            bar.y = area.bottom() + clear;
+            bar.y = below;
         }
         let mut bar = bar.clamp_into(view);
+        // Off the field of a magnet, if there is room on its other side or behind it.
+        if let Some(field) = self.magnet_field()
+            && bar.intersects(field)
+        {
+            let places = [
+                above - size,
+                below,
+                field.bottom() + 8.0,
+                field.y - 8.0 - size,
+            ];
+            let mut places = places.into_iter().map(|y| Rect { y, ..bar });
+            let is_free =
+                |place: &Rect| place.clamp_into(view) == *place && !place.intersects(field);
+            bar = places.find(is_free).unwrap_or(bar);
+        }
         let selection = self.selection_key();
         let at = match self.selected_part() {
             Some(part) => self.camera.to_screen(part.pos),

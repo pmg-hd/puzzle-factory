@@ -14,7 +14,7 @@ mod texts;
 
 use super::bin::Bin;
 use super::my_levels::title_of;
-use super::tips::tip;
+use super::tips::{about, tip, tip_beside};
 use super::workshop::Layout;
 use super::{info_card, react, running, settings};
 use crate::board::history::History;
@@ -627,7 +627,13 @@ impl Editor {
         // Not while something is being held or asked for.
         let busy = self.stage.board.is_dragging() || self.goals.question().is_some();
         if !busy && self.dialog.is_none() {
-            tip(cx, view, &format!("editor.{}", self.mode.id()));
+            let shown = tip(cx, view, &format!("editor.{}", self.mode.id()));
+            let board = &self.stage.board;
+            let part = board.selected_part().filter(|_| self.mode == Mode::Build);
+            if let Some(id) = part.and_then(|p| about(p.kind)).filter(|_| !shown) {
+                let view = view.inset_ltrb(58.0, 0.0, 0.0, 0.0);
+                tip_beside(cx, view, id, |rect| board.hidden_by(rect));
+            }
         }
         go
     }
@@ -752,6 +758,7 @@ impl Screen for Editor {
         if running {
             let board = &self.stage.board;
             Goals::draw_areas(cx.ui, board, &self.draft);
+            self.stage.draw_signs(cx.ui);
         } else {
             events = self.overlays(cx, view);
         }

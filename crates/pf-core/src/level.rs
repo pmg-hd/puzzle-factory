@@ -76,6 +76,12 @@ impl Placed {
         self.kind.size_for(self.length)
     }
 
+    /// Actual length of resizable parts, which is the height of upright ones.
+    /// The width of all others.
+    pub fn extent(&self) -> f32 {
+        self.kind.extent_for(self.length)
+    }
+
     /// Maps a point of the local frame to the world.
     pub fn to_world(&self, local: Vec2) -> Vec2 {
         let local = if self.flip {
@@ -90,7 +96,11 @@ impl Placed {
     pub fn socket_pos(&self, socket: u8) -> Option<Vec2> {
         let def = self.kind.def();
         let mut local = def.sockets.get(socket as usize)?.pos;
-        local.x *= self.size().x / def.size.x;
+        if self.kind.is_upright() {
+            local.y -= 0.5 * (self.size().y - def.size.y);
+        } else {
+            local.x *= self.size().x / def.size.x;
+        }
         Some(self.to_world(local))
     }
 }
@@ -248,6 +258,7 @@ impl Goal {
             kind,
             Trampoline
                 | Conveyor
+                | Lift
                 | SmallGear
                 | LargeGear
                 | Motor
@@ -260,12 +271,15 @@ impl Goal {
                 | Fan
                 | Lamp
                 | Flashlight
+                | Electromagnet
+                | Timer
                 | Dynamite
                 | Rocket
                 | Cannon
                 | Scissors
                 | BoxingGlove
                 | ToyMouse
+                | RobotCat
                 | Bell
         )
     }

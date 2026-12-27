@@ -1,0 +1,58 @@
+{
+  "format": 1,
+  "title": "Smoke and Mirrors",
+  "author": "Pablo Medina",
+  "objective": "Ring the bell and get the bowling ball into the basket.",
+  "hint": "Light turns the corner at a mirror. Behind the magnifier it is hot, but it does not reach far, so choose its place well.",
+  "translations": {
+    "es": {
+      "title": "Juego de espejos",
+      "objective": "Haz sonar la campana y lleva la bola de bolos a la canasta.",
+      "hint": "Con un espejo, la luz dobla la esquina. Detrás de la lupa quema, pero no llega lejos, así que elige bien dónde ponerla."
+    }
+  },
+  "room": { "width": 20, "height": 11.25, "theme": "night" },
+  "machine": {
+    "parts": [
+      { "id": 1, "kind": "wood_plank", "pos": [1.25, 4.5], "angle": -15, "length": 2 },
+      { "id": 2, "kind": "tennis_ball", "pos": [0.75, 4.98] },
+      { "id": 3, "kind": "brick_wall", "pos": [4, 3.25], "angle": 90, "length": 2 },
+      { "id": 4, "kind": "flashlight", "pos": [3, 1.0] },
+      { "id": 5, "kind": "wood_plank", "pos": [3, 0.625], "length": 1.5 },
+      { "id": 6, "kind": "mirror", "pos": [6, 1.0] },
+      { "id": 7, "kind": "brick_wall", "pos": [8, 1.5], "angle": 90, "length": 3 },
+      { "id": 8, "kind": "brick_wall", "pos": [8, 4.5], "angle": 90, "length": 3 },
+      { "id": 9, "kind": "wood_plank", "pos": [9.5, 6.125], "length": 2.5 },
+      { "id": 10, "kind": "hook", "pos": [11.5, 9.85] },
+      { "id": 11, "kind": "steel_beam", "pos": [11.5, 10.2], "length": 2 },
+      { "id": 12, "kind": "weight", "pos": [11.5, 5.4] },
+      { "id": 13, "kind": "bell", "pos": [11.5, 0.5] },
+      { "id": 14, "kind": "solar_panel", "pos": [13.5, 4.65], "flip": true },
+      { "id": 15, "kind": "wood_plank", "pos": [13.5, 4.125], "length": 2 },
+      { "id": 16, "kind": "motor", "pos": [14, 0.5] },
+      { "id": 17, "kind": "conveyor", "pos": [15.5, 2.8], "length": 4 },
+      { "id": 18, "kind": "bowling_ball", "pos": [14.5, 3.53] },
+      { "id": 19, "kind": "basket", "pos": [18.5, 0.55] }
+    ],
+    "links": [
+      { "kind": "rope", "a": { "part": 10 }, "b": { "part": 12 } },
+      { "kind": "wire", "a": { "part": 14 }, "b": { "part": 16, "socket": 1 } },
+      { "kind": "belt", "a": { "part": 16 }, "b": { "part": 17 } }
+    ]
+  },
+  "stock": [
+    { "item": { "part": "mirror" }, "count": 3 },
+    { "item": { "part": "magnifier" }, "count": 1 }
+  ],
+  "goals": [
+    { "type": "activate", "part": 13 },
+    { "type": "inside", "part": 18, "container": 19 }
+  ],
+  "solution": {
+    "parts": [
+      { "id": 101, "kind": "mirror", "pos": [6, 7.25] },
+      { "id": 102, "kind": "mirror", "pos": [13.25, 7.25], "angle": 90 },
+      { "id": 103, "kind": "magnifier", "pos": [10, 6.95] }
+    ]
+  }
+}

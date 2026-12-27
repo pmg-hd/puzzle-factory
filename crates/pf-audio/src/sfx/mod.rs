@@ -1,6 +1,7 @@
 //! The catalogue of sound effects and how collisions map onto it.
 
 pub mod bank;
+mod gadgets;
 pub(crate) mod synth;
 
 /// Surface families with their own impact recordings.
@@ -82,6 +83,8 @@ enum Origin {
     Synth(u8),
     /// A loop made with tono.
     SynthLoop,
+    /// The same, but made so that its end leads into its start.
+    SynthCycle,
 }
 
 /// Static description of one sound effect.
@@ -153,7 +156,7 @@ macro_rules! catalogue {
     };
 }
 
-use Origin::{Loop, Recorded, Synth, SynthLoop};
+use Origin::{Loop, Recorded, Synth, SynthCycle, SynthLoop};
 
 catalogue! {
     Trampoline = "trampoline" Recorded(3), -7.0 dB, 0.04;
@@ -193,6 +196,31 @@ catalogue! {
     /// Scissors snipping.
     Scissors = "scissors" Recorded(2), -6.0 dB, 0.03;
     GearJam = "gear_jam" Recorded(1), -4.0 dB, 0.04;
+    MagnetOn = "magnet_on" Synth(2), -9.0 dB, 0.02;
+    MagnetOff = "magnet_off" Synth(2), -11.0 dB, 0.02;
+    /// Loop: an electromagnet with power.
+    MagnetHum = "magnet_hum" SynthCycle, -15.0 dB, 0.0;
+    /// Iron clacking onto an electromagnet.
+    MagnetCatch = "magnet_catch" Synth(3), -6.0 dB, 0.05;
+    /// Loop: the winch and the chain of a lift.
+    Lift = "lift" SynthCycle, -9.0 dB, 0.0;
+    /// The tray of a lift arriving at one of its ends.
+    LiftStop = "lift_stop" Synth(2), -9.0 dB, 0.03;
+    /// Winding up a kitchen timer.
+    TimerStart = "timer_start" Synth(2), -12.0 dB, 0.02;
+    /// Two takes, which alternate: tick, tock.
+    TimerTick = "timer_tick" Synth(2), -18.5 dB, 0.01;
+    TimerRing = "timer_ring" Synth(1), -14.0 dB, 0.01;
+    /// Loop: the servos and tyres of a robot cat that runs.
+    CatRun = "cat_run" SynthCycle, -11.0 dB, 0.0;
+    /// Loop: a pleased robot cat.
+    CatPurr = "cat_purr" SynthCycle, -10.0 dB, 0.0;
+    /// A robot cat that wakes up or wonders.
+    CatChirp = "cat_chirp" Synth(2), -11.0 dB, 0.04;
+    CatMeow = "cat_meow" Synth(3), -10.0 dB, 0.03;
+    CatHiss = "cat_hiss" Synth(2), -11.0 dB, 0.04;
+    /// Light that meets a mirror.
+    Glint = "glint" Synth(2), -20.0 dB, 0.02;
     UiClick = "ui_click" Recorded(1), -9.0 dB, 0.02;
     UiHover = "ui_hover" Recorded(1), -20.0 dB, 0.03;
     UiBack = "ui_back" Recorded(1), -9.0 dB, 0.02;
@@ -283,7 +311,7 @@ impl Sfx {
 
     /// Whether the sound repeats until it is stopped.
     pub fn is_loop(self) -> bool {
-        matches!(self.entry().origin, Loop | SynthLoop)
+        matches!(self.entry().origin, Loop | SynthLoop | SynthCycle)
     }
 
     /// Chooses the sounds of a collision between surfaces `a` and `b`. `mass`

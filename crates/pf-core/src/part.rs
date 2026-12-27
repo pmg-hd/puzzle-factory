@@ -68,8 +68,9 @@ pub enum SocketKind {
 #[derive(Clone, Copy, Debug)]
 pub struct Socket {
     pub kind: SocketKind,
-    /// Position in the local frame. For resizable parts the `x` coordinate
-    /// scales with the length: it is given for the default length.
+    /// Position in the local frame. For resizable parts it is given for the
+    /// default length: `x` scales with the length, and sockets of upright
+    /// parts keep their height above the lower end.
     pub pos: Vec2,
 }
 
@@ -79,6 +80,16 @@ pub struct Resize {
     pub min: f32,
     pub max: f32,
     pub step: f32,
+    /// The length is the height of the part: it runs along the local `y`
+    /// instead of `x`.
+    pub upright: bool,
+}
+
+impl Resize {
+    /// Direction of the length in the local frame.
+    pub fn along(&self) -> Vec2 {
+        if self.upright { Vec2::Y } else { Vec2::X }
+    }
 }
 
 /// Static description of a part kind.
@@ -110,10 +121,17 @@ macro_rules! resize {
         None
     };
     ($min:literal $max:literal $step:literal) => {
+        resize!(@ $min $max $step false)
+    };
+    ($min:literal $max:literal $step:literal upright) => {
+        resize!(@ $min $max $step true)
+    };
+    (@ $min:literal $max:literal $step:literal $upright:literal) => {
         Some(Resize {
             min: $min,
             max: $max,
             step: $step,
+            upright: $upright,
         })
     };
 }
@@ -123,7 +141,7 @@ macro_rules! catalog {
         $(#[$doc:meta])*
         $kind:ident $id:literal $category:ident
         size($w:literal, $h:literal) rotate($rot:literal) flip($flip:literal)
-        resize($($resize:literal)*) dynamic($dynamic:literal)
+        resize($($resize:tt)*) dynamic($dynamic:literal)
         sockets($($socket:tt)*);
     )*) => {
         /// Every kind of machine part.
@@ -201,6 +219,11 @@ catalog! {
     Conveyor "conveyor" Motion
         size(3.0, 0.6) rotate(0.0) flip(false) resize(2.0 6.0 1.0) dynamic(false)
         sockets(Shaft 0.0 0.0);
+    /// Its tray rises while the shaft turns clockwise and sinks slowly when nothing
+    /// drives it. At the top the load rolls off over the mast, on the left side.
+    Lift "lift" Motion
+        size(1.5, 3.0) rotate(0.0) flip(true) resize(2.0 8.0 0.5 upright) dynamic(false)
+        sockets(Shaft -0.55 -1.2);
     /// Meshes with adjacent gears, turning them the opposite way.
     SmallGear "small_gear" Motion
         size(1.0, 1.0) rotate(0.0) flip(false) resize() dynamic(false)
@@ -258,6 +281,19 @@ catalog! {
     Magnifier "magnifier" Power
         size(0.7, 1.4) rotate(0.0) flip(true) resize() dynamic(false) sockets();
 
+    /// Reflects beams of light on both sides. Its centre goes on the grid, so that
+    /// it meets the beam of a flashlight.
+    Mirror "mirror" Power
+        size(0.78, 0.78) rotate(15.0) flip(false) resize() dynamic(false) sockets();
+    /// Pulls iron things to its lower side while powered, and holds them.
+    Electromagnet "electromagnet" Power
+        size(1.0, 0.75) rotate(45.0) flip(false) resize() dynamic(false)
+        sockets(PowerIn 0.0 0.05);
+    /// Bump it and it ticks for 4 seconds, then gives power for 8 seconds.
+    Timer "timer" Power
+        size(1.0, 1.0) rotate(0.0) flip(false) resize() dynamic(false)
+        sockets(PowerOut 0.3 -0.4);
+
     // --- Fire ------------------------------------------------------------
     /// Its flame lights fuses, burns ropes and pops balloons.
     Candle "candle" Fire
@@ -310,6 +346,10 @@ catalog! {
     /// Bump it and it scurries forward, turning around at walls.
     ToyMouse "toy_mouse" Gadgets
         size(0.8, 0.45) rotate(0.0) flip(true) resize() dynamic(true) sockets();
+    /// Sleeps until a mouse runs in front of it, chases it and pushes aside what is
+    /// in the way. A bell or a bang scares it off.
+    RobotCat "robot_cat" Gadgets
+        size(1.0, 0.9) rotate(0.0) flip(true) resize() dynamic(true) sockets();
     /// Rings when hit.
     Bell "bell" Gadgets
         size(0.8, 1.0) rotate(0.0) flip(false) resize() dynamic(false) sockets();
@@ -330,11 +370,29 @@ impl PartKind {
     /// Bounding box for a given length; `0.0` selects the default length.
     pub fn size_for(self, length: f32) -> Vec2 {
         let def = self.def();
-        if def.resize.is_some() && length > 0.0 {
-            Vec2::new(length, def.size.y)
-        } else {
-            def.size
+        match def.resize {
+            Some(resize) if length > 0.0 && resize.upright => Vec2::new(def.size.x, length),
+            Some(_) if length > 0.0 => Vec2::new(length, def.size.y),
+            _ => def.size,
         }
+    }
+
+    /// What [`PartView::length`](crate::PartView::length) is for a part of the
+    /// given length: the height of upright kinds, the width of all others.
+    pub fn extent_for(self, length: f32) -> f32 {
+        let size = self.size_for(length);
+        if self.is_upright() { size.y } else { size.x }
+    }
+
+    /// Whether the length of this kind is its height.
+    pub fn is_upright(self) -> bool {
+        self.def().resize.is_some_and(|resize| resize.upright)
+    }
+
+    /// Made of iron and able to move, so that an electromagnet attracts it.
+    pub fn is_magnetic(self) -> bool {
+        use PartKind::*;
+        matches!(self, SteelBall | Weight | Bucket | ToyMouse)
     }
 
     pub fn from_id(id: &str) -> Option<PartKind> {
@@ -354,7 +412,8 @@ mod tests {
             assert!(ids.insert(def.id), "duplicate id {}", def.id);
             assert_eq!(PartKind::from_id(def.id), Some(def.kind));
             if let Some(r) = def.resize {
-                assert!((r.min..=r.max).contains(&def.size.x));
+                let length = if r.upright { def.size.y } else { def.size.x };
+                assert!((r.min..=r.max).contains(&length));
             }
         }
     }

@@ -171,6 +171,10 @@ wires. It knows nothing about levels: the trait `Rules` tells it which parts may
 be changed and how many are left in the bin. `LevelRules` protects the parts of
 the level and counts the stock, and the editor allows everything.
 
+While a mirror, an electromagnet or a robot cat is held or selected, the board shows
+where it reaches (`board/aim.rs`). `pf-core::sim::aim` works that out with the code of
+the running machine, once for every change of the machine.
+
 Whether a part fits is decided by `pf-core::edit`, the same code that validates
 level files. A `Stage` is a board that can be set in motion: it adds the
 `Runner`, sound and particle effects.

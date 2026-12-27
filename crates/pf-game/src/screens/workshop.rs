@@ -4,7 +4,7 @@ use super::bin::Bin;
 use super::ending::Ending;
 use super::intro::{self, Intro, Item, Landing, Spot};
 use super::medals::{self, Medal, Row, comet, medal};
-use super::tips::tip_beside;
+use super::tips::{about, tip_beside};
 use super::zone::Zone;
 use super::{bar_height, dialog_size, info_card, react, running, settings, stars};
 use crate::board::BoardEvent;
@@ -862,6 +862,11 @@ impl Workshop {
         if board.tool() == Some(LinkKind::Rope) && parts.any(|p| p.kind == PartKind::Pulley) {
             return tip_beside(cx, view, "pulley", hidden);
         }
+        if let Some(id) = board.selected_part().and_then(|p| about(p.kind))
+            && tip_beside(cx, view, id, hidden)
+        {
+            return true;
+        }
         let has = |link: bool| {
             let mut stock = self.rules.stock.iter();
             stock.any(|s| matches!(s.item, StockKind::Link(_)) == link)
@@ -1232,6 +1237,7 @@ impl Screen for Workshop {
         self.stage.board.camera.layout(cx.ui.screen(), view);
         cx.ui.toasts_below(view.y + 6.0);
         let running = self.is_running();
+        self.stage.draw_signs(cx.ui);
         self.draw_goals(cx.ui);
         self.draw_met(cx.ui);
         let mut spots = Vec::new();
@@ -1247,7 +1253,9 @@ impl Screen for Workshop {
                 cx.core.mark(*name, *rect);
             }
             // A tip leaves no room for more words on a phone.
-            if !(self.reading && cx.ui.is_compact()) {
+            if self.reading && cx.ui.is_compact() {
+                self.stage.board.info_card = None;
+            } else {
                 info_card(cx.ui, &mut self.stage.board, view);
             }
         }

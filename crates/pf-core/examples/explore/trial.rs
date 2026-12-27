@@ -27,6 +27,8 @@ pub struct Trace {
     pub awake: BTreeMap<PartId, f32>,
     /// The way of everything that can move, at points at least 0.1 m apart.
     pub paths: BTreeMap<PartId, (PartKind, Vec<Vec2>)>,
+    /// Every beam of light that was seen, as a line.
+    pub beams: Vec<[Vec2; 2]>,
     /// How close each goal came to being met, from 0 to 1.
     pub closeness: Vec<f32>,
 }
@@ -76,6 +78,12 @@ pub fn run(level: &Level, machine: &Machine, limit: f32) -> Trace {
             continue;
         }
         let now: BTreeMap<PartId, PartView> = sim.parts().map(|p| (p.id, p)).collect();
+        for beam in sim.light_beams() {
+            let line = [beam.from, beam.to];
+            if trace.beams.len() < 50 && !trace.beams.contains(&line) {
+                trace.beams.push(line);
+            }
+        }
         for part in now.values() {
             let from = start.get(&part.id).unwrap_or(part);
             if part.pos.distance(from.pos) > WAKE_DISTANCE || is_working(part, from) {
@@ -85,8 +93,14 @@ pub fn run(level: &Level, machine: &Machine, limit: f32) -> Trace {
                 .entry(part.id)
                 .or_insert((part.pos, part.angle, part.power));
             let busy = part.burning
-                || matches!(part.kind, PartKind::HamsterWheel | PartKind::ToyMouse)
-                    && part.power > 0.0;
+                || match part.kind {
+                    PartKind::HamsterWheel
+                    | PartKind::ToyMouse
+                    | PartKind::Lift
+                    | PartKind::RobotCat => part.power > 0.0,
+                    PartKind::Timer => part.pose > 0.0,
+                    _ => false,
+                };
             if busy
                 || part.pos.distance(anchor.0) > REST_DISTANCE
                 || (part.angle - anchor.1).abs() > 0.05
@@ -141,7 +155,10 @@ fn doer(event: &SimEvent) -> Option<PartId> {
         | MouseStarted { part, .. }
         | BellRung { part, .. }
         | GlovePunched { part, .. }
-        | ScissorsSnapped { part, .. } => Some(*part),
+        | ScissorsSnapped { part, .. }
+        | MagnetCaught { part, .. }
+        | TimerStarted { part, .. }
+        | CatMoodChanged { part, .. } => Some(*part),
         _ => None,
     }
 }
@@ -150,6 +167,7 @@ fn doer(event: &SimEvent) -> Option<PartId> {
 fn is_working(now: &PartView, start: &PartView) -> bool {
     match now.kind {
         PartKind::Seesaw => (now.pose - start.pose).abs() > 0.15,
+        PartKind::Lift => now.pose > 0.25,
         PartKind::Pulley => (now.spin - start.spin).abs() > 0.3,
         PartKind::Balloon => false,
         kind if kind.def().dynamic => false,

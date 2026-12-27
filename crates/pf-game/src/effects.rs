@@ -1,9 +1,9 @@
 //! Particles, flashes and camera shake that accompany what the machine does.
 
-use glam::{Vec2, Vec3, Vec4, vec3};
+use glam::{Vec2, Vec3, Vec4, vec2, vec3};
 use pf_core::PartId;
 use pf_core::part::PartKind;
-use pf_core::sim::MaterialClass;
+use pf_core::sim::{CatMood, MaterialClass};
 use pf_core::{Machine, PartView, SimEvent};
 use pf_models::Emit;
 use pf_scene::{Particle, ParticleKind, PointLight};
@@ -51,11 +51,11 @@ struct Flash {
     life: f32,
 }
 
-/// The smoke behind a burning rocket.
+/// The smoke behind a burning rocket, or the dust behind a running cat.
 #[derive(Clone, Copy, Debug)]
 struct Trail {
     part: PartId,
-    /// Where the nozzle was at the last frame.
+    /// Where it came from at the last frame.
     nozzle: Vec2,
     /// Puffs that are due, not yet a whole one.
     due: f32,
@@ -67,6 +67,9 @@ const PUFF_GAP: f32 = 0.11;
 const PUFF_RATE: f32 = 18.0;
 /// Puffs per frame, however far a rocket came.
 const MOST_PUFFS: f32 = 40.0;
+/// Metres between the puffs behind a cat, and the speed below which it raises none.
+const DUST_GAP: f32 = 0.35;
+const DUST_SPEED: f32 = 1.0;
 
 #[derive(Clone, Debug)]
 pub struct Effects {
@@ -251,6 +254,7 @@ impl Effects {
     /// Reacts to an event. `machine` tells what the parts were at the start.
     pub fn event(&mut self, event: &SimEvent, machine: &Machine) {
         const WARM: Vec3 = vec3(1.0, 0.55, 0.18);
+        const COLD: Vec3 = vec3(0.45, 0.72, 1.0);
         let kind_of = |part| machine.part(part).map(|p| p.kind);
         match *event {
             SimEvent::Impact {
@@ -345,6 +349,27 @@ impl Effects {
                 let golden = vec3(1.0, 0.75, 0.3);
                 self.twinkle(pos, 4 + strength.min(6.0) as usize, golden);
             }
+            SimEvent::MagnetCaught { pos, .. } => {
+                self.sparks(pos, 7, 2.4, COLD);
+                self.smoke(pos, 2, 0.6, 0.14, 0.6);
+            }
+            SimEvent::PowerChanged { part, pos, on } => {
+                if on && kind_of(part) == Some(PartKind::Electromagnet) {
+                    self.twinkle(pos, 5, COLD);
+                }
+            }
+            SimEvent::LiftArrived { pos, top, .. } => {
+                let count = if top { 1 } else { 4 };
+                self.smoke(pos, count, 0.6, 0.18, 0.55);
+            }
+            SimEvent::TimerTicked { pos, left: 0, .. } => {
+                self.twinkle(pos, 8, vec3(1.0, 0.75, 0.3));
+            }
+            SimEvent::CatMoodChanged { pos, mood, .. } => match mood {
+                CatMood::Scared => self.smoke(pos - Vec2::Y * 0.4, 6, 1.1, 0.2, 0.6),
+                CatMood::Pleased => self.twinkle(pos, 7, vec3(1.0, 0.35, 0.6)),
+                _ => {}
+            },
             _ => {}
         }
     }
@@ -425,6 +450,10 @@ impl Effects {
     pub fn follow(&mut self, parts: &[PartView], dt: f32) {
         let before = std::mem::take(&mut self.trails);
         for view in parts {
+            if view.kind == PartKind::RobotCat && view.power > 0.8 {
+                self.raise_dust(view, &before, dt);
+                continue;
+            }
             if view.kind != PartKind::Rocket || !view.burning || view.pose < 1.0 {
                 continue;
             }
@@ -454,6 +483,26 @@ impl Effects {
                 due: due.fract(),
             });
         }
+    }
+
+    /// Little clouds where the wheels of a cat were.
+    fn raise_dust(&mut self, view: &PartView, before: &[Trail], dt: f32) {
+        let side = if view.flip { 1.0 } else { -1.0 };
+        let paws = view.pos + Vec2::from_angle(view.angle).rotate(vec2(0.4 * side, -0.42));
+        let last = before.iter().find(|t| t.part == view.id);
+        let (from, mut due) = last.map_or((paws, 0.0), |t| (t.nozzle, t.due));
+        let way = from.distance(paws);
+        if way > DUST_SPEED * dt {
+            due += way / DUST_GAP;
+        }
+        for _ in 0..(due as usize).min(3) {
+            self.smoke(paws, 1, 0.35, 0.15, 0.62);
+        }
+        self.trails.push(Trail {
+            part: view.id,
+            nozzle: paws,
+            due: due.fract(),
+        });
     }
 
     pub fn update(&mut self, dt: f32) {
@@ -589,6 +638,29 @@ mod tests {
         assert!((15..60).contains(&effects.specks.len()));
         effects.follow(&[], 1.0 / 60.0);
         assert!(effects.trails.is_empty());
+    }
+
+    #[test]
+    fn only_a_running_cat_raises_dust() {
+        let machine = Machine {
+            parts: vec![Placed::new(1, PartKind::RobotCat, 2.0, 0.45)],
+            links: Vec::new(),
+        };
+        let rest = pf_core::sim::rest_views(&machine).0[0];
+        for (speed, wanted) in [(0.0, 0..1), (2.6, 5..10)] {
+            let mut effects = Effects::default();
+            for frame in 0..60 {
+                let view = PartView {
+                    power: 1.0,
+                    pos: rest.pos + Vec2::X * speed * frame as f32 / 60.0,
+                    ..rest
+                };
+                effects.follow(&[view], 1.0 / 60.0);
+            }
+            assert!(wanted.contains(&effects.specks.len()));
+            effects.follow(&[rest], 1.0 / 60.0);
+            assert!(effects.trails.is_empty());
+        }
     }
 
     #[test]

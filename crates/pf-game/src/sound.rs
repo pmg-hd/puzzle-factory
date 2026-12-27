@@ -4,8 +4,8 @@ use crate::board::BoardEvent;
 use crate::save::Settings;
 use pf_audio::{AudioEngine, AudioHandle, Material, MusicState, MusicTheme, Play, Sfx, Stinger};
 use pf_core::part::PartKind;
-use pf_core::sim::MaterialClass;
-use pf_core::{Machine, PartView, SimEvent};
+use pf_core::sim::{CatMood, MaterialClass, TIMER_POWERS, TIMER_TIME};
+use pf_core::{Machine, PartId, PartView, SimEvent};
 use pf_ui::SoundCue;
 use sdl3::audio::{AudioCallback, AudioFormat, AudioSpec, AudioStream, AudioStreamWithCallback};
 
@@ -98,9 +98,13 @@ enum Hum {
     Mouse,
     Rocket,
     Fuse,
+    Magnet,
+    Lift,
+    Cat,
+    Purr,
 }
 
-const HUMS: [(Hum, Sfx); 8] = [
+const HUMS: [(Hum, Sfx); 12] = [
     (Hum::Motor, Sfx::Motor),
     (Hum::Fan, Sfx::Fan),
     (Hum::Conveyor, Sfx::Conveyor),
@@ -109,6 +113,10 @@ const HUMS: [(Hum, Sfx); 8] = [
     (Hum::Mouse, Sfx::Mouse),
     (Hum::Rocket, Sfx::Rocket),
     (Hum::Fuse, Sfx::Fuse),
+    (Hum::Magnet, Sfx::MagnetHum),
+    (Hum::Lift, Sfx::Lift),
+    (Hum::Cat, Sfx::CatRun),
+    (Hum::Purr, Sfx::CatPurr),
 ];
 
 /// What a part contributes to the running noises, from 0 to 1.
@@ -118,15 +126,28 @@ fn hum_of(view: &PartView, spin_speed: f32) -> Option<(Hum, f32)> {
         PartKind::Motor => (Hum::Motor, view.power.max(turning)),
         PartKind::Fan => (Hum::Fan, view.power),
         PartKind::Conveyor => (Hum::Conveyor, turning),
+        PartKind::Lift => (Hum::Lift, view.power),
+        PartKind::Electromagnet => (Hum::Magnet, view.power),
         PartKind::HamsterWheel => (Hum::Hamster, view.power),
         PartKind::SmallGear | PartKind::LargeGear => (Hum::Gears, turning * 0.7),
         PartKind::ToyMouse => (Hum::Mouse, view.power),
+        PartKind::RobotCat if view.mood() == Some(CatMood::Pleased) => (Hum::Purr, 1.0),
+        // Half awake it sits.
+        PartKind::RobotCat => (Hum::Cat, (2.0 * view.power - 1.0).max(0.0)),
         PartKind::Rocket if view.burning && view.pose >= 1.0 => (Hum::Rocket, 1.0),
         PartKind::Rocket | PartKind::Dynamite | PartKind::Cannon if view.burning => {
             (Hum::Fuse, 0.8)
         }
         _ => return None,
     })
+}
+
+/// Beats of the clockwork of a timer until it rings, given the share of the dial
+/// that is left. The last seconds are in more of a hurry.
+fn beats(left: f32) -> f32 {
+    const HURRY: f32 = 3.0;
+    let left = left * TIMER_TIME;
+    left * 2.0 + left.min(HURRY) * 2.0
 }
 
 fn material(class: MaterialClass) -> Material {
@@ -149,6 +170,8 @@ pub struct Sound {
     /// Theme of the level that is probably played next.
     next: Option<MusicTheme>,
     humming: [bool; HUMS.len()],
+    /// Mirrors that have met light since the start.
+    glinted: Vec<PartId>,
 }
 
 impl Sound {
@@ -287,10 +310,48 @@ impl Sound {
                     };
                     play(sfx, 1.0, pos.x);
                 }
-                SimEvent::PowerChanged { part, pos, .. } => {
+                SimEvent::PowerChanged { part, pos, on } => {
                     let kind = machine.part(*part).map(|p| p.kind);
-                    if matches!(kind, Some(PartKind::Lamp | PartKind::Flashlight)) {
-                        play(Sfx::LampClick, 1.0, pos.x);
+                    match kind {
+                        Some(PartKind::Lamp | PartKind::Flashlight) => {
+                            play(Sfx::LampClick, 1.0, pos.x);
+                        }
+                        Some(PartKind::Timer) if *on => play(Sfx::LampClick, 0.8, pos.x),
+                        Some(PartKind::Electromagnet) => {
+                            let sfx = if *on { Sfx::MagnetOn } else { Sfx::MagnetOff };
+                            play(sfx, 1.0, pos.x);
+                        }
+                        _ => {}
+                    }
+                }
+                SimEvent::MagnetCaught { pos, caught, .. } => {
+                    let (gain, pitch) = match machine.part(*caught).map(|p| p.kind) {
+                        Some(PartKind::Weight) => (1.0, 0.84),
+                        Some(PartKind::ToyMouse) => (0.6, 1.25),
+                        _ => (0.85, 1.0),
+                    };
+                    let catch = Play::gain(gain).panned(pan(pos.x)).pitched(pitch);
+                    handle.play(Sfx::MagnetCatch, catch);
+                }
+                SimEvent::LiftArrived { pos, top, .. } => {
+                    play(Sfx::LiftStop, if *top { 1.0 } else { 0.7 }, pos.x);
+                }
+                SimEvent::TimerStarted { pos, .. } => play(Sfx::TimerStart, 1.0, pos.x),
+                SimEvent::TimerTicked { pos, left: 0, .. } => play(Sfx::TimerRing, 1.0, pos.x),
+                SimEvent::CatMoodChanged { pos, mood, .. } => {
+                    let voice = |sfx, gain: f32, pitch: f32| {
+                        let play = Play::gain(gain).panned(pan(pos.x)).pitched(pitch);
+                        handle.play(sfx, play);
+                    };
+                    match mood {
+                        CatMood::Asleep => {}
+                        CatMood::Alert => voice(Sfx::CatChirp, 0.9, 1.0),
+                        CatMood::Chasing => voice(Sfx::CatMeow, 1.0, 1.0),
+                        CatMood::Scared => {
+                            voice(Sfx::CatHiss, 1.0, 1.0);
+                            voice(Sfx::CatMeow, 0.6, 1.35);
+                        }
+                        CatMood::Pleased => voice(Sfx::CatChirp, 0.7, 0.85),
                     }
                 }
                 SimEvent::BellRung { pos, strength, .. } => {
@@ -320,8 +381,15 @@ impl Sound {
         }
     }
 
-    /// Keeps the running noises in step with the parts. `volume` fades all.
-    pub fn hum(&mut self, now: &[PartView], before: &[PartView], dt: f32, volume: f32) {
+    /// Keeps the running noises in step with the parts. `volume` fades all, and
+    /// `pan` is as for [`Sound::machine`].
+    pub fn hum(
+        &mut self,
+        (now, before): (&[PartView], &[PartView]),
+        dt: f32,
+        volume: f32,
+        pan: impl Fn(f32) -> f32,
+    ) {
         let Some(handle) = &self.handle else { return };
         let mut sums = [0.0f32; HUMS.len()];
         for (index, view) in now.iter().enumerate() {
@@ -331,6 +399,30 @@ impl Sound {
                 && let Some(slot) = HUMS.iter().position(|(h, _)| *h == hum)
             {
                 sums[slot] += amount;
+            }
+            let Some(last) = last else { continue };
+            let play = |sfx, gain: f32, pitch: f32| {
+                let play = Play::gain(gain * volume).panned(pan(view.pos.x));
+                handle.play(sfx, play.pitched(pitch));
+            };
+            match view.kind {
+                // Winding it up moves the hand the other way.
+                PartKind::Timer
+                    if view.pose > 0.0 && beats(view.pose).ceil() < beats(last.pose).ceil() =>
+                {
+                    let pitch = if view.pose < TIMER_POWERS { 1.12 } else { 1.0 };
+                    play(Sfx::TimerTick, 1.0, pitch);
+                }
+                // Once is nice, but something that keeps crossing the beam is not.
+                PartKind::Mirror if view.power > 0.5 && !self.glinted.contains(&view.id) => {
+                    self.glinted.push(view.id);
+                    play(
+                        Sfx::Glint,
+                        1.0,
+                        1.0 + 0.12 * (self.glinted.len() % 4) as f32,
+                    );
+                }
+                _ => {}
             }
         }
         for (slot, (_, sfx)) in HUMS.iter().enumerate() {
@@ -349,6 +441,7 @@ impl Sound {
 
     pub fn hush(&mut self) {
         self.humming = Default::default();
+        self.glinted.clear();
         if let Some(handle) = &self.handle {
             handle.stop_all_loops();
         }
@@ -380,10 +473,43 @@ mod tests {
     }
 
     #[test]
+    fn a_timer_ticks_faster_at_the_end() {
+        let within = |from: f32, to: f32| beats(from / TIMER_TIME) - beats(to / TIMER_TIME);
+        assert!((within(12.0, 11.0) - 2.0).abs() < 1e-3);
+        assert!((within(4.0, 3.0) - 2.0).abs() < 1e-3);
+        assert!((within(3.0, 2.0) - 4.0).abs() < 1e-3);
+        assert_eq!(beats(0.0), 0.0);
+    }
+
+    #[test]
+    fn a_cat_runs_or_purrs() {
+        let machine = Machine {
+            parts: vec![Placed::new(1, PartKind::RobotCat, 2.0, 0.45)],
+            links: Vec::new(),
+        };
+        let view = pf_core::sim::rest_views(&machine).0[0];
+        let hum = |mood: CatMood, power| {
+            let pose = f32::from(mood as u8);
+            hum_of(
+                &PartView {
+                    pose,
+                    power,
+                    ..view
+                },
+                0.0,
+            )
+        };
+        assert_eq!(hum(CatMood::Asleep, 0.0), Some((Hum::Cat, 0.0)));
+        assert_eq!(hum(CatMood::Alert, 0.5), Some((Hum::Cat, 0.0)));
+        assert_eq!(hum(CatMood::Chasing, 1.0), Some((Hum::Cat, 1.0)));
+        assert_eq!(hum(CatMood::Pleased, 0.5), Some((Hum::Purr, 1.0)));
+    }
+
+    #[test]
     fn silence_is_fine() {
         let mut sound = Sound::default();
         sound.play(Sfx::Bell);
-        sound.hum(&[], &[], 0.0, 1.0);
+        sound.hum((&[], &[]), 0.0, 1.0, |_| 0.0);
         sound.hush();
         sound.machine(&[SimEvent::Solved], &Machine::default(), |_| 0.0);
     }

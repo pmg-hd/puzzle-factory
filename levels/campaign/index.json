@@ -50,10 +50,13 @@
         "assembly_line",
         "see_through",
         "full_shift",
+        "going_up",
         "sorting_office",
         "liftoff",
+        "let_go",
         "blast_open",
         "winds_of_change",
+        "egg_timer",
         "fireworks"
       ]
     },
@@ -68,7 +71,9 @@
         "night_light",
         "slippery_slope",
         "double_trouble",
+        "smoke_and_mirrors",
         "lean_on_me",
+        "cat_and_mouse",
         "grand_finale"
       ]
     }

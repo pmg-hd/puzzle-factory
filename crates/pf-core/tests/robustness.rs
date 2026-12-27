@@ -6,6 +6,7 @@ use common::Builder;
 use glam::Vec2;
 use pf_core::PartKind::*;
 use pf_core::level::{Level, Room};
+use pf_core::sim::CatMood;
 use pf_core::{
     Goal, Link, LinkKind, Machine, PartId, PartKind, Placed, Sim, SimEvent, SocketKind, SocketRef,
 };
@@ -83,6 +84,52 @@ fn big_machine() -> Builder {
     b
 }
 
+/// Ten lifts, electromagnets, mirrors, timers and cats, all of them busy.
+fn ten_of_each() -> Builder {
+    let mut b = Builder::new();
+    b.room.width = 40.0;
+    b.room.height = 20.0;
+    let outlet = b.add(Outlet, 1.0, 5.0);
+    let motor = b.add(Motor, 1.0, 1.0);
+    b.wire(outlet, motor);
+    let mut shaft = motor;
+    for i in 0..10 {
+        let x = 4.0 + 3.5 * i as f32;
+        let lift = b.add(Lift, x, 1.5);
+        b.belt(shaft, lift);
+        shaft = lift;
+        b.add([Weight, Crate, BowlingBall, SteelBall][i % 4], x + 0.2, 0.7);
+
+        let timer = b.add(Timer, x, 6.5);
+        b.add(TennisBall, x, 7.5 + 0.1 * i as f32);
+        let magnet = b.angled(Electromagnet, x + 1.5, 7.0, 45.0 * (i % 3) as f32 - 45.0);
+        b.wire(timer, magnet);
+        b.long(WoodPlank, x + 1.5, 4.8, 2.0);
+        b.add([SteelBall, Weight, Bucket][i % 3], x + 1.5, 5.4);
+
+        b.add(RobotCat, x, 9.95);
+        if i % 2 == 0 {
+            b.add(ToyMouse, x + 1.7, 9.725);
+            b.add(TennisBall, x + 1.7, 10.8);
+        } else {
+            b.add(Bell, x + 1.7, 11.0);
+            b.add(SteelBall, x + 1.7, 14.0 + 0.2 * i as f32);
+        }
+    }
+    b.long(SteelBeam, 11.0, 9.375, 20.0);
+    b.long(SteelBeam, 31.0, 9.375, 18.0);
+    for i in 0..5 {
+        let x = 4.0 + 7.0 * i as f32;
+        b.add(Flashlight, x, 16.0);
+        b.add(TennisBall, x, 17.0);
+        b.add(Mirror, x + 2.0, 16.0);
+        b.add(Mirror, x + 2.0, 18.5);
+        // Its lens is above the middle of the part.
+        b.add(Magnifier, x + 3.5, 18.15);
+    }
+    b
+}
+
 /// Everything observable about a run, bit by bit.
 fn fingerprint(sim: &mut Sim, steps: u32) -> Vec<u32> {
     let mut bits = Vec::new();
@@ -108,7 +155,12 @@ fn fingerprint(sim: &mut Sim, steps: u32) -> Vec<u32> {
 
 #[test]
 fn runs_are_bit_identical() {
-    let b = big_machine();
+    for b in [big_machine(), ten_of_each()] {
+        run_three_times(&b);
+    }
+}
+
+fn run_three_times(b: &Builder) {
     assert!(b.machine.parts.len() >= 60, "{}", b.machine.parts.len());
     let level = Level {
         room: b.room.clone(),
@@ -138,6 +190,29 @@ fn the_big_machine_does_what_it_should() {
         "beam burns the rope"
     );
     assert!(run.count(|e| matches!(e, SimEvent::Impact { .. })) < 600);
+}
+
+#[test]
+fn ten_of_each_all_work() {
+    let mut run = ten_of_each().run();
+    run.seconds(20.0);
+    let top = |e: &SimEvent| matches!(e, SimEvent::LiftArrived { top: true, .. });
+    assert_eq!(run.count(top), 10);
+    assert!(run.count(|e| matches!(e, SimEvent::TimerStarted { .. })) >= 10);
+    let caught = run.count(|e| matches!(e, SimEvent::MagnetCaught { .. }));
+    let released = run.count(|e| matches!(e, SimEvent::MagnetReleased { .. }));
+    // What falls down may start a timer again.
+    assert!(released >= 10 && caught >= released, "{caught} {released}");
+    for wanted in [CatMood::Chasing, CatMood::Pleased, CatMood::Scared] {
+        let felt =
+            |e: &SimEvent| matches!(e, SimEvent::CatMoodChanged { mood, .. } if *mood == wanted);
+        let count = run.count(felt);
+        // The bells of the neighbours interrupt many a hunt.
+        println!("{wanted:?} {count} times");
+        assert!(count >= 1, "{wanted:?}");
+    }
+    let focused = run.sim.light_beams().iter().filter(|b| b.focused).count();
+    assert!(focused >= 5, "{focused}");
 }
 
 /// Small xorshift generator, so that failures can be reproduced.
@@ -300,7 +375,12 @@ fn nonsense_does_not_panic() {
 /// generous, as tests run on busy machines and without full optimisation.
 #[test]
 fn stepping_is_fast() {
-    let b = big_machine();
+    for b in [big_machine(), ten_of_each()] {
+        time_steps(&b);
+    }
+}
+
+fn time_steps(b: &Builder) {
     let mut sim = Sim::new(&b.room, &b.machine, &b.goals);
     let start = Instant::now();
     let steps = 10 * 120;
@@ -328,6 +408,11 @@ fn stepping_is_fast() {
 fn the_editor_shows_what_the_simulation_starts_with() {
     let mut b = big_machine();
     b.flipped(Seesaw, 8.0, 12.0);
+    b.long(Lift, 38.0, 12.0, 4.0);
+    b.flipped(RobotCat, 30.0, 12.0);
+    b.add(Timer, 26.0, 12.0);
+    b.add(Mirror, 27.0, 12.0);
+    b.add(Electromagnet, 28.0, 13.0);
     let sim = Sim::new(&b.room, &b.machine, &b.goals);
     let (parts, links) = pf_core::sim::rest_views(&b.machine);
     let running: Vec<_> = sim.parts().collect();

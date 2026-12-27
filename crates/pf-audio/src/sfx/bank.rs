@@ -79,7 +79,7 @@ pub fn paths(sfx: Sfx) -> Vec<String> {
     match sfx.entry().origin {
         Origin::Recorded(takes) => (1..=takes).map(|n| format!("sfx/{name}_{n}.ogg")).collect(),
         Origin::Loop => vec![format!("sfx/loop_{name}.ogg")],
-        Origin::Synth(_) | Origin::SynthLoop => Vec::new(),
+        Origin::Synth(_) | Origin::SynthLoop | Origin::SynthCycle => Vec::new(),
     }
 }
 
@@ -108,6 +108,7 @@ impl Bank {
             let (count, looped) = match sfx.entry().origin {
                 Origin::Synth(count) => (count, false),
                 Origin::SynthLoop => (1, true),
+                Origin::SynthCycle => (1, false),
                 _ => continue,
             };
             for take in 0..count {
@@ -235,6 +236,19 @@ mod tests {
         let bank = Bank::build(Files::read(&Only).unwrap());
         assert!(bank.takes(Sfx::Bell).is_empty());
         assert!(Files::read(&DirAssets::new("/nonexistent")).is_err());
+    }
+
+    #[test]
+    fn cycles_have_no_seam() {
+        for sfx in Sfx::all().filter(|s| s.entry().origin == Origin::SynthCycle) {
+            let data = synth::render(sfx, 0).unwrap().data;
+            let step = |a: i16, b: i16| (i32::from(a) - i32::from(b)).abs();
+            let mut steps: Vec<i32> = data.windows(2).map(|w| step(w[0], w[1])).collect();
+            steps.sort_unstable();
+            let usual = steps[steps.len() * 99 / 100].max(40);
+            let seam = step(data[0], data[data.len() - 1]);
+            assert!(seam <= 2 * usual, "{sfx:?}: {seam} against {usual}");
+        }
     }
 
     #[test]

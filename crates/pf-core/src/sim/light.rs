@@ -1,8 +1,9 @@
-//! Lamps, flashlights, magnifiers and solar panels.
+//! Lamps, flashlights, magnifiers, mirrors and solar panels.
 
 use super::Sim;
 use super::physics::Medium;
 use crate::level::LinkKind;
+use crate::math::{left, unit_deg};
 use crate::part::PartKind;
 use crate::shape;
 use glam::Vec2;
@@ -15,13 +16,19 @@ const FOCUSED_REACH: f32 = 4.0;
 const LAMP_TO_LENS: f32 = 2.0;
 /// Magnifiers that light passes through at most.
 const MAX_LENSES: usize = 8;
+/// Straight pieces that a beam consists of at most. Between two mirrors it
+/// could go on for ever.
+const MAX_LEGS: usize = 24;
+/// Light that grazes a mirror more flatly is lost.
+const MIRROR_GRAZE: f32 = 0.05;
 
-/// A visible beam of light.
+/// A visible beam of light, or one straight piece of it: a mirror starts a new
+/// piece where the last one ends.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LightBeam {
     pub from: Vec2,
     pub to: Vec2,
-    /// Leaves a magnifier and is hot; otherwise the beam of a flashlight.
+    /// Went through a magnifier and is hot; otherwise the beam of a flashlight.
     pub focused: bool,
 }
 
@@ -106,10 +113,17 @@ impl Sim {
             .filter(|ray| self.shines(ray.source, &powered))
             .filter_map(|ray| ray.beam)
             .collect();
+        for index in 0..self.parts.len() {
+            if self.parts[index].kind() == PartKind::Mirror {
+                self.parts[index].on = rays
+                    .iter()
+                    .any(|ray| ray.hit == Some(index) && self.shines(ray.source, &powered));
+            }
+        }
         self.rays = rays;
     }
 
-    fn trace_lamp(
+    pub(super) fn trace_lamp(
         &self,
         lamp: usize,
         feed: usize,
@@ -141,7 +155,7 @@ impl Sim {
                     let lens = part.point(shape::MAGNIFIER_LENS);
                     let dir = (lens - bulb).normalize_or_zero();
                     if near(LAMP_TO_LENS, lens) && dir.dot(part.rot).abs() > 0.5 {
-                        self.trace_focused(lamp, index, lens, dir, rays);
+                        self.trace(lamp, lens, dir, index, true, rays);
                     }
                 }
                 _ => {}
@@ -149,25 +163,10 @@ impl Sim {
         }
     }
 
-    fn trace_flashlight(&self, source: usize, rays: &mut Vec<Ray>) {
+    pub(super) fn trace_flashlight(&self, source: usize, rays: &mut Vec<Ray>) {
         let from = self.parts[source].point(shape::FLASHLIGHT_LENS);
         let dir = self.parts[source].direction(Vec2::X);
-        let hit = self.cast(from, dir, FLASHLIGHT_REACH, &[source], Medium::Light);
-        let to = from + dir * hit.map_or(FLASHLIGHT_REACH, |h| h.1);
-        rays.push(Ray {
-            source,
-            beam: Some(LightBeam {
-                from,
-                to,
-                focused: false,
-            }),
-            hit: hit.map(|h| h.0),
-        });
-        if let Some((part, _)) = hit
-            && let Some(lens) = self.lens_at(part, to, dir)
-        {
-            self.trace_focused(source, part, lens, dir, rays);
-        }
+        self.trace(source, from, dir, source, false, rays);
     }
 
     /// Centre of the lens that light arriving at `to` passes through, `None`
@@ -178,40 +177,79 @@ impl Sim {
             return None;
         }
         let lens = part.point(shape::MAGNIFIER_LENS);
-        let height = (to - lens).dot(crate::math::left(part.rot)).abs();
+        let height = (to - lens).dot(left(part.rot)).abs();
         (height <= shape::MAGNIFIER_RADIUS && dir.dot(part.rot).abs() > 0.5).then_some(lens)
     }
 
-    /// Follows light through a magnifier and those behind it.
-    fn trace_focused(
+    /// Where light that arrives at `to` turns in a mirror and its direction after
+    /// that, `None` when the part is no mirror or the light hits the edge of its
+    /// plate. It turns in the middle of the plate, so that light on the grid stays
+    /// on the grid from mirror to mirror.
+    fn reflected(&self, part: usize, to: Vec2, dir: Vec2) -> Option<(Vec2, Vec2)> {
+        let part = self.parts.get(part)?;
+        if part.kind() != PartKind::Mirror {
+            return None;
+        }
+        let along = part.direction(unit_deg(shape::MIRROR_ANGLE));
+        let normal = left(along);
+        let steep = dir.dot(normal);
+        let depth = (part.pos - to).dot(normal);
+        if steep.abs() < MIRROR_GRAZE || depth * steep <= 0.0 {
+            return None;
+        }
+        let turn = to + dir * (depth / steep);
+        let on_face = |point: Vec2| (point - part.pos).dot(along).abs() < shape::MIRROR_PLATE.x;
+        (on_face(to) && on_face(turn))
+            .then(|| (turn, (dir - normal * (2.0 * steep)).normalize_or(dir)))
+    }
+
+    /// Follows light from a lamp, a lens or a mirror, through magnifiers and from
+    /// mirror to mirror. Each of them makes it reach as far as at the start.
+    /// `ignore` is what the light comes out of.
+    fn trace(
         &self,
         source: usize,
-        mut magnifier: usize,
-        mut lens: Vec2,
-        dir: Vec2,
+        mut from: Vec2,
+        mut dir: Vec2,
+        mut ignore: usize,
+        mut focused: bool,
         rays: &mut Vec<Ray>,
     ) {
-        // The light only ever moves on along `dir`, so this ends. The limit
-        // is for magnifiers piled up in the same place.
-        for _ in 0..MAX_LENSES {
-            let hit = self.cast(lens, dir, FOCUSED_REACH, &[magnifier], Medium::Light);
-            let to = lens + dir * hit.map_or(FOCUSED_REACH, |h| h.1);
+        let mut lenses = usize::from(focused);
+        // The limits are for mirrors facing each other and for magnifiers piled
+        // up in the same place.
+        for _ in 0..MAX_LEGS {
+            let reach = if focused {
+                FOCUSED_REACH
+            } else {
+                FLASHLIGHT_REACH
+            };
+            let hit = self.cast(from, dir, reach, &[ignore], Medium::Light);
+            let to = from + dir * hit.map_or(reach, |h| h.1);
             rays.push(Ray {
                 source,
-                beam: Some(LightBeam {
-                    from: lens,
-                    to,
-                    focused: true,
-                }),
+                beam: Some(LightBeam { from, to, focused }),
                 hit: hit.map(|h| h.0),
             });
-            let next = hit.and_then(|(part, _)| Some((part, self.lens_at(part, to, dir)?)));
-            match next {
-                Some((part, center)) if (center - lens).dot(dir) > 0.0 => {
-                    (magnifier, lens) = (part, center);
+            let Some((part, _)) = hit else {
+                break;
+            };
+            if let Some(lens) = self.lens_at(part, to, dir) {
+                let onward = !focused || (lens - from).dot(dir) > 0.0;
+                if !onward || lenses == MAX_LENSES {
+                    break;
                 }
-                _ => break,
+                lenses += 1;
+                (from, focused) = (lens, true);
+            } else if let Some(turn) = self.reflected(part, to, dir) {
+                (from, dir) = turn;
+                if let Some(beam) = rays.last_mut().and_then(|ray| ray.beam.as_mut()) {
+                    beam.to = from;
+                }
+            } else {
+                break;
             }
+            ignore = part;
         }
     }
 }

@@ -44,10 +44,12 @@ pub fn goal_in(lang: Lang, goal: &Goal, machine: &Machine) -> String {
             use PartKind::*;
             let key = match kind(part) {
                 Some(Bell) => "goal.ring",
-                Some(Lamp | Flashlight | Switch) => "goal.switch_on",
+                Some(Lamp | Flashlight | Switch | Electromagnet) => "goal.switch_on",
                 Some(Button) => "goal.press",
                 Some(Dynamite | Rocket | Cannon) => "goal.light",
                 Some(BoxingGlove | Scissors) => "goal.trigger",
+                Some(Timer) => "goal.time",
+                Some(RobotCat) => "goal.rouse",
                 _ => "goal.activate",
             };
             tf_in(lang, key, &[("part", &name(part))])

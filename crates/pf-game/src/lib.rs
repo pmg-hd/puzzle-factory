@@ -15,6 +15,7 @@ pub mod graphics;
 pub mod i18n;
 pub mod input;
 pub mod journal;
+pub mod moods;
 pub mod options;
 pub mod pace;
 pub mod performance;

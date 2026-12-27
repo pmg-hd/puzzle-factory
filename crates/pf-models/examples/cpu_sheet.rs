@@ -163,7 +163,7 @@ fn main() {
             pos: Vec2::ZERO,
             angle: 0.0,
             flip: false,
-            length: size.x,
+            length: kind.extent_for(0.0),
             spin: 0.3,
             power: 1.0,
             pose: 0.0,

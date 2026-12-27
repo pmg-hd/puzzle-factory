@@ -10,11 +10,13 @@ mod bricks;
 mod bucket;
 mod candle;
 mod cannon;
+mod cat;
 mod common;
 mod conveyor;
 mod crates;
 mod dynamite;
 mod electrics;
+mod electromagnet;
 mod fan;
 mod fire;
 mod flashlight;
@@ -23,7 +25,9 @@ mod generator;
 mod glove;
 mod hamster;
 mod lamp;
+mod lift;
 mod magnifier;
+mod mirror;
 mod motor;
 mod mouse;
 mod pipes;
@@ -34,6 +38,7 @@ mod seesaw;
 mod solar;
 mod tacks;
 mod timber;
+mod timer;
 mod trampoline;
 mod windmill;
 
@@ -96,6 +101,11 @@ pub fn build(
         ToyMouse => Box::new(mouse::ToyMouse::build(library)),
         Bell => Box::new(bell::Bell::build(library)),
         Basket => Box::new(basket::basket(library)),
+        Lift => Box::new(lift::Lift::build(library)),
+        Mirror => Box::new(mirror::Mirror::build(library)),
+        Electromagnet => Box::new(electromagnet::Electromagnet::build(library)),
+        Timer => Box::new(timer::Timer::build(library)),
+        RobotCat => Box::new(cat::RobotCat::build(library)),
     }
 }
 

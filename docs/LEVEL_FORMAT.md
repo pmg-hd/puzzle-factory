@@ -92,10 +92,10 @@ may consist of a title alone.
 | `pos` | | Centre of the bounding box, `[x, y]`. |
 | `angle` | `0` | Counter-clockwise rotation, for parts that can be rotated. |
 | `flip` | `false` | Mirrored left to right, before the rotation. |
-| `length` | default length | For planks, beams, brick walls, pipes and conveyors. |
+| `length` | default length | For planks, beams, brick walls, pipes and conveyors. For lifts it is the height. |
 
 Parts may touch but not overlap. Balls, balloons, crates, dominoes, buckets,
-weights, dynamite, rockets and mice move freely; everything else stays where it
+weights, dynamite, rockets, mice and robot cats move freely; everything else stays where it
 is, so it needs no support.
 
 ### Links

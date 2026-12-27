@@ -1,0 +1,50 @@
+{
+  "format": 1,
+  "title": "Going Up",
+  "author": "Pablo Medina",
+  "objective": "Ring the bell.",
+  "hint": "The lift only takes along what is already on board when it sets off. The hamster should wait for the bowling ball, and something else comes rolling a little later.",
+  "translations": {
+    "es": {
+      "title": "Hacia arriba",
+      "objective": "Haz sonar la campana.",
+      "hint": "El elevador solo sube lo que ya está a bordo cuando arranca. El hámster debería esperar a la bola de bolos, y un poco después llega rodando otra cosa."
+    }
+  },
+  "room": { "width": 20, "height": 11.25, "theme": "factory" },
+  "machine": {
+    "parts": [
+      { "id": 1, "kind": "wood_plank", "pos": [11.25, 2.75], "angle": 15, "length": 2.5 },
+      { "id": 2, "kind": "bowling_ball", "pos": [12.0, 3.52] },
+      { "id": 3, "kind": "brick_wall", "pos": [12.75, 4], "angle": 90, "length": 2 },
+      { "id": 4, "kind": "steel_ball", "pos": [14.25, 8.95] },
+      { "id": 5, "kind": "wood_plank", "pos": [16.25, 8], "angle": -15, "length": 5 },
+      { "id": 6, "kind": "wood_plank", "pos": [17.0, 5.25], "angle": 15, "length": 6 },
+      { "id": 7, "kind": "wood_plank", "pos": [5.25, 5.875], "length": 4.5 },
+      { "id": 8, "kind": "domino", "pos": [6, 6.5] },
+      { "id": 9, "kind": "domino", "pos": [5.25, 6.5] },
+      { "id": 10, "kind": "domino", "pos": [4.5, 6.5] },
+      { "id": 11, "kind": "domino", "pos": [3.75, 6.5] },
+      { "id": 12, "kind": "steel_ball", "pos": [3.25, 6.25] },
+      { "id": 13, "kind": "bell", "pos": [2.25, 0.5] },
+      { "id": 14, "kind": "brick_wall", "pos": [5.5, 1.5], "angle": 90, "length": 3 }
+    ]
+  },
+  "stock": [
+    { "item": { "part": "lift" }, "count": 1 },
+    { "item": { "part": "hamster_wheel" }, "count": 1 },
+    { "item": { "link": "belt" }, "count": 1 }
+  ],
+  "goals": [
+    { "type": "activate", "part": 13 }
+  ],
+  "solution": {
+    "parts": [
+      { "id": 101, "kind": "lift", "pos": [8.5, 3.25], "length": 6.5 },
+      { "id": 102, "kind": "hamster_wheel", "pos": [13.25, 0.9] }
+    ],
+    "links": [
+      { "kind": "belt", "a": { "part": 102 }, "b": { "part": 101 } }
+    ]
+  }
+}

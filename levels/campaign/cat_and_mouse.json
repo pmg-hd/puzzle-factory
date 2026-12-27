@@ -1,0 +1,47 @@
+{
+  "format": 1,
+  "title": "Cat and Mouse",
+  "author": "Pablo Medina",
+  "objective": "Get the bowling ball into the basket and the steel ball into the marked area.",
+  "hint": "The cat runs after a mouse that it can see, even through glass. A bell scares it off the other way, and it never looks where it is going.",
+  "translations": {
+    "es": {
+      "title": "El gato y el ratón",
+      "objective": "Lleva la bola de bolos a la canasta y la bola de acero a la zona marcada.",
+      "hint": "El gato persigue a cualquier ratón que ve, incluso a través del cristal. Una campana lo espanta hacia el otro lado, y nunca mira por dónde va."
+    }
+  },
+  "room": { "width": 20, "height": 11.25, "theme": "night" },
+  "machine": {
+    "parts": [
+      { "id": 1, "kind": "wood_plank", "pos": [7.5, 4.875], "length": 6 },
+      { "id": 2, "kind": "wood_plank", "pos": [12, 4.875], "length": 3 },
+      { "id": 3, "kind": "bowling_ball", "pos": [7, 5.42] },
+      { "id": 4, "kind": "steel_ball", "pos": [11, 5.25] },
+      { "id": 5, "kind": "brick_wall", "pos": [13.25, 6.35], "angle": 90, "length": 1.5 },
+      { "id": 6, "kind": "pipe", "pos": [10.5, 7.85], "length": 5 },
+      { "id": 7, "kind": "wood_plank", "pos": [7, 7.25], "length": 2 },
+      { "id": 8, "kind": "tennis_ball", "pos": [9.6, 9.55] },
+      { "id": 9, "kind": "wood_plank", "pos": [9.25, 9.1], "angle": 15, "length": 3 },
+      { "id": 10, "kind": "basket", "pos": [1.25, 0.55] },
+      { "id": 12, "kind": "brick_wall", "pos": [0.25, 2], "angle": 90, "length": 4 },
+      { "id": 11, "kind": "wood_plank", "pos": [17, 1.875], "length": 6 }
+    ]
+  },
+  "stock": [
+    { "item": { "part": "toy_mouse" }, "count": 2 },
+    { "item": { "part": "robot_cat" }, "count": 1 },
+    { "item": { "part": "bell" }, "count": 1 }
+  ],
+  "goals": [
+    { "type": "inside", "part": 3, "container": 10 },
+    { "type": "reach", "part": 4, "min": [14, 2], "max": [20, 4] }
+  ],
+  "solution": {
+    "parts": [
+      { "id": 101, "kind": "robot_cat", "pos": [9.25, 5.45] },
+      { "id": 102, "kind": "toy_mouse", "pos": [6.75, 7.6] },
+      { "id": 103, "kind": "bell", "pos": [15.5, 2.4] }
+    ]
+  }
+}

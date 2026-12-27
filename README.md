@@ -5,8 +5,8 @@ tradition of the classic contraption puzzles: bowling balls, seesaws, robo-hamst
 
 ![The title screen](docs/images/title.jpg)
 
-- 32 levels in four chapters, each with up to three stars.
-- 44 kinds of parts, plus ropes, drive belts and wires: things roll, burn, bounce, shine, blow and explode, always the same way.
+- 37 levels in four chapters, each with up to three stars.
+- 49 kinds of parts, plus ropes, drive belts and wires: things roll, burn, bounce, shine, blow and explode, always the same way.
 - A level editor with everything that the levels of the game were made with. Levels can be sent as text in any chat.
 - Music that follows what the machine does.
 - Mouse, touch and keyboard. English and Spanish.

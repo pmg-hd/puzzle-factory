@@ -1,0 +1,53 @@
+{
+  "format": 1,
+  "title": "Let Go!",
+  "author": "Pablo Medina",
+  "objective": "Get the bowling ball into the basket.",
+  "hint": "An electromagnet holds on for as long as it has power. A solar panel has none in the shade, and a basketball casts a fine shadow.",
+  "translations": {
+    "es": {
+      "title": "¡Suéltalo!",
+      "objective": "Lleva la bola de bolos a la canasta.",
+      "hint": "Un electroimán sujeta mientras tenga corriente. Un panel solar se queda sin ella a la sombra, y un balón de baloncesto hace muy buena sombra."
+    }
+  },
+  "room": { "width": 18, "height": 10, "theme": "factory" },
+  "machine": {
+    "parts": [
+      { "id": 1, "kind": "wood_plank", "pos": [4.75, 1.875], "length": 4 },
+      { "id": 2, "kind": "wood_plank", "pos": [8.96, 2.33], "angle": 15, "length": 3.5 },
+      { "id": 3, "kind": "boxing_glove", "pos": [5.25, 2.4], "flip": true },
+      { "id": 13, "kind": "brick_wall", "pos": [6.25, 2.25], "length": 0.5 },
+      { "id": 4, "kind": "weight", "pos": [4.0, 5.9] },
+      { "id": 5, "kind": "wood_plank", "pos": [3.75, 5.375], "length": 1.5 },
+      { "id": 6, "kind": "outlet", "pos": [8.25, 5.4] },
+      { "id": 7, "kind": "lamp", "pos": [6.75, 3.85] },
+      { "id": 8, "kind": "wood_plank", "pos": [6.4, 3.125], "length": 1 },
+      { "id": 9, "kind": "wood_plank", "pos": [11.5, 4.5], "angle": 15, "length": 4 },
+      { "id": 10, "kind": "basketball", "pos": [12.75, 5.45] },
+      { "id": 12, "kind": "bowling_ball", "pos": [4, 2.42] },
+      { "id": 11, "kind": "basket", "pos": [0.75, 0.55] }
+    ],
+    "links": [
+      { "kind": "wire", "a": { "part": 6 }, "b": { "part": 7 } }
+    ]
+  },
+  "stock": [
+    { "item": { "part": "electromagnet" }, "count": 1 },
+    { "item": { "part": "solar_panel" }, "count": 1 },
+    { "item": { "part": "lamp" }, "count": 1 },
+    { "item": { "link": "wire" }, "count": 2 }
+  ],
+  "goals": [
+    { "type": "inside", "part": 12, "container": 11 }
+  ],
+  "solution": {
+    "parts": [
+      { "id": 101, "kind": "electromagnet", "pos": [5.25, 7.125] },
+      { "id": 102, "kind": "solar_panel", "pos": [7, 0.4] }
+    ],
+    "links": [
+      { "kind": "wire", "a": { "part": 102 }, "b": { "part": 101 } }
+    ]
+  }
+}

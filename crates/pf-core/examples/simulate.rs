@@ -12,7 +12,9 @@ use pf_core::edit;
 use pf_core::part::{PartId, PartKind};
 use pf_core::shape::{self, Shape};
 use pf_core::sim::STEPS_PER_SECOND;
-use pf_core::{Goal, Level, LinkKind, LinkView, Machine, PartView, Placed, Sim, SimEvent};
+use pf_core::{
+    Goal, Level, LightBeam, LinkKind, LinkView, Machine, PartView, Placed, Sim, SimEvent,
+};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::process::ExitCode;
@@ -112,6 +114,8 @@ struct Recording {
     paths: BTreeMap<PartId, (PartKind, usize, Vec<Vec2>)>,
     /// Noteworthy events with their time, place and description.
     marks: Vec<(f32, Vec2, String)>,
+    /// Every different beam of light that was visible.
+    beams: Vec<LightBeam>,
     start: (Vec<PartView>, Vec<(usize, LinkView)>),
     end: (Vec<PartView>, Vec<(usize, LinkView)>),
 }
@@ -153,6 +157,7 @@ fn run(options: &Options) -> Result<bool, String> {
     let mut recording = Recording {
         paths: BTreeMap::new(),
         marks: Vec::new(),
+        beams: Vec::new(),
         start: snapshot(&sim),
         end: Default::default(),
     };
@@ -160,25 +165,34 @@ fn run(options: &Options) -> Result<bool, String> {
     let mut solved_at = None;
     let steps = (options.seconds * STEPS_PER_SECOND as f32) as usize;
     for step in 0..steps {
-        for part in sim.parts().filter(|p| p.kind.def().dynamic) {
+        for part in sim.parts() {
+            if options.track.contains(&part.id) && step % (STEPS_PER_SECOND as usize / 5) == 0 {
+                say(format!(
+                    "{:7.2}s  {:<22} at {:6.2}, {:6.2}  turned {:5.0} deg  pose {:5.2}",
+                    sim.time(),
+                    name(&machine, part.id),
+                    part.pos.x,
+                    part.pos.y,
+                    part.angle.to_degrees(),
+                    part.pose
+                ));
+            }
+            if !part.kind.def().dynamic {
+                continue;
+            }
             let (_, _, path) =
                 recording
                     .paths
                     .entry(part.id)
                     .or_insert((part.kind, step, Vec::new()));
             path.push(part.pos);
-            if options.track.contains(&part.id) && step % (STEPS_PER_SECOND as usize / 5) == 0 {
-                say(format!(
-                    "{:7.2}s  {:<22} at {:6.2}, {:6.2}  turned {:5.0} deg",
-                    sim.time(),
-                    name(&machine, part.id),
-                    part.pos.x,
-                    part.pos.y,
-                    part.angle.to_degrees()
-                ));
-            }
         }
         sim.step();
+        for beam in sim.light_beams() {
+            if !recording.beams.contains(beam) && recording.beams.len() < 500 {
+                recording.beams.push(*beam);
+            }
+        }
         let time = sim.time();
         for (goal, near) in level.goals.iter().zip(&mut nearest) {
             if let Some(distance) = goal_distance(&sim, goal)
@@ -362,6 +376,31 @@ fn describe(event: &SimEvent, machine: &Machine, goals: &[Goal]) -> (Option<Vec2
         HamsterStarted { part, pos } | MouseStarted { part, pos } => {
             (Some(*pos), format!("{} starts running", name(part)))
         }
+        MagnetCaught { part, pos, caught } => (
+            Some(*pos),
+            format!("{} catches {}", name(part), name(caught)),
+        ),
+        MagnetReleased {
+            part,
+            pos,
+            released,
+        } => (
+            Some(*pos),
+            format!("{} lets go of {}", name(part), name(released)),
+        ),
+        LiftArrived { part, pos, top } => (
+            Some(*pos),
+            format!(
+                "{} arrives at the {}",
+                name(part),
+                if *top { "top" } else { "bottom" }
+            ),
+        ),
+        TimerStarted { part, pos } => (Some(*pos), format!("{} starts ticking", name(part))),
+        TimerTicked { part, pos, left } => {
+            (Some(*pos), format!("{} has {left} s left", name(part)))
+        }
+        CatMoodChanged { part, pos, mood } => (Some(*pos), format!("{} is {mood:?}", name(part))),
         BellRung {
             part,
             pos,
@@ -402,7 +441,10 @@ fn outline(part: &PartView) -> Vec<Shape> {
     let mut shapes: Vec<Shape> = edit::pieces(&placed)
         .into_iter()
         .filter(|p| p.role != shape::Role::Plank)
-        .map(|p| p.shape)
+        .map(|p| match p.role {
+            shape::Role::Tray => p.shape.map(false, |p| p + Vec2::new(0.0, part.pose)),
+            _ => p.shape,
+        })
         .collect();
     if part.kind == PartKind::Seesaw {
         let rot = Vec2::from_angle(part.angle + part.pose);
@@ -538,6 +580,16 @@ fn draw_svg(level: &Level, recording: &Recording) -> String {
         "stroke=\"#444\" stroke-width=\"1.5\" stroke-dasharray=\"5 4\" fill-opacity=\"0.25\"",
     );
 
+    for beam in &recording.beams {
+        let _ = writeln!(
+            svg,
+            "<polyline points=\"{}\" fill=\"none\" stroke=\"{}\" stroke-width=\"4\" \
+             stroke-opacity=\"0.5\"/>",
+            points(&[beam.from, beam.to]),
+            if beam.focused { "#f60" } else { "#fc0" }
+        );
+    }
+
     // Trajectories, with a dot for every half second.
     let half_second = STEPS_PER_SECOND as usize / 2;
     for (id, (kind, _, path)) in &recording.paths {
@@ -595,7 +647,7 @@ fn draw_svg(level: &Level, recording: &Recording) -> String {
 }
 
 fn part_tilted(start: &PartView, end: &PartView) -> bool {
-    start.kind == PartKind::Seesaw && (start.pose - end.pose).abs() > 0.05
+    matches!(start.kind, PartKind::Seesaw | PartKind::Lift) && (start.pose - end.pose).abs() > 0.05
 }
 
 /// Picture of the room with four characters per metre: `#` for fixed parts,

@@ -117,6 +117,7 @@ pub fn header(cx: &mut Context, title: &str) -> (bool, Rect) {
 /// Explains the selected part in the corner of `view` where that hides least.
 /// On small screens it is only the name until it is touched.
 pub fn info_card(ui: &mut Ui, board: &mut Board, view: Rect) {
+    board.info_card = None;
     let Some(part) = board.selected_part().copied() else {
         return;
     };
@@ -146,6 +147,7 @@ pub fn info_card(ui: &mut Ui, board: &mut Board, view: Rect) {
         &[Anchor::BottomLeft, Anchor::BottomRight, Anchor::TopLeft],
         covered,
     );
+    board.info_card = Some(rect);
     let id = ui.id(("info", part.id));
     let appear = ui.animate_from(id, 0, 0.0, 1.0, 12.0);
     let response = ui.interact(id, rect, if compact { Sense::Click } else { Sense::Block });

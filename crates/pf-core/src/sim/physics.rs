@@ -17,6 +17,16 @@ pub(super) const SUB_DT: f32 = super::DT / SUBSTEPS as f32;
 /// Collision group of cannons, which their balls start inside of.
 const CANNONS: Group = Group::GROUP_2;
 
+/// Mass of the lift's tray, and the force with which it moves: enough for a pile
+/// of weights.
+const TRAY_MASS: f32 = 3.0;
+const TRAY_FORCE: f32 = 500.0;
+/// Friction of tyres on whatever they stand on, and of what slides on purpose.
+const TYRE_GRIP: f32 = 0.8;
+const SMOOTH: f32 = 0.1;
+/// Gap at which two things count as touching.
+const TOUCHING: f32 = 0.004;
+
 /// Index used for the room's walls in place of a part index.
 pub(super) const ROOM: usize = u32::MAX as usize;
 
@@ -40,22 +50,23 @@ pub(super) fn material(kind: PartKind) -> Material {
         WoodPlank | Crate | Domino | Seesaw => (0.55, 0.05, Wood),
         BrickWall => (0.7, 0.0, Stone),
         SteelBeam => (0.05, 0.05, Metal),
+        // So slippery that everything slides down the slope of the tray.
+        Lift => (0.05, 0.0, Metal),
         Ramp => (0.5, 0.05, Wood),
         Pipe | PipeElbow => (0.2, 0.0, Glass),
         Trampoline => (0.6, 0.0, Metal),
         Conveyor => (0.9, 0.0, Rubber),
         SmallGear | LargeGear => (0.5, 0.05, Metal),
-        Motor | Generator | Weight | Bucket | Cannon | Pulley | Hook | Scissors | Bell => {
-            (0.45, 0.05, Metal)
-        }
+        Motor | Generator | Weight | Bucket | Cannon | Pulley | Hook | Scissors | Bell
+        | Electromagnet => (0.45, 0.05, Metal),
         BoxingGlove => (0.5, 0.05, Wood),
-        ToyMouse => (0.8, 0.05, Plastic),
+        ToyMouse | RobotCat => (0.8, 0.05, Plastic),
         Basket => (0.6, 0.0, Wood),
         Dynamite | Rocket => (0.6, 0.05, Soft),
-        Magnifier => (0.4, 0.05, Glass),
+        Magnifier | Mirror => (0.4, 0.05, Glass),
         Candle => (0.5, 0.0, Soft),
         HamsterWheel | Windmill | Outlet | Switch | Button | SolarPanel | Fan | Lamp
-        | Flashlight | Tacks => (0.45, 0.05, Plastic),
+        | Flashlight | Tacks | Timer => (0.45, 0.05, Plastic),
     };
     Material {
         friction,
@@ -82,6 +93,8 @@ pub(super) fn mass(kind: PartKind) -> f32 {
         Domino => 0.5,
         Crate => 3.0,
         ToyMouse => 0.5,
+        // Pushes a crate, but not a weight.
+        RobotCat => 5.0,
         Seesaw => 2.5,
         _ => 1.0,
     }
@@ -95,7 +108,7 @@ pub(super) struct Tag {
 }
 
 impl Tag {
-    const ROLES: [Role; 10] = [
+    const ROLES: [Role; 12] = [
         Role::Solid,
         Role::Mat,
         Role::ButtonCap,
@@ -106,6 +119,8 @@ impl Tag {
         Role::Blades,
         Role::Lens,
         Role::Plank,
+        Role::Tray,
+        Role::Pole,
     ];
 
     fn pack(self) -> u128 {
@@ -134,16 +149,51 @@ pub(super) enum Surface {
     Clockwise(f32),
     /// Wheels under the body push it along `heading` at this speed.
     Wheels { heading: Vec2, up: Vec2, speed: f32 },
+    /// The same with tyres that grip on everything, unless the body leans too much
+    /// for it, and with a smooth front that lets balls roll along in front of it.
+    Tyres {
+        heading: Vec2,
+        up: Vec2,
+        speed: f32,
+        grip: bool,
+    },
+    /// Swallows every bounce.
+    Padded,
 }
 
 impl Surface {
     /// Surface velocity where the outward normal is `normal`.
     fn velocity(self, normal: Vec2) -> Vec2 {
         match self {
-            Surface::Still => Vec2::ZERO,
+            Surface::Still | Surface::Padded => Vec2::ZERO,
             Surface::Clockwise(speed) => Vec2::new(normal.y, -normal.x) * speed,
-            Surface::Wheels { heading, up, speed } if normal.dot(up) < -0.5 => -heading * speed,
-            Surface::Wheels { .. } => Vec2::ZERO,
+            Surface::Wheels { heading, up, speed }
+            | Surface::Tyres {
+                heading, up, speed, ..
+            } => {
+                if normal.dot(up) < -0.5 {
+                    -heading * speed
+                } else {
+                    Vec2::ZERO
+                }
+            }
+        }
+    }
+
+    /// Friction where the outward normal is `normal`, given what the materials say.
+    fn friction(self, normal: Vec2, usual: f32) -> f32 {
+        match self {
+            Surface::Tyres { up, grip, .. } => {
+                let height = normal.dot(up);
+                if height < -0.5 && grip {
+                    usual.max(TYRE_GRIP)
+                } else if height < 0.5 {
+                    usual.min(SMOOTH)
+                } else {
+                    usual
+                }
+            }
+            _ => usual,
         }
     }
 }
@@ -160,6 +210,12 @@ impl PhysicsHooks for SurfaceHooks<'_> {
         let second = surface(context.collider2).unwrap_or_default();
         if let Some(rigid) = context.rigid_mut() {
             let normal = *rigid.normal;
+            if first == Surface::Padded || second == Surface::Padded {
+                // Slippery for tyres as well: a cat has to slide off a lift.
+                *rigid.restitution = 0.0;
+            } else {
+                *rigid.friction = second.friction(-normal, first.friction(normal, *rigid.friction));
+            }
             let relative = first.velocity(normal) - second.velocity(-normal);
             for contact in rigid.solver_contacts.iter_mut() {
                 contact.tangent_velocity = relative;
@@ -261,6 +317,8 @@ pub(super) struct Bodies {
     pub main: RigidBodyHandle,
     /// The plank of a seesaw.
     pub plank: Option<RigidBodyHandle>,
+    /// The tray of a lift and the joint that moves it.
+    pub tray: Option<(RigidBodyHandle, ImpulseJointHandle)>,
 }
 
 impl Physics {
@@ -360,7 +418,8 @@ impl Physics {
         let pieces = shape::pieces(kind, placed.length);
         let area: f32 = pieces.iter().map(|p| p.shape.area()).sum();
         let density = mass(kind) / area.max(1e-3);
-        for piece in pieces.iter().filter(|p| p.role != Role::Plank) {
+        let moves = |role| matches!(role, Role::Plank | Role::Tray);
+        for piece in pieces.iter().filter(|p| !moves(p.role)) {
             let tag = Tag {
                 part: index,
                 role: piece.role,
@@ -377,7 +436,8 @@ impl Physics {
             }
         }
         let plank = (kind == PartKind::Seesaw).then(|| self.add_plank(index, placed, main));
-        Bodies { main, plank }
+        let tray = (kind == PartKind::Lift).then(|| self.add_tray(index, placed, main));
+        Bodies { main, plank, tray }
     }
 
     fn finish(
@@ -396,6 +456,9 @@ impl Physics {
                 | PartKind::LargeGear
                 | PartKind::HamsterWheel
                 | PartKind::ToyMouse
+                | PartKind::RobotCat
+                | PartKind::Lift
+                | PartKind::Electromagnet
         ) {
             hooks = ActiveHooks::MODIFY_SOLVER_CONTACTS;
         }
@@ -469,6 +532,108 @@ impl Physics {
             .motor_max_force(0.6);
         self.world.insert_impulse_joint(base, plank, joint);
         plank
+    }
+
+    /// The tray only goes up and down, and its motor has a limited force, so that
+    /// nothing is crushed between it and a ceiling.
+    fn add_tray(
+        &mut self,
+        index: usize,
+        placed: &Placed,
+        base: RigidBodyHandle,
+    ) -> (RigidBodyHandle, ImpulseJointHandle) {
+        let height = placed.size().y;
+        let mut rest = shape::lift_rest(height);
+        if placed.flip {
+            rest.x = -rest.x;
+        }
+        let body = RigidBodyBuilder::dynamic()
+            .translation(placed.pos + rest)
+            .enabled_translations(false, true)
+            .lock_rotations()
+            .gravity_scale(0.0)
+            .can_sleep(false)
+            .additional_solver_iterations(4)
+            .user_data(index as u128);
+        let tray = self.world.insert_body(body);
+        let shape = shape::lift_tray();
+        let density = TRAY_MASS / shape.area();
+        let tag = Tag {
+            part: index,
+            role: Role::Tray,
+        };
+        if let Some(collider) = collider(&shape, placed.flip) {
+            self.world.insert_collider(
+                self.finish(collider, PartKind::Lift, tag, density),
+                Some(tray),
+            );
+        }
+        let joint = GenericJointBuilder::new(JointAxesMask::empty())
+            .local_anchor1(rest)
+            .local_anchor2(Vec2::ZERO)
+            .contacts_enabled(false)
+            .limits(JointAxis::LinY, [0.0, shape::lift_travel(height)])
+            .motor_velocity(JointAxis::LinY, 0.0, 1.0e4)
+            .motor_max_force(JointAxis::LinY, TRAY_FORCE);
+        (tray, self.world.insert_impulse_joint(base, tray, joint))
+    }
+
+    /// Sets the speed at which the tray of a lift should move.
+    pub fn drive_tray(&mut self, joint: ImpulseJointHandle, speed: f32) {
+        if let Some(joint) = self.world.impulse_joints.get_mut(joint, false) {
+            joint.data.set_motor_velocity(JointAxis::LinY, speed, 1.0e4);
+        }
+    }
+
+    /// Everything that touches the body on the side of `direction`.
+    pub fn touching_at(
+        &self,
+        handle: RigidBodyHandle,
+        direction: Vec2,
+    ) -> impl Iterator<Item = Tag> + '_ {
+        self.contacts(handle)
+            .filter(move |(_, normal, gap)| *gap < TOUCHING && normal.dot(direction) > 0.5)
+            .map(|(other, _, _)| other)
+    }
+
+    /// Everything that touches the body.
+    pub fn touching(&self, handle: RigidBodyHandle) -> impl Iterator<Item = Tag> + '_ {
+        self.contacts(handle)
+            .filter(|(_, _, gap)| *gap < TOUCHING)
+            .map(|(other, _, _)| other)
+    }
+
+    /// Other piece, direction to it and gap in between for everything close to a
+    /// body.
+    fn contacts(&self, handle: RigidBodyHandle) -> impl Iterator<Item = (Tag, Vec2, f32)> + '_ {
+        let world = &self.world;
+        let colliders = world.bodies.get(handle).map_or(&[][..], |b| b.colliders());
+        colliders.iter().flat_map(move |&own| {
+            world
+                .narrow_phase
+                .contact_pairs_with(own)
+                .filter_map(move |pair| {
+                    let (manifold, point) = pair.find_deepest_contact()?;
+                    let first = pair.collider1 == own;
+                    let (other, normal) = if first {
+                        (pair.collider2, manifold.data.normal)
+                    } else {
+                        (pair.collider1, -manifold.data.normal)
+                    };
+                    let other = Tag::of(world.colliders.get(other)?);
+                    Some((other, normal, point.dist))
+                })
+        })
+    }
+
+    /// Holds a body where it is, as if it were nailed to the wall, or lets it go.
+    pub fn hold(&mut self, handle: RigidBodyHandle, held: bool) {
+        if let Some(body) = self.world.bodies.get_mut(handle) {
+            body.set_linvel(Vec2::ZERO, true);
+            body.set_angvel(0.0, true);
+            body.lock_translations(held, true);
+            body.lock_rotations(held, true);
+        }
     }
 
     /// Extends the flat top of a conveyor to its end on the given side.
@@ -623,6 +788,12 @@ impl Physics {
             }
         }
         supports
+    }
+
+    /// Lets [`Physics::cast`] find what was just added, without any movement. A
+    /// step does the same.
+    pub fn look_around(&mut self) {
+        self.world.detect_collisions(&(), &());
     }
 
     /// First thing a ray hits within `reach`, ignoring the listed parts.
